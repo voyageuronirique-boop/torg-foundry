@@ -1,0 +1,2140 @@
+// Torg – États lisibles
+// 1) Retire Déstabilisé / Vulnérable (et Très…) à la fin du PROCHAIN tour de la cible.
+// 2) Affiche les états du jeton sélectionné (ou du combattant actif) en grand, avec une explication.
+
+const MOD = "torg-etats";
+
+import { EXPLICATIONS } from "./explications.js";
+const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
+
+/* ---------------- Réglages ---------------- */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "finAuto", {
+    name: "Retirer Déstabilisé / Vulnérable automatiquement",
+    hint: "À la fin du prochain tour de la cible (un état posé pendant son propre tour tient jusqu'à la fin de son tour suivant).",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "annonce", {
+    name: "Annoncer le retrait dans le chat",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "bandeau", {
+    name: "Afficher le bandeau des états",
+    hint: "Quand tu cliques sur ton jeton : ses états actifs, en grand, avec une ligne d'explication.",
+    scope: "client", config: true, type: Boolean, default: true, onChange: () => rafraichir()
+  });
+  game.settings.register(MOD, "duree", {
+    name: "Fermeture automatique du bandeau (secondes)",
+    hint: "0 = le bandeau reste affiché. Survoler le bandeau avec la souris le garde ouvert.",
+    scope: "client", config: true, type: Number, default: 5,
+    range: { min: 0, max: 30, step: 1 }
+  });
+  game.settings.register(MOD, "taille", {
+    name: "Taille des icônes du bandeau (pixels)",
+    scope: "client", config: true, type: Number, default: 40,
+    range: { min: 24, max: 80, step: 4 }, onChange: () => rafraichir()
+  });
+});
+
+/* ---------------- 1) Fin automatique ---------------- */
+function estResponsable() {
+  const gms = game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id));
+  return gms[0]?.id === game.user.id;
+}
+function statutsDe(effet) { return [...(effet.statuses ?? [])]; }
+function estTemporaire(effet) { return statutsDe(effet).some(s => TEMPORAIRES.test(s)); }
+
+// Quand un état temporaire est posé, on note le tour en cours
+Hooks.on("createActiveEffect", async (effet) => {
+  if (!estResponsable() || !estTemporaire(effet)) return;
+  const combat = game.combat;
+  if (!combat?.started) return;
+  await effet.setFlag(MOD, "pose", { round: combat.round, combatantId: combat.combatant?.id ?? null });
+});
+
+// Quand le tour change, on nettoie le combattant qui vient de finir
+Hooks.on("updateCombat", async (combat, changes) => {
+  if (!estResponsable() || !game.settings.get(MOD, "finAuto")) return;
+  if (!("turn" in changes) && !("round" in changes)) return;
+  const prev = combat.previous;
+  if (!prev?.combatantId) return;
+  const combattant = combat.combatants.get(prev.combatantId);
+  const actor = combattant?.actor;
+  if (!actor) return;
+
+  const aRetirer = actor.effects.filter(e => {
+    if (!estTemporaire(e)) return false;
+    const pose = e.getFlag(MOD, "pose");
+    // Posé pendant son propre tour, ce round-ci : il tient jusqu'à son tour suivant
+    if (pose && pose.round === prev.round && pose.combatantId === prev.combatantId) return false;
+    return true;
+  });
+  if (!aRetirer.length) return;
+
+  const noms = aRetirer.map(e => nomEtat(e)).join(", ");
+  await actor.deleteEmbeddedDocuments("ActiveEffect", aRetirer.map(e => e.id));
+  if (game.settings.get(MOD, "annonce")) {
+    ChatMessage.create({ content: `<p>Fin du tour de <b>${combattant.name}</b> : ${noms} retiré.</p>` });
+  }
+});
+
+/* ---------------- 2) Bandeau des états ---------------- */
+const norm = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+function infoEtat(effet) {
+  const ids = statutsDe(effet);
+  const nom = norm(game.i18n.localize(effet.name ?? ""));
+  return EXPLICATIONS.find(x => ids.some(s => x.id.test(s)))
+      ?? EXPLICATIONS.find(x => x.noms.includes(nom)) ?? null;
+}
+function nomEtat(effet) {
+  return infoEtat(effet)?.nom ?? effet.name ?? "État";
+}
+
+function jetonSurveille() {
+  const controle = canvas?.tokens?.controlled?.[0];
+  if (controle) return controle;
+  const c = game.combat?.combatant;
+  return c?.token?.object ?? null;
+}
+
+function rafraichir() {
+  let div = document.getElementById("torg-etats");
+  if (!div) {
+    div = document.createElement("div");
+    div.id = "torg-etats";
+    document.body.appendChild(div);
+  }
+  if (!game.settings.get(MOD, "bandeau")) return div.classList.add("cache");
+
+  const token = jetonSurveille();
+  const actor = token?.actor;
+  const effets = actor ? actor.effects.filter(e => !e.disabled && statutsDe(e).length) : [];
+  if (!effets.length) return div.classList.add("cache");
+
+  const taille = game.settings.get(MOD, "taille");
+  const lignes = effets.map(e => {
+    const info = infoEtat(e);
+    const nom = foundry.utils.escapeHTML(info?.nom ?? game.i18n.localize(e.name ?? "État"));
+    const cle = statutsDe(e).map(id => `torgeternity.statusEffects.description.${id}`).find(k => game.i18n.has(k));
+    const texte = info?.txt || (cle ? game.i18n.localize(cle) : "Explication à compléter (voir le livre de base).");
+    const expl = `<div class="te-expl">${foundry.utils.escapeHTML(texte)}</div>`;
+    return `<div class="te-ligne"><img src="${e.img}" width="${taille}" height="${taille}">
+      <div><div class="te-nom">${nom}</div>${expl}</div></div>`;
+  }).join("");
+  div.innerHTML = `<div class="te-titre">${foundry.utils.escapeHTML(token.name)}</div>${lignes}`;
+  div.classList.remove("cache");
+  lancerMinuteur(div);
+}
+
+let minuteur = null;
+function lancerMinuteur(div) {
+  clearTimeout(minuteur);
+  const duree = game.settings.get(MOD, "duree");
+  if (!duree) return;
+  if (!div.dataset.survol) {
+    div.dataset.survol = "1";
+    div.addEventListener("mouseenter", () => clearTimeout(minuteur));
+    div.addEventListener("mouseleave", () => lancerMinuteur(div));
+  }
+  minuteur = setTimeout(() => div.classList.add("cache"), duree * 1000);
+}
+
+const rafraichirPlusTard = foundry.utils.debounce(rafraichir, 100);
+for (const h of ["canvasReady", "controlToken", "updateCombat", "deleteCombat",
+                 "createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) {
+  Hooks.on(h, () => rafraichirPlusTard());
+}
+
+/* ---------------- 3) Palette d'états rapides (MJ) ---------------- */
+// Chaque entrée : le nom affiché dans Foundry (en français ou en anglais), plus une piste
+// sur l'identifiant interne au cas où le nom ne correspondrait pas. "|" = séparateur de groupe.
+const LISTE_DEFAUT = "Déstabilisé, Très déstabilisé, Vulnérable, Très vulnérable, |, Déconnecté, Défaillance, Entravé, Pénombre, Sombre, Noir complet, Au sol, Neutralisé, Inconscient, Aveugle";
+const PISTES = {
+  "destabilise": /^stymied$/i, "tres destabilise": /very.?stymied/i,
+  "vulnerable": /^vulnerable$/i, "tres vulnerable": /very.?vulnerable/i,
+  "deconnecte": /disconnect/i, "au sol": /prone/i, "inconscient": /unconscious/i,
+  "aveugle": /blind/i, "penombre": /^dim/i, "sombre": /^dark$/i, "noir complet": /pitch|black/i
+};
+// Les versions "Très" remplacent la version simple, et inversement
+const EXCLUSIFS = [[/^stymied$/i, /very.?stymied/i], [/^vulnerable$/i, /very.?vulnerable/i]];
+
+Hooks.once("init", () => {
+  game.settings.register(MOD, "palettePos", { scope: "client", config: false, type: Object, default: {} });
+  game.settings.register(MOD, "palette", {
+    name: "Afficher la palette d'états rapides (MJ)",
+    hint: "Boutons à gauche de l'écran : sélectionne un ou plusieurs jetons, puis clique sur un état pour le poser ou l'enlever.",
+    scope: "client", config: true, type: Boolean, default: true, onChange: () => dessinerPalette()
+  });
+  game.settings.register(MOD, "liste", {
+    name: "États de la palette",
+    hint: "Noms séparés par des virgules, « | » pour un séparateur. Le bouton « ? » de la palette liste les noms disponibles dans le chat.",
+    scope: "world", config: true, type: String, default: LISTE_DEFAUT, onChange: () => dessinerPalette()
+  });
+});
+
+const normaliser = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().trim();
+const nomStatut = (e) => game.i18n.localize(e.name ?? e.label ?? e.id ?? "");
+
+function trouverStatut(nom) {
+  const n = normaliser(nom);
+  const tous = CONFIG.statusEffects;
+  let s = tous.find(e => normaliser(nomStatut(e)) === n || normaliser(e.id) === n);
+  if (!s && PISTES[n]) s = tous.find(e => PISTES[n].test(e.id ?? ""));
+  return s ?? null;
+}
+
+function dessinerPalette() {
+  let div = document.getElementById("torg-palette");
+  if (!game.user.isGM) { div?.remove(); return; }
+  if (!div) { div = document.createElement("div"); div.id = "torg-palette"; document.body.appendChild(div); }
+  if (!game.settings.get(MOD, "palette")) return div.classList.add("cache");
+  div.classList.remove("cache");
+
+  const entrees = game.settings.get(MOD, "liste").split(",").map(t => t.trim()).filter(Boolean);
+  div.innerHTML = "";
+  // Poignée : glisser pour déplacer la palette, double-clic pour la remettre à sa place
+  const poignee = document.createElement("div");
+  poignee.className = "tp-poignee";
+  poignee.dataset.tooltip = "Glisser pour déplacer · double-clic : remettre à sa place";
+  poignee.innerHTML = '<i class="fa-solid fa-grip-lines"></i>';
+  poignee.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault();
+    const r = div.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+    const bouger = (e) => {
+      div.style.left = `${Math.max(0, Math.min(window.innerWidth - div.offsetWidth, e.clientX - dx))}px`;
+      div.style.top = `${Math.max(0, Math.min(window.innerHeight - div.offsetHeight, e.clientY - dy))}px`;
+    };
+    const lacher = () => {
+      window.removeEventListener("pointermove", bouger); window.removeEventListener("pointerup", lacher);
+      game.settings.set(MOD, "palettePos", { left: parseInt(div.style.left), top: parseInt(div.style.top) });
+    };
+    window.addEventListener("pointermove", bouger); window.addEventListener("pointerup", lacher);
+  });
+  poignee.addEventListener("dblclick", async () => { await game.settings.set(MOD, "palettePos", {}); placerPalette(); });
+  div.appendChild(poignee);
+  for (const nom of entrees) {
+    if (nom === "|") { const sep = document.createElement("div"); sep.className = "tp-sep"; div.appendChild(sep); continue; }
+    const statut = trouverStatut(nom);
+    const b = document.createElement("button");
+    b.type = "button";
+    if (statut) {
+      b.dataset.statut = statut.id;
+      b.dataset.tooltip = nomStatut(statut);
+      const img = document.createElement("img"); img.src = statut.img ?? statut.icon; b.appendChild(img);
+      b.addEventListener("click", () => basculer(statut.id));
+    } else {
+      b.className = "introuvable";
+      b.dataset.tooltip = `« ${nom} » introuvable : clique sur ? pour voir les noms exacts`;
+      b.textContent = "?";
+    }
+    div.appendChild(b);
+  }
+  const aide = document.createElement("button");
+  aide.type = "button"; aide.className = "tp-aide"; aide.textContent = "?";
+  aide.dataset.tooltip = "Lister dans le chat les noms d'états disponibles";
+  aide.addEventListener("click", listerStatuts);
+  div.appendChild(aide);
+  placerPalette();
+  marquerActifs();
+}
+
+function placerPalette() {
+  const div = document.getElementById("torg-palette");
+  const pos = game.settings.get(MOD, "palettePos") ?? {};
+  if (div && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+    div.style.left = `${Math.max(0, Math.min(window.innerWidth - div.offsetWidth, pos.left))}px`;
+    div.style.top = `${Math.max(0, Math.min(window.innerHeight - div.offsetHeight, pos.top))}px`;
+    return;
+  }
+  const ctrl = document.querySelector("#scene-controls") ?? document.querySelector("#controls");
+  if (!div || !ctrl) return;
+  const r = ctrl.getBoundingClientRect();
+  const haut = Math.min(Math.round(r.bottom + 10), window.innerHeight - div.offsetHeight - 10);
+  div.style.top = `${Math.max(10, haut)}px`;
+  div.style.left = `${Math.round(r.left)}px`;
+}
+
+function acteursSelectionnes() {
+  return (canvas?.tokens?.controlled ?? []).map(t => t.actor).filter(Boolean);
+}
+
+async function basculer(id) {
+  const acteurs = acteursSelectionnes();
+  if (!acteurs.length) return ui.notifications.warn("Sélectionne d'abord un ou plusieurs jetons.");
+  // Si au moins un jeton n'a pas l'état, on le pose partout ; sinon on l'enlève partout
+  const poser = acteurs.some(a => !a.statuses?.has(id));
+  const exclusif = EXCLUSIFS.find(([a, b]) => a.test(id) || b.test(id));
+  for (const acteur of acteurs) {
+    if (poser && exclusif) {
+      for (const re of exclusif) {
+        for (const autre of [...(acteur.statuses ?? [])]) {
+          if (autre !== id && re.test(autre)) await acteur.toggleStatusEffect(autre, { active: false });
+        }
+      }
+    }
+    await acteur.toggleStatusEffect(id, { active: poser });
+  }
+  marquerActifs();
+}
+
+function marquerActifs() {
+  const div = document.getElementById("torg-palette");
+  if (!div) return;
+  const acteurs = acteursSelectionnes();
+  div.querySelectorAll("button[data-statut]").forEach(b => {
+    const id = b.dataset.statut;
+    b.classList.toggle("actif", acteurs.length > 0 && acteurs.every(a => a.statuses?.has(id)));
+  });
+}
+
+function listerStatuts() {
+  const lignes = CONFIG.statusEffects.map(e => `<li>${foundry.utils.escapeHTML(nomStatut(e))} <i>(${e.id})</i></li>`).join("");
+  ChatMessage.create({ content: `<p><b>États disponibles</b></p><ul>${lignes}</ul>`, whisper: [game.user.id] });
+}
+
+Hooks.on("ready", () => { console.log("torg-etats | v1.18 chargé, MJ :", game.user.isGM); dessinerPalette(); });
+Hooks.on("canvasReady", dessinerPalette);
+Hooks.on("renderSceneControls", () => setTimeout(placerPalette, 50));
+window.addEventListener("resize", () => placerPalette());
+const marquerPlusTard = foundry.utils.debounce(marquerActifs, 100);
+for (const h of ["controlToken", "createActiveEffect", "deleteActiveEffect", "updateActiveEffect"]) {
+  Hooks.on(h, () => marquerPlusTard());
+}
+
+/* ---------------- 4) Menu du clic droit plus lisible et sans clic raté ---------------- */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "hudTaille", {
+    name: "Menu du clic droit : taille minimale",
+    hint: "Garde le menu du jeton lisible même quand la vue est très dézoomée (1 = taille normale de Foundry).",
+    scope: "client", config: true, type: Number, default: 1, range: { min: 0.6, max: 1.6, step: 0.1 }
+  });
+  game.settings.register(MOD, "hudAgrandir", {
+    name: "Menu du clic droit : agrandir quand on dézoome",
+    hint: "Décoche si le menu ne tombe pas bien autour du jeton.",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "hudLisible", {
+    name: "Menu du clic droit : états en grand avec leur nom",
+    scope: "client", config: true, type: Boolean, default: true,
+    onChange: (v) => document.body.classList.toggle("te-hud-lisible", v)
+  });
+  game.settings.register(MOD, "hudProtege", {
+    name: "Menu du clic droit : éviter les clics ratés",
+    hint: "Tant que le menu est ouvert, un clic à côté ne fait que le fermer (il ne déplace ni ne sélectionne rien).",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+});
+
+Hooks.once("ready", () => document.body.classList.toggle("te-hud-lisible", game.settings.get(MOD, "hudLisible")));
+
+function hudOuvert() {
+  const hud = canvas?.tokens?.hud;
+  return !!(hud && (hud.rendered ?? hud._state > 0) && hud.object);
+}
+
+// Taille : on compense le dézoom de la carte, en agrandissant autour du centre du jeton
+function ajusterTailleHud() {
+  const el = document.getElementById("token-hud");
+  if (!el) return;
+  const zoom = canvas?.stage?.scale?.x ?? 1;
+  const k = game.settings.get(MOD, "hudAgrandir") ? Math.max(1, game.settings.get(MOD, "hudTaille") / zoom) : 1;
+  requestAnimationFrame(() => {
+    if (k <= 1.001) { el.style.removeProperty("scale"); return; }
+    el.style.setProperty("transform-origin", "50% 50%", "important");
+    el.style.setProperty("scale", String(k), "important");
+  });
+}
+
+// États : on ajoute le nom à côté de chaque icône
+function etiqueterEtats(html) {
+  if (!game.settings.get(MOD, "hudLisible")) return;
+  const racine = html instanceof HTMLElement ? html : html?.[0];
+  const palette = racine?.querySelector?.(".status-effects");
+  if (!palette) return;
+  palette.querySelectorAll(".effect-control").forEach(ic => {
+    if (ic.parentElement?.classList.contains("te-etat")) return;
+    const nom = ic.dataset.tooltip || ic.getAttribute("title") || ic.getAttribute("alt") || "";
+    const ligne = document.createElement("div");
+    ligne.className = "te-etat" + (ic.classList.contains("active") ? " active" : "");
+    ic.replaceWith(ligne);
+    ligne.append(ic, Object.assign(document.createElement("span"), { textContent: game.i18n.localize(nom) }));
+    // Toute la ligne est cliquable
+    ligne.addEventListener("click", (ev) => { if (ev.target !== ic) { ev.preventDefault(); ic.dispatchEvent(new MouseEvent("click", { bubbles: true })); } });
+    ligne.addEventListener("contextmenu", (ev) => { if (ev.target !== ic) { ev.preventDefault(); ic.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true })); } });
+  });
+}
+
+Hooks.on("renderTokenHUD", (hud, html) => {
+  ajusterTailleHud();
+  etiqueterEtats(html);
+  // La palette des états est parfois reconstruite à l'ouverture : on la ré-étiquette
+  const racine = html instanceof HTMLElement ? html : html?.[0];
+  racine?.querySelectorAll?.(".status-effects").forEach(p =>
+    new MutationObserver(() => etiqueterEtats(racine)).observe(p, { childList: true }));
+});
+Hooks.on("canvasPan", () => { if (hudOuvert()) ajusterTailleHud(); });
+
+// Clics ratés : tant que le menu est ouvert, un clic sur la carte ne fait que le fermer
+window.addEventListener("pointerdown", (ev) => {
+  if (!game.settings?.get(MOD, "hudProtege") || !hudOuvert()) return;
+  if (ev.target?.id !== "board") return;
+  if (ev.ctrlKey && ev.button === 0 && game.settings.get(MOD, "ctrlCible")) return; // laissé au Ctrl+clic de ciblage          // clic dans le menu ou l'interface : rien à faire
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  canvas.tokens.hud.close();
+}, true);
+
+
+/* ---------------- 5) Ctrl+clic = cibler (plusieurs cibles à la suite) ---------------- */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "ctrlCible", {
+    name: "Ctrl+clic sur un jeton = le cibler",
+    hint: "Garde Ctrl enfoncé et clique sur plusieurs jetons pour les cibler les uns après les autres. Ctrl+clic sur une cible la retire. Ne sélectionne ni ne déplace rien.",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+});
+
+function jetonSous(ev) {
+  const pt = canvas.canvasCoordinatesFromClient?.({ x: ev.clientX, y: ev.clientY }) ?? canvas.mousePosition;
+  if (!pt) return null;
+  const sous = canvas.tokens.placeables.filter(t => t.visible && t.bounds?.contains(pt.x, pt.y));
+  // Le plus haut (dessiné en dernier) d'abord
+  return sous.sort((a, b) => (b.document.sort ?? 0) - (a.document.sort ?? 0) || (b.zIndex ?? 0) - (a.zIndex ?? 0))[0] ?? null;
+}
+
+window.addEventListener("pointerdown", (ev) => {
+  if (!ev.ctrlKey || ev.button !== 0 || ev.target?.id !== "board") return;
+  if (!game.settings?.get(MOD, "ctrlCible") || !canvas?.ready) return;
+  const jeton = jetonSous(ev);
+  if (!jeton) return;
+  ev.stopImmediatePropagation(); ev.preventDefault();
+  jeton.setTarget(!jeton.isTargeted, { releaseOthers: false });
+}, true);
+
+/* ---------------- 6) Flèches entre l'attaquant et ses cibles ---------------- */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "fleches", {
+    name: "Flèches vers les cibles",
+    hint: "Trace une flèche de ton jeton sélectionné (ou de ton personnage) vers chacune de tes cibles. Visible par toi seul.",
+    scope: "client", config: true, type: Boolean, default: true, onChange: () => dessinerFleches()
+  });
+});
+
+let calqueFleches = null;
+function dessinerFleches() {
+  if (!canvas?.ready) return;
+  if (!calqueFleches || calqueFleches.destroyed) {
+    calqueFleches = new PIXI.Graphics();
+    calqueFleches.eventMode = "none";
+    (canvas.controls ?? canvas.stage).addChild(calqueFleches);
+  }
+  const g = calqueFleches;
+  g.clear();
+  if (!game.settings.get(MOD, "fleches")) return;
+  const cibles = [...game.user.targets].filter(t => t.scene === canvas.scene || t.document?.parent === canvas.scene);
+  if (!cibles.length) return;
+  let sources = canvas.tokens.controlled;
+  if (!sources.length && game.user.character) sources = game.user.character.getActiveTokens().filter(t => t.scene === canvas.scene || t.document?.parent === canvas.scene);
+  if (!sources.length) return;
+  const couleur = Number(game.user.color?.valueOf?.() ?? 0xe8c66a);
+  const grille = canvas.grid.size;
+  for (const s of sources) for (const c of cibles) {
+    if (s === c) continue;
+    const a = s.center, b = c.center;
+    const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy);
+    if (d < 1) continue;
+    const ux = dx / d, uy = dy / d;
+    const rS = Math.min(s.w, s.h) / 2, rC = Math.min(c.w, c.h) / 2;
+    const x1 = a.x + ux * rS, y1 = a.y + uy * rS, x2 = b.x - ux * rC, y2 = b.y - uy * rC;
+    const ep = Math.max(3, grille / 18), tete = Math.max(14, grille / 4);
+    // contour sombre puis trait coloré, pour rester lisible sur toutes les cartes
+    for (const [w, col, al] of [[ep + 4, 0x000000, 0.55], [ep, couleur, 0.95]]) {
+      g.lineStyle(w, col, al);
+      g.moveTo(x1, y1); g.lineTo(x2 - ux * tete * 0.6, y2 - uy * tete * 0.6);
+    }
+    g.lineStyle(2, 0x000000, 0.6); g.beginFill(couleur, 0.95);
+    g.drawPolygon([x2, y2, x2 - ux * tete - uy * tete * 0.55, y2 - uy * tete + ux * tete * 0.55, x2 - ux * tete + uy * tete * 0.55, y2 - uy * tete - ux * tete * 0.55]);
+    g.endFill();
+  }
+}
+const flechesPlusTard = foundry.utils.debounce(dessinerFleches, 30);
+for (const h of ["canvasReady", "targetToken", "controlToken", "refreshToken", "deleteToken"]) Hooks.on(h, () => flechesPlusTard());
+Hooks.on("canvasTearDown", () => { calqueFleches = null; });
+
+/* ---------------- 7) Fenêtre d'attaque plus claire ----------------
+   - Rafale : seuls les modes permis par l'arme restent cliquables (règle p.126 du livre) :
+     Rafale courte -> coup par coup ou courte ; Rafale longue -> coup par coup, courte ou longue ;
+     Rafale nourrie -> nourrie seulement. « Uniquement en rafale » dans la description (ex. Thompson) -> pas de coup par coup.
+   - Actions multiples, cibles multiples et rafale encadrés en doré.
+   - Options rares (tir précis, à outrance, à l'aveugle…) repliées dans « Options avancées ». */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "dialogueAttaque", {
+    name: "Fenêtre d'attaque simplifiée",
+    hint: "Rafales impossibles barrées, réglages importants encadrés, options rares repliées.",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+});
+
+function modesRafale(app) {
+  const traits = new Set(app.test?.attackTraits ?? []);
+  let item = null;
+  try { item = fromUuidSync(app.test?.actor, { strict: false })?.items.get(app.test?.itemId); } catch (e) {}
+  const texte = `${item?.name ?? ""} ${item?.system?.description ?? ""}`.toLowerCase();
+  const rafaleSeulement = /thompson/.test(texte) || /uniquement en (mode )?rafale|au coup par coup, uniquement/.test(texte);
+  const permis = new Set();
+  if (traits.has("heavyBurst")) permis.add(6);
+  if (traits.has("longBurst")) { permis.add(0); permis.add(2); permis.add(4); }
+  if (traits.has("shortBurst")) { permis.add(0); permis.add(2); }
+  // Thompson sans trait de rafale renseigné : courte ou longue (description du livre)
+  if (!permis.size && /thompson/.test(texte)) { permis.add(2); permis.add(4); }
+  if (!permis.size) {
+    // Mains nues, armes de mêlée, attaques spéciales sans rafale : jamais de rafale
+    const typeTest = String(app.test?.testType ?? "") + " " + String(app.test?.skillName ?? "");
+    if (!item || ["meleeweapon", "customAttack", "missileweapon"].includes(item.type) || /unarmed|melee/i.test(typeTest)) return new Set([0]);
+    const max = Number(item?.system?.ammo?.max ?? 0);
+    const connue = !!item?.getFlag?.("torg-menaces", "source");
+    // Arme à 1 ou 2 coups (fusil tueur, arbalète…), ou arme reconnue dans les livres sans rafale : coup par coup seulement
+    if ((max > 0 && max <= 2) || connue) return new Set([0]);
+    // Arme inconnue sans trait renseigné : on ne bloque rien (fiche d'objet incomplète ?)
+    return null;
+  }
+  if (rafaleSeulement && permis.size > 1) permis.delete(0);
+  return permis;
+}
+
+Hooks.on("renderTestDialog", (app, element) => {
+  if (!game.settings.get(MOD, "dialogueAttaque")) return;
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  const form = racine?.querySelector(".test-dialog") ?? racine;
+  if (!form) return;
+
+  // 1) Rafales permises
+  const radios = [...form.querySelectorAll('input[name="burstModifier"]')];
+  const permis = radios.length ? modesRafale(app) : null;
+  if (radios.length && permis) {
+    for (const r of radios) {
+      const ok = permis.has(Number(r.value));
+      r.disabled = !ok;
+      (r.closest("label") ?? r.parentElement)?.classList.toggle("te-interdit", !ok);
+    }
+    const coche = radios.find(r => r.checked);
+    if (!coche || coche.disabled) {
+      const mieux = radios.filter(r => !r.disabled).sort((a, b) => Number(b.value) - Number(a.value))[0];
+      if (mieux) { mieux.checked = true; mieux.dispatchEvent(new Event("change", { bubbles: true })); }
+    }
+    if (permis.size === 1 && permis.has(0)) radios[0].closest("fieldset")?.style.setProperty("display", "none");
+  }
+
+  // 2) L'essentiel en évidence
+  for (const nom of ["multiModifier", "targetsModifier", "burstModifier"]) {
+    form.querySelector(`[name="${nom}"]`)?.closest("fieldset")?.classList.add("te-cle");
+  }
+
+  // 3) Options rares repliées (ouvertes d'office si l'une d'elles est utilisée)
+  if (!form.querySelector("details.te-avance")) {
+    const noms = ["calledShotModifier", "vitalAreaDamageModifier", "allOutFlag", "aimedFlag", "blindFireFlag", "trademark", "additionalDamage", "addBDs"];
+    const blocs = new Set();
+    for (const n of noms) {
+      const champ = form.querySelector(`[name="${n}"]`);
+      const bloc = champ?.closest("fieldset");
+      if (bloc && !bloc.classList.contains("te-cle")) blocs.add(bloc);
+    }
+    if (blocs.size) {
+      const utilise = noms.some(n => {
+        const c = form.querySelector(`[name="${n}"]`);
+        if (!c) return false;
+        if (c.type === "checkbox") return c.checked;
+        if (c.type === "radio") return Number(form.querySelector(`[name="${n}"]:checked`)?.value || 0) !== 0;
+        return Number(c.value || 0) !== 0;
+      });
+      const det = document.createElement("details");
+      det.className = "te-avance";
+      det.open = utilise || app._teAvanceOuvert === true;
+      det.addEventListener("toggle", () => { app._teAvanceOuvert = det.open; });
+      det.innerHTML = `<summary>Options avancées (tir précis, à outrance, à l'aveugle, dégâts en plus…)</summary>`;
+      const premier = [...blocs][0];
+      const conteneur = premier.parentElement?.closest("fieldset") ?? premier.parentElement;
+      conteneur.appendChild(det);
+      for (const b of blocs) { b.style.width = "100%"; det.appendChild(b); }
+    }
+  }
+});
+
+/* ---------------- 8) Malus de cibles multiples recalculé quand on change ses cibles ----------------
+   Fenêtre d'attaque ouverte + on ajoute ou retire une cible -> le malus (−2 par cible en plus) et la liste des cibles se mettent à jour. */
+const MALUS_CIBLES = [0, 0, -2, -4, -6, -8, -10];
+const recalculerCibles = foundry.utils.debounce(() => {
+  if (!game.settings.get(MOD, "dialogueAttaque")) return;
+  for (const app of foundry.applications.instances.values()) {
+    if (!app.rendered || !app.options?.classes?.includes("test-dialog") || !app.test) continue;
+    const souffle = (app.test.attackTraits ?? []).some(t => /blast/i.test(t));
+    const n = game.user.targets.size;
+    app.test.targetsModifier = souffle ? 0 : (MALUS_CIBLES[n] ?? -2 * (n - 1));
+    app.render();
+  }
+}, 150);
+Hooks.on("targetToken", (user) => { if (user.id === game.user.id) recalculerCibles(); });
+
+/* ---------------- 9) Bulles d'aide des options avancées (d'après le livre de base) ---------------- */
+const AIDES_OPTIONS = {
+  allOutFlag: "Attaque totale (mêlée ou mains nues) : +4 à l'attaque, mais tu es Très vulnérable (+4 contre toi) jusqu'à la fin de ton prochain tour.",
+  aimedFlag: "Visée (arme à distance) : seulement si tu as passé ton tour précédent à viser (actions simples et marche autorisées, pas de course ni d'action normale). +4 à l'attaque.",
+  blindFireFlag: "Tir au jugé (p.126) : tu ripostes sans voir le tireur, en te guidant au bruit ou à l'éclair du tir : −6. Sans aucune idée d'où vient le tir, la riposte échoue d'office.",
+  trademark: "Arme de prédilection (Atout, Prouesses) : avec cette arme, tu peux relancer les 1 de tes dés bonus de dommages. Ne vaut que pour l'arme choisie : la case se coche toute seule si l'arme porte le trait « Arme de prédilection »."
+};
+
+Hooks.on("renderTestDialog", (app, element) => {
+  if (!game.settings.get(MOD, "dialogueAttaque")) return;
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  if (!racine) return;
+  for (const [nom, aide] of Object.entries(AIDES_OPTIONS)) {
+    const champ = racine.querySelector(`input[name="${nom}"]`);
+    if (!champ) continue;
+    champ.dataset.tooltip = aide;
+    const label = champ.closest("label");
+    if (label) { label.dataset.tooltip = aide; label.dataset.tooltipDirection = "UP"; label.style.cursor = "help"; }
+  }
+  // Arme de prédilection : réservée à l'arme qui porte ce trait, plus de case cochée « au hasard »
+  const marque = racine.querySelector('input[name="trademark"]');
+  if (marque) {
+    const aLeTrait = (app.test?.attackTraits ?? []).includes("trademark");
+    marque.checked = aLeTrait;
+    marque.disabled = true;
+    const lb = marque.closest("label");
+    if (lb) lb.style.opacity = aLeTrait ? "1" : "0.45";
+  }
+});
+
+/* ---------------- 10) Munitions bien visibles ----------------
+   - Fiche de personnage : un compteur coloré (vert / orange / rouge) à côté de chaque arme à munitions,
+     et une vraie icône de rechargement à la place de la « cible ».
+   - Fenêtre d'attaque : le chargeur de l'arme en grand, en haut à droite. */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "munitions", {
+    name: "Munitions bien visibles",
+    hint: "Compteur sur la fiche et dans la fenêtre d'attaque, icône de rechargement plus claire.",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+});
+
+const BALLE = `<svg viewBox="0 0 12 20" aria-hidden="true"><path d="M6 0C3 3 2 6 2 9v3h8V9c0-3-1-6-4-9z" fill="currentColor"/><rect x="1.5" y="13" width="9" height="7" rx="1" fill="currentColor" opacity=".75"/></svg>`;
+function infoMunitions(item) {
+  const a = item?.system?.ammo;
+  const max = Number(a?.max ?? 0);
+  if (!a || !max) return null;
+  const val = Math.max(0, Number(a.value ?? 0));
+  const niveau = val <= 0 ? "vide" : (val / max <= 0.34 ? "bas" : "");
+  return { val, max, niveau };
+}
+
+function decorerFiche(app, element) {
+  if (!game.settings.get(MOD, "munitions")) return;
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  const acteur = app.document ?? app.actor;
+  if (!racine || !acteur?.items) return;
+  // Icône de rechargement plus parlante
+  racine.querySelectorAll("i.reload-weapon").forEach(i => {
+    i.classList.remove("fa-bullseye"); i.classList.add("fa-rotate-right");
+  });
+  // Icône d'attaque selon le type d'arme, à la place du dé
+  racine.querySelectorAll("li[data-item-id] i.fa-dice-d20").forEach(i => {
+    if (!i.closest(".item-attackRoll")) return;
+    const item = acteur.items.get(i.closest("li[data-item-id]").dataset.itemId);
+    const icone = { firearm: "fa-gun", heavyweapon: "fa-gun", missileweapon: "fa-crosshairs", meleeweapon: "fa-khanda" }[item?.type] ?? "fa-hand-fist";
+    i.classList.remove("fa-dice-d20", "fas"); i.classList.add("fa-solid", icone);
+  });
+  // Compteur à côté du nom de chaque arme
+  racine.querySelectorAll("li[data-item-id]").forEach(li => {
+    const item = acteur.items.get(li.dataset.itemId);
+    const m = infoMunitions(item);
+    const nom = li.querySelector(".item-name");
+    if (!m || !nom || nom.querySelector(".te-mun")) return;
+    const pastille = document.createElement("span");
+    pastille.className = `te-mun ${m.niveau}`;
+    pastille.dataset.tooltip = m.val ? `Munitions : ${m.val} sur ${m.max}` : "Chargeur vide : recharge (icône ↻)";
+    pastille.innerHTML = `${BALLE}${m.val}/${m.max}`;
+    nom.appendChild(pastille);
+  });
+}
+Hooks.on("renderActorSheetV2", decorerFiche);
+Hooks.on("renderActorSheet", decorerFiche);
+
+Hooks.on("renderTestDialog", (app, element) => {
+  if (!game.settings.get(MOD, "munitions")) return;
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  if (!racine || racine.querySelector(".te-mun-pied")) return;
+  let item = null;
+  try { item = fromUuidSync(app.test?.actor, { strict: false })?.items.get(app.test?.itemId); } catch (e) {}
+  const m = infoMunitions(item);
+  if (!m) return;
+  const boite = document.createElement("div");
+  boite.className = `te-mun-pied ${m.niveau}`;
+  boite.innerHTML = `${BALLE}<span>${m.val}<small> / ${m.max}</small></span>`;
+  boite.dataset.tooltip = m.val ? "Munitions dans le chargeur" : "Chargeur vide : recharge depuis la fiche (icône ↻)";
+  // En bas à droite, à côté du bouton « Lancer », qui se rétrécit pour lui faire de la place
+  const pied = racine.querySelector("footer.form-footer, footer");
+  if (pied) { pied.classList.add("te-pied-mun"); pied.appendChild(boite); }
+  else racine.querySelector(".window-content")?.appendChild(boite);
+});
+
+/* ---------------- 11) Bulles d'aide de l'attaque ciblée (livre de base, « Attaque ciblée ») ---------------- */
+const AIDE_CIBLEE = "Attaque ciblée : par défaut on vise le torse. Viser une partie précise donne un malus selon sa taille. Ne se cumule pas avec le Couvert : on garde le plus fort des deux. Le MJ a le dernier mot sur ce qu'on peut viser.";
+const AIDES_CIBLEE = {
+  "0": "Pas d'attaque ciblée : on vise le torse.",
+  "-2": "−2 : cible de la taille d'un bras ou d'une jambe (pour éviter de tuer, contourner l'armure du torse…).",
+  "-4": "−4 : cible de la taille d'une main ou d'une tête. Viser la main qui tient une arme ou un objet permet de désarmer : si ça touche, la victime fait un test de Force contre les dommages pour le garder.",
+  "-6": "−6 : très petite cible, comme les yeux ou les jointures d'une armure."
+};
+const AIDE_FATAL = "Coup fatal / zone vitale : une attaque ciblée à la tête (−4) ou sur une autre partie vitale donne +4 aux dommages. On utilise la Résistance et l'armure de la zone touchée : une tête sans casque ignore l'armure. Sans effet sur une cible sans zone vitale (statue animée…). Le MJ décide de ce qui est vital.";
+
+Hooks.on("renderTestDialog", (app, element) => {
+  if (!game.settings.get(MOD, "dialogueAttaque")) return;
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  if (!racine) return;
+  const radios = racine.querySelectorAll('input[name="calledShotModifier"]');
+  if (radios.length) {
+    const bloc = radios[0].closest("fieldset");
+    const legende = bloc?.querySelector("legend");
+    if (legende) { legende.dataset.tooltip = AIDE_CIBLEE; legende.style.cursor = "help"; }
+    radios.forEach(r => {
+      const aide = AIDES_CIBLEE[String(Number(r.value))];
+      if (!aide) return;
+      r.dataset.tooltip = aide;
+      const lb = r.closest("label");
+      if (lb) { lb.dataset.tooltip = aide; lb.style.cursor = "help"; }
+    });
+  }
+  const fatal = racine.querySelector('input[name="vitalAreaDamageModifier"]');
+  if (fatal) {
+    fatal.dataset.tooltip = AIDE_FATAL;
+    const lb = fatal.closest("label");
+    if (lb) { lb.dataset.tooltip = AIDE_FATAL; lb.style.cursor = "help"; }
+  }
+});
+
+/* ---------------- 12) Bulles d'aide : dommages, dés bonus, dissimulation, couvert, portée ---------------- */
+const AIDES_CIBLE = {
+  additionalDamage: "Dommages additionnels : points ajoutés tels quels aux dommages de cette attaque, seulement quand un effet le prévoit (munitions spéciales, Atout, pouvoir, consigne du MJ). Sinon, laisse vide.",
+  addBDs: "Dés bonus ajoutés d'avance : les Dés Bonus du niveau de succès sont déjà comptés tout seuls (Supérieur +1 DB, Spectaculaire +2 DB). N'ajoute ici que ceux donnés par un effet : carte du Destin Coup de grâce (+1 DB par carte, cumulable), certains Atouts ou pouvoirs. Un DB qui fait Éternité/6 vaut 5 et se relance.",
+  concealmentModifier: "Dissimulation = la table « Couverts » du livre (p.122) : malus à l'attaque selon la part de la cible cachée. −2 Partiel (environ un tiers caché), −4 Moyen (environ la moitié), −6 Majeur (au moins les trois quarts). Vaut en mêlée comme à distance. Ne se cumule pas avec une attaque ciblée : on garde le plus fort.",
+  coverModifier: "Couvert (bonus à la Résistance) : protection en plus pour la cible quand l'obstacle peut arrêter le coup (mur, porte blindée…). Le livre de base ne donne pas de valeurs : laisse 0, ou mets ce que décide le MJ.",
+  rangeModifier: "Portée : calculée automatiquement d'après la distance entre ton jeton et la cible, comparée aux portées de l'arme (ex. 10/25/40). Courte : 0, Moyenne : −2, Longue : −4, Extrême (jusqu'au double de la Longue, si le MJ l'accepte) : −8. Avec plusieurs cibles, c'est la plus éloignée qui compte."
+};
+
+Hooks.on("renderTestDialog", (app, element) => {
+  if (!game.settings.get(MOD, "dialogueAttaque")) return;
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  if (!racine) return;
+  for (const [nom, aide] of Object.entries(AIDES_CIBLE)) {
+    const champs = racine.querySelectorAll(`[name="${nom}"]`);
+    if (!champs.length) continue;
+    champs.forEach(c => { c.dataset.tooltip = aide; c.closest("label")?.setAttribute("data-tooltip", aide); });
+    // Le titre du bloc et l'étiquette voisine portent aussi l'explication
+    const bloc = champs[0].closest("fieldset");
+    const legende = bloc?.querySelector(":scope > legend");
+    const seulDansBloc = bloc && bloc.querySelectorAll("[name]").length === champs.length;
+    if (legende && seulDansBloc) { legende.dataset.tooltip = aide; legende.style.cursor = "help"; }
+    const etiquette = champs[0].closest("label") ?? champs[0].previousElementSibling;
+    if (etiquette) { etiquette.dataset.tooltip = aide; etiquette.style.cursor = "help"; }
+  }
+});
+
+/* ---------------- 13) Munitions de réserve par type d'arme ----------------
+   Le système ne recharge une arme qu'avec un objet « munitions » présent sur la fiche (1 recharge = 1 unité, chargeur rempli).
+   Le module donne à chaque PJ une réserve adaptée à chaque famille d'armes qu'il porte, sans toucher aux munitions qu'il a déjà :
+   - Armes à feu : « Munitions génériques », environ 45 balles (Thompson 1, pistolet 3) ; armes de 6 coups ou moins : ceinture de ~30 balles.
+   - Arcs et arbalètes : « Flèches (carquois) », 30 flèches.     - Frondes : « Billes de fronde », 50 billes.
+   - Grenades (armes lancées à souffle) : « Grenades de réserve », 2.   - Armes lourdes (lance-flammes, lance-grenades…) : « Recharge d'arme lourde », 1.
+   Couteaux, haches et autres armes lancées sans souffle : rien (on les ramasse). Explosifs type C4 : au MJ de les donner. */
+const FAMILLES = {
+  feu:      { nom: "Munitions génériques", desc: "Recharges standard pour toute arme à feu." },
+  fleches:  { nom: "Flèches (munitions)", desc: "Flèches ou carreaux pour arc et arbalète. 1 unité = 1 flèche." },
+  billes:   { nom: "Billes de fronde (munitions)", desc: "Billes ou pierres pour fronde. Faciles à retrouver après le combat." },
+  grenades: { nom: "Grenades de réserve (munitions)", desc: "Une grenade de plus à lancer. 1 unité = 1 grenade." },
+  lourdes:  { nom: "Recharge d'arme lourde (munitions)", desc: "Réservoir, caisse ou bande pour une arme lourde (lance-flammes, lance-grenades…)." },
+  energie:  { nom: "Cellules d'énergie (munitions)", desc: "Batterie, cellule ou cartouche d'énergie pour arme à rayon, laser ou plasma (thermorayon, GWI…)." }
+};
+const RE_ENERGIE = /rayon|ray\b|laser|plasma|blaster|thermo|[ée]nergie|ionique|disrupt|phaser/i;
+Hooks.once("init", () => {
+  const reg = (cle, name, hint, def, min, max, step) => game.settings.register(MOD, cle, { name, hint, scope: "world", config: true, type: Number, default: def, range: { min, max, step } });
+  game.settings.register(MOD, "munGeneriques", {
+    name: "Munitions de réserve automatiques",
+    hint: "Chaque PJ reçoit une réserve adaptée à chaque famille d'armes qu'il porte (s'il n'en a pas déjà). Recharger consomme 1 unité.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  reg("munGeneriquesQte", "Réserve : balles pour armes à chargeur", "Environ ce nombre de balles, au moins 1 recharge (45 = 1 pour une Thompson, 3 pour un pistolet).", 45, 10, 200, 5);
+  reg("munCeinture", "Réserve : ceinture pour armes de 6 coups ou moins", "Fusil à 2 coups, revolver… (30 = 15 recharges pour une arme à 2 coups).", 30, 6, 100, 2);
+  reg("munFleches", "Réserve : flèches dans le carquois", "", 30, 5, 100, 5);
+  reg("munBilles", "Réserve : billes de fronde", "", 50, 10, 200, 10);
+  reg("munGrenades", "Réserve : grenades en plus", "", 2, 0, 10, 1);
+  reg("munLourdes", "Réserve : recharges d'arme lourde", "", 1, 0, 5, 1);
+  reg("munEnergie", "Réserve : cellules d'énergie", "Nombre de recharges complètes pour une arme à énergie (thermorayon, laser…).", 2, 0, 10, 1);
+});
+
+function familleArme(item) {
+  const max = Number(item.system?.ammo?.max ?? 0);
+  if (!max) return null;
+  const traits = item.system?.traits ?? new Set();
+  const a = (t) => traits.has?.(t) ?? (Array.isArray(traits) && traits.includes(t));
+  const nom = (item.name ?? "").toLowerCase();
+  if (["firearm", "heavyweapon", "missileweapon", "energyweapon"].includes(item.type) && RE_ENERGIE.test(nom)) return "energie";
+  if (item.type === "firearm") return "feu";
+  if (item.type === "heavyweapon") return "lourdes";
+  if (item.type === "energyweapon") return "energie";
+  if (item.type === "missileweapon") {
+    if (a("thrown")) return [...(traits ?? [])].some(t => /blast/i.test(t)) || /grenade/.test(nom) ? "grenades" : null;
+    if (/fronde|sling/.test(nom)) return "billes";
+    return "fleches";
+  }
+  return null;
+}
+
+function quantitePour(famille, armes) {
+  const plusGros = Math.max(1, ...armes.map(i => Number(i.system?.ammo?.max ?? 1)));
+  const g = (k) => game.settings.get(MOD, k);
+  switch (famille) {
+    case "feu": return Math.max(1, Math.round((plusGros <= 6 ? g("munCeinture") : g("munGeneriquesQte")) / plusGros));
+    case "fleches": return Math.max(1, Math.round(g("munFleches") / plusGros));
+    case "billes": return Math.max(1, Math.round(g("munBilles") / plusGros));
+    case "grenades": return g("munGrenades");
+    case "lourdes": return g("munLourdes");
+    case "energie": return g("munEnergie");
+  }
+  return 0;
+}
+
+function donneesReserve(famille, qte) {
+  const f = FAMILLES[famille];
+  return {
+    name: f.nom, type: "ammunition", img: "icons/svg/item-bag.svg",
+    system: { quantity: qte, description: `<p>${f.desc} Chaque rechargement (icône ↻ sur la fiche) consomme 1 unité et remplit l'arme.</p>` },
+    flags: { [MOD]: { generique: true, famille } }
+  };
+}
+
+async function equiperMunitions(acteur) {
+  if (!game.settings.get(MOD, "munGeneriques") || acteur.type !== "stormknight") return;
+  const parFamille = {};
+  for (const it of acteur.items) { const f = familleArme(it); if (f) (parFamille[f] ??= []).push(it); }
+  const munitions = acteur.itemTypes?.ammunition ?? [];
+  const aCrees = [];
+  for (const [famille, armes] of Object.entries(parFamille)) {
+    const dejaLa = munitions.some(m => (m.getFlag(MOD, "famille") ?? (m.getFlag(MOD, "generique") ? "feu" : null)) === famille)
+      // Des munitions « maison » (non créées par le module) couvrent déjà les armes à feu
+      || (famille === "feu" && munitions.some(m => !m.getFlag(MOD, "generique")));
+    const qte = quantitePour(famille, armes);
+    if (!dejaLa && qte > 0) aCrees.push(donneesReserve(famille, qte));
+  }
+  if (aCrees.length) await acteur.createEmbeddedDocuments("Item", aCrees);
+}
+
+Hooks.once("ready", async () => {
+  if (!estResponsable()) return;
+  try {
+    // Anciennes versions : « Munitions génériques » sans famille = armes à feu
+    for (const i of game.items.filter(i => i.type === "ammunition" && i.getFlag(MOD, "generique") && !i.getFlag(MOD, "famille")))
+      await i.setFlag(MOD, "famille", "feu");
+    // Noms à jour (« … (munitions) » pour la recherche)
+    const renommer = async (i) => { const f = FAMILLES[i.getFlag(MOD, "famille")]; if (f && i.name !== f.nom) await i.update({ name: f.nom }); };
+    for (const i of game.items.filter(i => i.type === "ammunition")) await renommer(i);
+    for (const a of game.actors) for (const i of a.items.filter(i => i.type === "ammunition")) await renommer(i);
+    for (const famille of Object.keys(FAMILLES))
+      if (!game.items.find(i => i.type === "ammunition" && i.getFlag(MOD, "famille") === famille))
+        await Item.create(donneesReserve(famille, 1));
+    for (const a of game.actors) await equiperMunitions(a);
+  } catch (e) { console.warn(`${MOD} | munitions de réserve :`, e); }
+});
+Hooks.on("createItem", (item) => {
+  const a = item.parent;
+  if (!a || a.pack || !estResponsable()) return;
+  if (familleArme(item)) equiperMunitions(a);
+});
+
+/* ===== 14. Boutons « + » de l'onglet Équipement : illustration en fond ===== */
+const SVG_AJOUT = (() => {
+  const f = 'fill="#fff" fill-opacity=".38"', st = 'stroke="#fff" stroke-opacity=".38"';
+  const svg = (c) => `url("data:image/svg+xml;utf8,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">${c}</svg>`)}")`;
+  return {
+    epee: svg(`<g transform="rotate(45 32 32)" ${f}><polygon points="29,10 32,2 35,10 35,40 29,40"/><rect x="19" y="40" width="26" height="4" rx="2"/><rect x="30" y="44" width="4" height="12"/><circle cx="32" cy="59" r="3"/></g>`),
+    arc: svg(`<path d="M20 5 Q54 32 20 59" fill="none" ${st} stroke-width="4"/><line x1="20" y1="5" x2="20" y2="59" ${st} stroke-width="1.5"/><line x1="8" y1="32" x2="54" y2="32" ${st} stroke-width="2.5"/><polygon points="53,27 62,32 53,37" ${f}/><polygon points="6,27 14,32 6,37 10,32" ${f}/>`),
+    pistolet: svg(`<g ${f}><path d="M6 16 H58 V28 H6 Z"/><path d="M12 28 H32 L27 56 H10 Z"/><rect x="40" y="12" width="4" height="4"/></g><path d="M32 30 Q36 40 26 40" fill="none" ${st} stroke-width="3"/>`),
+    biceps: svg(`<path ${f} d="M4 60 L4 46 C6 34 18 26 30 28 C36 29 40 32 43 35 L41 24 C39 20 39 12 43 8 L53 5 C59 4 62 10 60 16 L57 23 L60 42 C61 53 55 60 45 60 Z"/>`),
+    cartouche: svg(`<g ${f}><path d="M24 25 V19 Q32 1 40 19 V25 Z"/><rect x="24" y="27" width="16" height="27" rx="1"/><rect x="22" y="55" width="20" height="5" rx="1"/></g>`)
+  };
+})();
+const AJOUTS = [
+  { types: ["meleeweapon"], re: /m[êe]l[ée]e/i, svg: "epee" },
+  { types: ["missileweapon"], re: /\bjet\b/i, svg: "arc" },
+  { types: ["firearm"], re: /arme [àa] feu/i, svg: "pistolet" },
+  { types: ["heavyweapon"], re: /arme lourde/i, svg: "biceps" },
+  { types: ["ammunition"], re: /munition/i, svg: "cartouche",
+    aide: "Crée une réserve de munitions vide (nom + quantité). La quantité = nombre de recharges complètes : chaque clic sur ↻ à côté d'une arme en consomme 1 et remplit l'arme.<br>Normalement inutile : chaque PJ reçoit automatiquement une réserve adaptée à ses armes (Munitions génériques, Flèches, Cellules d'énergie… toutes suffixées « (munitions) »)." }
+];
+function illustrerAjouts(app, element) {
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  if (!racine) return;
+  racine.querySelectorAll("a, button").forEach(b => {
+    if (b.classList.contains("te-ajout")) return;
+    const txt = (b.textContent ?? "").trim();
+    if (txt.length > 40) return;
+    const estAjout = /^\+/.test(txt) || b.querySelector(".fa-plus") || /create|add/i.test(b.dataset.action ?? "");
+    if (!estAjout) return;
+    const type = b.dataset.type ?? b.dataset.itemType;
+    const def = AJOUTS.find(d => (type && d.types.includes(type)) || (!type && d.re.test(txt)));
+    if (!def) return;
+    b.classList.add("te-ajout");
+    b.style.backgroundImage = SVG_AJOUT[def.svg];
+    if (def.aide) b.dataset.tooltip = def.aide;
+  });
+}
+Hooks.on("renderActorSheetV2", illustrerAjouts);
+
+/* ===== 15. Barre de raccourcis remplie automatiquement pour chaque joueur ===== */
+// Les raccourcis ouvrent la MÊME fenêtre de jet que la fiche (cibles, rafale, options…) : rien n'est sauté.
+const INTERACTIONS = ["intimidation", "maneuver", "taunt", "trick"];
+const COMPETENCES_FIXES = ["dodge", "find", "willpower"];
+const COMPETENCES_EXCLUES = new Set([...INTERACTIONS, ...COMPETENCES_FIXES,
+  "fireCombat", "meleeWeapons", "missileWeapons", "heavyWeapons", "energyWeapons", "unarmedCombat", "reality"]);
+Hooks.once("init", () => {
+  game.settings.register(MOD, "barreAuto", {
+    name: "Barre de raccourcis des joueurs remplie automatiquement",
+    hint: "Une seule fois par personnage, seulement dans les cases vides des pages 1 et 2 : attaques, sorts/miracles/pouvoirs (attaques d'abord), 4 interactions, Esquive, Trouver, Volonté, compétences favorites puis les 3 meilleures. Le joueur peut ensuite tout changer.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "barreArmes", {
+    name: "Barre de raccourcis : ajouter aussi les armes",
+    hint: "Armes et attaques spéciales en tête de barre (la fenêtre d'attaque complète s'ouvre quand même à chaque clic).",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+async function macroRaccourci(nom, commande, img) {
+  let m = game.macros.find(x => x.name === nom && x.command === commande);
+  if (!m) {
+    const d = { name: nom, type: "script", command: commande, ownership: { default: CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER } };
+    if (img) d.img = img;
+    m = await Macro.create(d);
+  }
+  return m;
+}
+async function remplirBarre(user) {
+  const acteur = user.character;
+  if (!acteur || user.isGM || acteur.type !== "stormknight") return;
+  if (user.getFlag(MOD, "barreV2") === acteur.id) return;
+  const sk = acteur.system?.skills ?? {};
+  const loc = (k) => game.i18n.localize(`torgeternity.skills.${k}`);
+  const locA = (k) => game.i18n.localize(`torgeternity.attributes.${k}`);
+  const cmpt = (k, inter) => [inter ? loc(k) : `${loc(k)}/${locA(sk[k].baseAttribute)}`,
+    `game.torgeternity.rollSkillMacro("${k}", "${sk[k].baseAttribute}", ${inter});`];
+  const objet = (it) => [it.name, `game.torgeternity.rollItemMacro("${it.name}","${it.type}");`, it.img];
+  const entrees = [];
+  // 1. Attaques : armes et attaques spéciales
+  if (game.settings.get(MOD, "barreArmes"))
+    for (const it of acteur.items.filter(i => ["meleeweapon", "missileweapon", "firearm", "heavyweapon", "customAttack"].includes(i.type))) entrees.push(objet(it));
+  // 2. Pouvoirs (sorts, miracles, psionique) : ceux d'attaque d'abord
+  const pouvoirs = acteur.items.filter(i => ["spell", "miracle", "psionicpower"].includes(i.type))
+    .sort((x, y) => Number(!!y.system?.isAttack) - Number(!!x.system?.isAttack));
+  for (const it of pouvoirs) entrees.push(objet(it));
+  // 3. Interactions, Esquive, Trouver, Volonté
+  for (const k of INTERACTIONS) if (sk[k]) entrees.push(cmpt(k, true));
+  for (const k of COMPETENCES_FIXES) if (sk[k]) entrees.push(cmpt(k, false));
+  // 4. Compétences favorites, puis les meilleures
+  const autres = Object.entries(sk).filter(([k, s]) => !COMPETENCES_EXCLUES.has(k) && (s?.isFav || Number(s?.adds) > 0))
+    .sort((a, b) => (Number(!!b[1].isFav) - Number(!!a[1].isFav)) || (Number(b[1].adds) - Number(a[1].adds)));
+  const favs = autres.filter(([, s]) => s?.isFav).map(([k]) => k);
+  const meilleures = autres.filter(([, s]) => !s?.isFav).slice(0, 3).map(([k]) => k);
+  for (const k of [...favs, ...meilleures]) entrees.push(cmpt(k, false));
+  // Cases libres des pages 1 et 2, sans doublon
+  const barre = user.hotbar ?? {};
+  const dejaLa = new Set(Object.values(barre).filter(id => game.macros.get(id)));
+  const libres = [];
+  for (let s = 1; s <= 20; s++) if (!barre[s] || !game.macros.get(barre[s])) libres.push(s);
+  const maj = {};
+  for (const [nom, cmd, img] of entrees) {
+    const m = await macroRaccourci(nom, cmd, img);
+    if (dejaLa.has(m.id)) continue;
+    const slot = libres.shift();
+    if (!slot) break;
+    maj[`hotbar.${slot}`] = m.id; dejaLa.add(m.id);
+  }
+  maj[`flags.${MOD}.barreV2`] = acteur.id;
+  await user.update(maj);
+}
+async function remplirToutesBarres() {
+  if (!game.user.isGM || !game.settings.get(MOD, "barreAuto")) return;
+  if (game.users.activeGM && game.users.activeGM !== game.user) return;
+  for (const u of game.users) { try { await remplirBarre(u); } catch (e) { console.warn(`${MOD} | barre de ${u.name}`, e); } }
+}
+Hooks.once("ready", remplirToutesBarres);
+Hooks.on("updateUser", (u, ch) => { if ("character" in ch) remplirToutesBarres(); });
+
+/* ===== 16. Cartes : main en éventail par défaut + « poser une carte dans ta Réserve ? » en fin de tour ===== */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "mainEventail", {
+    name: "Mains de cartes en éventail par défaut",
+    hint: "Active l'affichage « réaliste » du système (cartes en éventail, Réserve à côté) sur toutes les mains qui ne l'ont jamais réglé. Chacun peut le décocher dans l'en-tête de sa main.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "tailleCartes", {
+    name: "Taille des cartes en éventail",
+    hint: "Largeur d'une carte en pixels (la hauteur suit). 240 ≈ une carte réelle sur un écran de PC. Réglage propre à chaque joueur.",
+    scope: "client", config: true, type: Number, default: 240, range: { min: 140, max: 420, step: 10 },
+    onChange: () => Object.values(ui.windows ?? {}).concat([...(foundry.applications.instances?.values?.() ?? [])])
+      .forEach(a => { if (a?.element?.classList?.contains?.("te-main-eventail")) a.render(); })
+  });
+  game.settings.register(MOD, "reserveFinTour", {
+    name: "Fin de tour : proposer de poser une carte dans la Réserve",
+    hint: "Quand un Chevalier des Tempêtes termine son tour, son joueur voit sa main et peut poser une carte dans sa Réserve d'Action (règle : une carte à la fin de chaque tour).",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", async () => {
+  if (!estResponsable() || !game.settings.get(MOD, "mainEventail")) return;
+  for (const main of game.cards.filter(c => c.type === "hand"))
+    if (main.getFlag("torgeternity", "lifelike") === undefined) await main.setFlag("torgeternity", "lifelike", true);
+});
+Hooks.on("createCards", (main) => {
+  if (main.type === "hand" && estResponsable() && game.settings.get(MOD, "mainEventail")
+      && main.getFlag("torgeternity", "lifelike") === undefined) main.setFlag("torgeternity", "lifelike", true);
+});
+
+function destinataireReserve(acteur, auteurId) {
+  const joueurs = game.users.filter(u => u.active && !u.isGM && (u.character === acteur || acteur.testUserPermission(u, "OWNER")));
+  const titulaire = joueurs.find(u => u.character === acteur) ?? joueurs[0];
+  return titulaire ?? game.users.get(auteurId);
+}
+// Fin du tour : on ouvre la VRAIE main (éventail, taille réglable) avec un bandeau et un bouton par carte
+async function proposerReserve(acteur) {
+  const main = acteur.getDefaultHand?.();
+  if (!main || !main.cards.some(c => !c.system?.pooled)) return;
+  const feuille = main.sheet;
+  feuille._teFinTour = acteur.id;
+  await feuille.render({ force: true });
+  feuille.bringToFront?.();
+}
+async function poserEnReserve(main, carte) {
+  const acteur = game.actors.get(main.sheet._teFinTour) ?? game.user.character;
+  main.sheet._teFinTour = null;
+  await carte.update({ "system.pooled": true });
+  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ actor: acteur }),
+    content: `<p><b>${acteur?.name ?? game.user.name}</b> pose <b>${carte.name}</b> dans sa Réserve.</p><img src="${carte.img}" style="max-width:120px;border:none">` });
+}
+function bandeauFinTour(app, racine) {
+  const main = app.document;
+  racine.querySelector(".te-fin-tour")?.remove();
+  racine.querySelectorAll(".te-poser").forEach(b => b.remove());
+  racine.classList.toggle("te-fin-tour-actif", !!(app._teFinTour && main?.cards));
+  if (!app._teFinTour || !main?.cards) return;
+  const bandeau = document.createElement("div");
+  bandeau.className = "te-fin-tour";
+  bandeau.innerHTML = `<b>Fin du tour</b> : pose une carte dans ta Réserve d'Action ? Clique sur « Poser » sous la carte choisie.
+    <button type="button" class="te-pas-cette-fois"><i class="fa-solid fa-xmark"></i> Pas ce tour-ci</button>`;
+  bandeau.querySelector("button").addEventListener("click", () => { app._teFinTour = null; app.render(); });
+  (racine.querySelector(".window-content") ?? racine).prepend(bandeau);
+  racine.querySelectorAll("li.card[data-card-id]").forEach(li => {
+    const carte = main.cards.get(li.dataset.cardId);
+    if (!carte || carte.system?.pooled) return;
+    const bouton = document.createElement("button");
+    bouton.type = "button"; bouton.className = "te-poser";
+    bouton.innerHTML = `<i class="fa-solid fa-layer-group"></i> Poser`;
+    bouton.addEventListener("click", (ev) => { ev.stopPropagation(); ev.preventDefault(); poserEnReserve(main, carte); });
+    li.appendChild(bouton);
+  });
+}
+Hooks.on("updateCombatant", (combattant, changes, options, auteurId) => {
+  if (foundry.utils.getProperty(changes, "system.turnTaken") !== true) return;
+  if (!game.settings.get(MOD, "reserveFinTour")) return;
+  const acteur = combattant.actor;
+  if (!acteur || acteur.type !== "stormknight") return;
+  if (destinataireReserve(acteur, auteurId)?.id !== game.user.id) return;
+  proposerReserve(acteur);
+});
+
+/* ===== 17. Onglet « Aide de jeu » sur la fiche des Chevaliers des Tempêtes ===== */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "ongletAide", {
+    name: "Onglet « Aide de jeu » sur les fiches de personnage",
+    hint: "Ajoute un onglet de règles rapides (test, round, Possibilités, cartes, attaques, interactions, défenses, dommages, Contradictions). Recharger la page après modification.",
+    scope: "world", config: true, type: Boolean, default: true, requiresReload: true
+  });
+});
+Hooks.once("setup", () => {
+  if (!game.settings.get(MOD, "ongletAide")) return;
+  const entree = Object.values(CONFIG.Actor.sheetClasses?.stormknight ?? {}).find(s => s.cls?.TABS?.stormknight);
+  const cls = entree?.cls;
+  if (!cls) return console.warn(`${MOD} | fiche des Chevaliers des Tempêtes introuvable : pas d'onglet d'aide`);
+  cls.PARTS.teAide = { template: `modules/${MOD}/templates/aide.hbs`, scrollable: [""] };
+  const onglets = cls.TABS.stormknight.tabs;
+  if (!onglets.some(t => t.id === "teAide")) onglets.push({ id: "teAide", label: "Aide de jeu", icon: "fa-solid fa-circle-question" });
+  const avant = cls.prototype._configureRenderOptions;
+  cls.prototype._configureRenderOptions = function (options) {
+    avant.call(this, options);
+    if (this.actor?.type === "stormknight" && Array.isArray(options.parts) && options.parts.includes("tabs") && !options.parts.includes("teAide"))
+      options.parts.push("teAide");
+  };
+});
+
+/* ===== 18. Recharge « forcée » (Maj+clic sur ↻) : le MJ est prévenu ===== */
+// Le système recharge déjà sans consommer de munitions avec Maj+clic (bouclier lancé, arme récupérable…).
+function prevenirRechargeForcee(app, element) {
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  const acteur = app.document ?? app.actor;
+  if (!racine || !acteur) return;
+  racine.querySelectorAll('[data-action="reloadWeapon"]').forEach(b => {
+    if (b.dataset.teForce) return;
+    b.dataset.teForce = "1";
+    b.dataset.tooltip = "Clic : recharger (consomme 1 recharge de la réserve).<br>Maj+clic : recharger <b>sans munitions</b> (bouclier lancé, arme récupérée…) — le MJ est prévenu.";
+    b.addEventListener("click", (ev) => {
+      if (!ev.shiftKey) return;
+      const it = acteur.items.get(b.closest("[data-item-id]")?.dataset.itemId);
+      ChatMessage.create({
+        speaker: ChatMessage.getSpeaker({ actor: acteur }),
+        whisper: game.users.filter(u => u.isGM).map(u => u.id),
+        content: `<p>⚠️ <b>${acteur.name}</b> recharge <b>${it?.name ?? "son arme"}</b> <b>sans dépenser de munitions</b> (Maj+clic).</p><p><i>À valider par le MJ (ex. bouclier lancé : perdu seulement sur un échec critique, jusqu'à ce qu'il soit ramassé).</i></p>`
+      });
+    }, true);
+  });
+}
+Hooks.on("renderActorSheetV2", prevenirRechargeForcee);
+
+/* ===== 19. Main en éventail : grande, centrée, sans fenêtre autour ===== */
+Hooks.on("renderApplicationV2", (app, element) => {
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  const zone = racine?.querySelector?.("#handedCards");
+  if (racine?.querySelector?.("ol[data-cards]") && app.document?.type === "hand") bandeauFinTour(app, app.element);
+  if (!zone || !game.settings.get(MOD, "mainEventail")) {
+    // Mode « fenêtre » (interrupteur décoché) : on remet la fenêtre normale
+    if (app.element?.classList?.contains("te-main-eventail")) app.element.classList.remove("te-main-eventail");
+    return;
+  }
+  const fenetre = app.element;
+  fenetre.classList.add("te-main-eventail");
+  const largeur = game.settings.get(MOD, "tailleCartes");
+  fenetre.style.setProperty("--te-carte-l", `${largeur}px`);
+  fenetre.style.setProperty("--te-carte-h", `${Math.round(largeur * 1.45)}px`);
+  // Éventail : chaque carte pivote autour d'un point sous la main
+  for (const ol of zone.querySelectorAll("ol.cards")) {
+    ol.style.transform = "none";
+    const cartes = [...ol.children];
+    const n = cartes.length, ecart = Math.round(largeur * (n > 6 ? 0.27 : 0.4));
+    cartes.forEach((li, i) => {
+      const k = i - (n - 1) / 2;
+      li.style.transform = `rotate(${k * 6}deg)`;
+      li.style.left = `${k * ecart}px`;
+    });
+    ol.style.width = `${Math.max(1, n) * ecart + 120}px`;
+  }
+  // Centrée en bas de l'écran, une seule fois par ouverture
+  if (!app._teCentree) {
+    app._teCentree = true;
+    setTimeout(() => {
+      const l = Math.min(1100, window.innerWidth - 40);
+      app.setPosition({ width: l, height: "auto", left: Math.round((window.innerWidth - l) / 2) });
+      // Fenêtre collée au bas de l'écran, à sa hauteur réelle (barre juste au-dessus des cartes)
+      requestAnimationFrame(() => {
+        const h = app.element?.offsetHeight || Math.round(largeur * 1.45) + 120;
+        app.setPosition({ top: Math.max(10, window.innerHeight - h - 8) });
+      });
+    }, 50);
+  }
+});
+Hooks.on("closeApplicationV2", (app) => { if (app._teCentree) app._teCentree = false; });
+
+/* ===== 20. Main du joueur : mêmes propriétaires que son personnage =====
+   Sans droit « Propriétaire » sur sa main, un joueur ne peut ni choisir une carte ni la poser en Réserve
+   (« lacks permission to update Cards »). La main suit donc les propriétaires de l'acteur du même nom. */
+async function alignerMain(main) {
+  if (!main || main.type !== "hand") return;
+  const acteur = game.actors.find(a => a.type === "stormknight" && a.name === main.name)
+    ?? game.actors.find(a => a.type === "stormknight" && main.name.includes(a.name));
+  if (!acteur) return;
+  const OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+  const maj = {};
+  for (const u of game.users) {
+    if (u.isGM) continue;
+    if (acteur.testUserPermission(u, "OWNER") && (main.ownership[u.id] ?? main.ownership.default) < OWNER) maj[`ownership.${u.id}`] = OWNER;
+  }
+  if (Object.keys(maj).length) {
+    await main.update(maj);
+    console.log(`${MOD} | main « ${main.name} » : propriétaires alignés sur le personnage`);
+  }
+}
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(async () => { for (const m of game.cards.filter(c => c.type === "hand")) { try { await alignerMain(m); } catch (e) {} } }, 3000);
+});
+Hooks.on("createCards", (m) => { if (estResponsable()) setTimeout(() => alignerMain(m), 1500); });
+Hooks.on("updateActor", (a, chg) => {
+  if (!estResponsable() || a.type !== "stormknight" || !("ownership" in chg)) return;
+  for (const m of game.cards.filter(c => c.type === "hand")) alignerMain(m);
+});
+Hooks.on("updateUser", (u, chg) => {
+  if (!estResponsable() || !("character" in chg)) return;
+  for (const m of game.cards.filter(c => c.type === "hand")) alignerMain(m);
+});
+
+/* ===== 21. Premiers pas : visite guidée pour les nouveaux joueurs =====
+   Utilise les « visites guidées » de Foundry (Tours) : chaque étape éclaire un élément de l'écran
+   avec une bulle d'explication, boutons Suivant / Précédent, croix pour fermer.
+   Un bouton « ? » doré (en bas à gauche) la relance quand on veut. Lancée seule à la 1re connexion d'un joueur. */
+const ETAPES_VISITE = [
+  { id: "bienvenue", titre: "Bienvenue dans Torg Eternity !",
+    texte: "Cette visite montre l'essentiel en une minute. <b>Suivant</b> pour avancer, la <b>croix</b> pour fermer. Le bouton <b>?</b> doré, au-dessus de la liste des joueurs, la relance quand tu veux." },
+  { id: "perso", cibles: ["#te-boutons-joueur .te-ma-fiche", "#players"], titre: "Ton personnage",
+    texte: "Ce bouton (ou la touche <b>F</b>) ouvre ta fiche. Pas encore de personnage ? Le MJ t'en attribue un. Si c'est un archétype, une <b>copie à ton nom</b> est créée : l'original n'est jamais modifié." },
+  { id: "joueurs", cibles: ["#players"], titre: "Les joueurs connectés",
+    texte: "Ton nom et celui de ton personnage. Le point de couleur indique qui est connecté." },
+  { id: "acteurs", cibles: ['#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Ta fiche de personnage",
+    texte: "Onglet <b>Acteurs</b> : double-clic sur ton personnage pour ouvrir sa fiche. Tu peux aussi double-cliquer sur ton jeton sur la carte." },
+  { id: "fiche", titre: "La fiche",
+    texte: "Clique sur une <b>compétence</b> ou un <b>attribut</b> pour faire un jet. Les onglets du bord gauche mènent aux attaques, à l'équipement, aux pouvoirs. L'onglet <b>Aide de jeu</b> résume les règles utiles avec les pages du livre." },
+  { id: "barre", cibles: ["#hotbar"], titre: "La barre de raccourcis",
+    texte: "Tes armes, attaques, interactions et compétences favorites y sont rangées toutes seules. Un clic = la même fenêtre de jet que sur la fiche." },
+  { id: "cartes", titre: "Tes cartes de Destin",
+    texte: "L'icône de <b>cartes</b> en haut de ta fiche ouvre ta main. Clique une carte pour la voir en grand, puis choisis : jouer, montrer, donner, ou la poser dans ta <b>Réserve d'Action</b>. À la fin de ton tour, ta main s'ouvre pour poser une carte en Réserve." },
+  { id: "chat", cibles: ['#sidebar [data-tab="chat"]', '[data-tab="chat"]'], titre: "Le chat et les résultats",
+    texte: "Tous les jets s'affichent ici, avec le niveau de succès et les dommages. Tu peux aussi y écrire au groupe." },
+  { id: "combat", cibles: ['#sidebar [data-tab="combat"]', '[data-tab="combat"]'], titre: "Le combat",
+    texte: "L'ordre de jeu est ici (camp contre camp, selon la carte de Conflit). Quand tu as fini ton tour, coche <b>tour joué</b>." },
+  { id: "jeton", titre: "Ton jeton sur la carte",
+    texte: "Glisse-le pour te déplacer. Clic sur ton jeton : un bandeau explique tes états (Déstabilisé, Vulnérable…). <b>Ctrl + clic</b> sur des ennemis pour les cibler avant une attaque." },
+  { id: "fin", titre: "C'est parti !",
+    texte: "En cas de doute : l'onglet <b>Aide de jeu</b> de ta fiche, ou demande au MJ. Bonne partie !" }
+];
+
+// Ouvre un onglet de la barre latérale (et la déplie) pour que la bulle tombe au bon endroit
+async function ouvrirOnglet(onglet) {
+  try { if (ui.sidebar?.expand) ui.sidebar.expand(); else if (ui.sidebar?._collapsed) ui.sidebar.expand?.(); } catch (e) {}
+  try {
+    if (ui.sidebar?.changeTab) ui.sidebar.changeTab(onglet, "primary");
+    else ui.sidebar?.activateTab?.(onglet);
+  } catch (e) {}
+  await new Promise(r => setTimeout(r, 350));
+}
+const RE_DOSSIER_PJ = /player.?character|personnages?.?(des )?joueurs|arch[ée]typ|pr[ée].?tir|mod[eè]le/i;
+function dossierPersonnages() {
+  const f = game.folders.filter(f => f.type === "Actor" && RE_DOSSIER_PJ.test(f.name))
+    .sort((x, y) => (/arch|pr[ée]|mod|player/i.test(y.name) ? 1 : 0) - (/arch|pr[ée]|mod|player/i.test(x.name) ? 1 : 0))[0];
+  return f ? `[data-folder-id="${f.id}"]` : null;
+}
+// Étapes ajoutées quand le joueur n'a pas encore de personnage
+function etapesChoixPerso() {
+  return [
+    { id: "choix-acteurs", onglet: "actors", cibles: ['#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Choisir ton personnage",
+      texte: "Tous les personnages sont dans l'onglet <b>Acteurs</b> (il vient de s'ouvrir à droite)." },
+    { id: "choix-dossier", onglet: "actors", cibles: [() => dossierPersonnages(), "#actors .directory-list", "#actors"], titre: "Les personnages disponibles",
+      texte: "Ouvre ce dossier, puis <b>clic droit</b> (ou <b>⋮</b>) sur le personnage qui te plaît → <b>M'attribuer ce personnage</b>. Si c'est un archétype, tu reçois ta propre copie : l'original reste intact. Changer plus tard : clic droit sur ton personnage → <b>Abandonner ce personnage</b>." }
+  ];
+}
+
+async function lancerVisite() {
+  const TourCls = foundry.nue?.Tour ?? globalThis.Tour;
+  if (!TourCls) { ui.notifications.warn("Visite guidée indisponible dans cette version de Foundry."); return; }
+  let etapes = [...ETAPES_VISITE];
+  if (!game.user.isGM && !game.user.character) etapes.splice(1, 0, ...etapesChoixPerso());
+  const parId = Object.fromEntries(etapes.map(e => [e.id, e]));
+  const ONGLET = { acteurs: "actors", chat: "chat", combat: "combat" };
+  class VisiteTorg extends TourCls {
+    async _preStep() {
+      const e = parId[this.currentStep?.id];
+      const onglet = e?.onglet ?? ONGLET[e?.id];
+      if (onglet) await ouvrirOnglet(onglet);
+      // La cible est cherchée au moment de l'étape (l'onglet vient peut-être de s'ouvrir)
+      const sel = (e?.cibles ?? []).map(c => typeof c === "function" ? c() : c).find(c => c && document.querySelector(c));
+      if (sel) this.currentStep.selector = sel; else delete this.currentStep.selector;
+      return super._preStep();
+    }
+  }
+  const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${e.texte}</p>` }));
+  const visite = new VisiteTorg({ namespace: MOD, id: "premiers-pas", title: "Premiers pas Torg", steps, canBeResumed: false, display: true }, { id: "premiers-pas", namespace: MOD });
+  try { await visite.reset(); } catch (e) {}
+  await visite.start();
+}
+
+// Boutons rapides du joueur : « Ma fiche » et « ? » (visite), rangés dans la liste des joueurs
+function ouvrirMaFiche() {
+  const perso = game.user.character;
+  if (perso) return perso.sheet.render(true);
+  ui.notifications.info("Tu n'as pas encore de personnage : le MJ t'en attribue un (clic droit sur ton nom dans la liste des joueurs → Configuration de l'utilisateur).");
+}
+function boutonVisite() {
+  let barre = document.getElementById("te-boutons-joueur");
+  if (!barre) {
+    barre = document.createElement("div");
+    barre.id = "te-boutons-joueur";
+    const fiche = document.createElement("button");
+    fiche.type = "button"; fiche.className = "te-bouton-rond te-ma-fiche";
+    fiche.dataset.tooltip = "Ouvrir ma fiche de personnage (touche F)";
+    fiche.innerHTML = '<i class="fa-solid fa-id-card"></i>';
+    fiche.addEventListener("click", ouvrirMaFiche);
+    const aide = document.createElement("button");
+    aide.type = "button"; aide.id = "te-visite"; aide.className = "te-bouton-rond";
+    aide.dataset.tooltip = "Visite guidée : premiers pas";
+    aide.innerHTML = '<i class="fa-solid fa-question"></i>';
+    aide.addEventListener("click", () => lancerVisite());
+    barre.append(fiche, aide);
+  }
+  // Dans la liste des joueurs (en bas à gauche, à l'écart des outils du MJ) ; sinon en haut à droite
+  const joueurs = document.getElementById("players");
+  if (joueurs) { if (barre.parentElement !== joueurs) joueurs.prepend(barre); barre.classList.remove("te-flottant"); }
+  else { if (!barre.parentElement) document.body.appendChild(barre); barre.classList.add("te-flottant"); }
+}
+Hooks.on("renderPlayers", () => { if (game.settings.get(MOD, "visiteGuidee")) setTimeout(boutonVisite, 0); });
+Hooks.on("renderPlayerList", () => { if (game.settings.get(MOD, "visiteGuidee")) setTimeout(boutonVisite, 0); });
+
+Hooks.once("init", () => {
+  game.keybindings.register(MOD, "maFiche", {
+    name: "Ouvrir ma fiche de personnage", editable: [{ key: "KeyF" }],
+    onDown: () => { ouvrirMaFiche(); return true; }
+  });
+  game.settings.register(MOD, "visiteGuidee", {
+    name: "Visite guidée « Premiers pas »",
+    hint: "Bouton ? doré en bas à gauche qui lance une visite pas à pas de l'interface. Lancée toute seule à la première connexion de chaque joueur.",
+    scope: "world", config: true, type: Boolean, default: true, requiresReload: true
+  });
+});
+Hooks.once("ready", () => {
+  if (!game.settings.get(MOD, "visiteGuidee")) return;
+  boutonVisite();
+  if (!game.user.isGM && !game.user.getFlag(MOD, "visiteVue")) {
+    setTimeout(async () => { await lancerVisite(); await game.user.setFlag(MOD, "visiteVue", true); }, 4000);
+  }
+});
+
+/* ===== 17 bis. Aide de jeu toujours accessible : bouton « ? » dans la barre de titre de la fiche =====
+   Si l'onglet n'apparaît pas (la fiche du système dessine ses onglets elle-même), ce bouton ouvre la même aide
+   dans une petite fenêtre à part. */
+async function ouvrirAide() {
+  const rendre = foundry.applications?.handlebars?.renderTemplate ?? globalThis.renderTemplate;
+  let html = await rendre(`modules/${MOD}/templates/aide.hbs`, { tab: { cssClass: "active", group: "teAide", id: "teAide" } });
+  html = `<div class="te-aide-fenetre">${html}</div>`;
+  const D = foundry.applications.api.DialogV2;
+  new D({ window: { title: "Aide de jeu", icon: "fa-solid fa-circle-question", resizable: true },
+          position: { width: 560, height: Math.min(760, window.innerHeight - 60) },
+          content: html, buttons: [{ action: "ok", label: "Fermer", default: true }] }).render({ force: true });
+}
+Hooks.on("renderActorSheetV2", (app, element) => {
+  if (!game.settings.get(MOD, "ongletAide")) return;
+  const acteur = app.document ?? app.actor;
+  if (acteur?.type !== "stormknight") return;
+  const fenetre = app.element;
+  const entete = fenetre?.querySelector(".window-header");
+  if (!entete || entete.querySelector(".te-bouton-aide")) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "header-control icon fa-solid fa-circle-question te-bouton-aide";
+  b.dataset.tooltip = "Aide de jeu (règles rapides)";
+  b.setAttribute("aria-label", "Aide de jeu");
+  b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); ouvrirAide(); });
+  const fermer = entete.querySelector('[data-action="close"]');
+  entete.insertBefore(b, fermer ?? null);
+});
+
+/* ===== 22. Choisir un archétype sans abîmer l'original =====
+   Quand un joueur reçoit comme personnage un acteur « modèle » (dossier Archétypes / Pré-tirés / Modèles,
+   ou marqué modèle), le MJ crée tout seul une copie à son nom et la lui attribue : l'original reste intact. */
+const RE_MODELES = /arch[ée]typ|pr[ée].?tir|mod[eè]le|template|player.?character/i;
+function estModele(a) {
+  if (!a || a.getFlag(MOD, "copiePerso")) return false;
+  if (a.getFlag(MOD, "modele")) return true;
+  for (let f = a.folder; f; f = f.folder) if (RE_MODELES.test(f.name)) return true;
+  return false;
+}
+async function copierPourJoueur(user, modele) {
+  const { OWNER, OBSERVER } = CONST.DOCUMENT_OWNERSHIP_LEVELS;
+  let dossier = game.folders.find(f => f.type === "Actor" && f.name === "Personnages des joueurs");
+  if (!dossier) dossier = await Folder.create({ name: "Personnages des joueurs", type: "Actor", color: "#7a5c1e" });
+  const data = modele.toObject();
+  delete data._id;
+  data.name = `${modele.name} (${user.name})`;
+  data.folder = dossier.id;
+  data.ownership = { default: OBSERVER, [user.id]: OWNER };
+  foundry.utils.setProperty(data, `flags.${MOD}.copiePerso`, { modele: modele.uuid, joueur: user.id });
+  if (data.prototypeToken) { data.prototypeToken.actorLink = true; data.prototypeToken.name = data.name; }
+  const copie = await Actor.create(data);
+  await user.update({ character: copie.id });
+  ui.notifications.info(`${user.name} reçoit « ${copie.name} », une copie de l'archétype (l'original n'est pas modifié).`);
+  ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
+    content: `<p>🎭 <b>${user.name}</b> joue <b>${copie.name}</b> (copie de l'archétype « ${modele.name} »). Ouvre ta fiche avec le bouton <i class="fa-solid fa-id-card"></i> ou la touche <b>F</b>.</p>` });
+}
+Hooks.on("updateUser", (user, chg) => {
+  if (!estResponsable() || user.isGM || !chg.character) return;
+  const a = game.actors.get(chg.character);
+  if (estModele(a)) copierPourJoueur(user, a);
+});
+
+/* ===== 23. Barre de titre de la fiche : jeton à glisser + « entrer dans le combat » ===== */
+async function entrerEnCombat(acteur) {
+  const scene = canvas?.scene;
+  const jetons = acteur.getActiveTokens(true, true).filter(t => t.parent === scene);
+  if (!jetons.length) return ui.notifications.warn(`Pose d'abord le jeton de ${acteur.name} sur la carte (glisse-le depuis la barre de titre de la fiche).`);
+  const combat = game.combats.find(c => c.scene === scene || !c.scene) ?? game.combat;
+  if (!combat) return ui.notifications.warn("Aucune rencontre en cours sur cette scène : le MJ doit d'abord créer le combat.");
+  const absents = jetons.filter(t => !combat.combatants.some(c => c.tokenId === t.id));
+  if (!absents.length) return ui.notifications.info(`${acteur.name} est déjà dans le combat.`);
+  try {
+    await combat.createEmbeddedDocuments("Combatant", absents.map(t => ({ tokenId: t.id, sceneId: scene.id, actorId: acteur.id, hidden: t.hidden })));
+    ui.notifications.info(`${acteur.name} entre dans le combat.`);
+  } catch (e) {
+    ui.notifications.error("Impossible d'entrer dans le combat : demande au MJ (droits insuffisants).");
+  }
+}
+Hooks.on("renderActorSheetV2", (app) => {
+  const acteur = app.document ?? app.actor;
+  if (!acteur || !["stormknight", "threat"].includes(acteur.type) || !acteur.isOwner) return;
+  const entete = app.element?.querySelector(".window-header");
+  if (!entete || entete.querySelector(".te-jeton-glisser")) return;
+  const fermer = entete.querySelector('[data-action="close"]');
+  // Jeton à glisser sur la carte
+  const img = document.createElement("img");
+  img.className = "te-jeton-glisser";
+  img.src = acteur.prototypeToken?.texture?.src || acteur.img;
+  img.draggable = true;
+  img.dataset.tooltip = "Glisse ce jeton sur la carte pour placer ton personnage";
+  img.addEventListener("dragstart", (ev) => {
+    ev.stopPropagation();
+    ev.dataTransfer.setData("text/plain", JSON.stringify({ type: "Actor", uuid: acteur.uuid }));
+  });
+  img.addEventListener("mousedown", (ev) => ev.stopPropagation()); // ne pas déplacer la fenêtre
+  // Entrer dans le combat
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "header-control icon fa-solid fa-swords te-entrer-combat";
+  b.dataset.tooltip = "Entrer dans le combat (rencontre en cours)";
+  b.setAttribute("aria-label", "Entrer dans le combat");
+  b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); entrerEnCombat(acteur); });
+  entete.insertBefore(img, entete.querySelector(".te-bouton-aide") ?? fermer ?? null);
+  entete.insertBefore(b, entete.querySelector(".te-bouton-aide") ?? fermer ?? null);
+});
+
+/* ===== 24. Le joueur prend ou abandonne son personnage lui-même (onglet Acteurs, clic droit / ⋮) =====
+   « M'attribuer ce personnage » : copie si c'est un archétype, sinon attribution directe.
+   « Abandonner ce personnage » : après confirmation, la copie est supprimée et le joueur peut en reprendre un.
+   Le joueur n'a pas les droits pour le faire : la demande part au MJ connecté, qui l'exécute tout seul. */
+const CANAL = `module.${MOD}`;
+// Une copie de joueur : marquée par le module, ou rangée dans « Personnages des joueurs »
+function estCopie(a) {
+  if (!a) return false;
+  if (a.getFlag(MOD, "copiePerso")) return true;
+  for (let f = a.folder; f; f = f.folder) if (f.name === "Personnages des joueurs") return true;
+  return false;
+}
+// Le personnage actuel du joueur (un personnage rangé dans « Anciens PJ » ne compte plus)
+function persoActuel(u = game.user) {
+  const c = u.character;
+  return c && !c.getFlag(MOD, "ancienPJ") ? c : null;
+}
+const idDe = (li) => { const el = li?.[0] ?? li; return el?.dataset?.entryId ?? el?.dataset?.documentId ?? el?.dataset?.actorId; };
+const valeurXP = (a) => {
+  const x = a.system?.xp;
+  const v = typeof x === "number" ? x : (x?.earned ?? x?.value ?? x?.total ?? a.system?.details?.xp);
+  return Number.isFinite(Number(v)) ? Number(v) : null;
+};
+function proprietaireJoueur(a) {
+  return game.users.find(u => !u.isGM && a.testUserPermission(u, "OWNER"));
+}
+async function executerPrendre(user, a) {
+  if (!user || !a || persoActuel(user)) return;
+  if (a.getFlag(MOD, "ancienPJ")) return;
+  // Son propre personnage (déjà à lui) : simple attribution. Tout le reste : TOUJOURS une copie, l'original ne bouge jamais.
+  if (a.getFlag(MOD, "copiePerso")?.joueur === user.id || (a.getFlag(MOD, "copiePerso") && a.testUserPermission(user, "OWNER"))) {
+    await user.update({ character: a.id });
+    return;
+  }
+  return copierPourJoueur(user, a);
+}
+async function executerAbandonner(user, a) {
+  if (!user || !a || user.character?.id !== a.id) return;
+  if (!estCopie(a)) {
+    // Jamais un original : on retire seulement l'attribution, sans déplacer ni marquer le personnage
+    await user.update({ character: null });
+    return;
+  }
+  const { OBSERVER } = CONST.DOCUMENT_OWNERSHIP_LEVELS;
+  // Le personnage n'est pas supprimé : il part dans « Anciens PJ », consultable par son joueur (historique, XP)
+  let dossier = game.folders.find(f => f.type === "Actor" && f.name === "Anciens PJ");
+  if (!dossier) dossier = await Folder.create({ name: "Anciens PJ", type: "Actor", color: "#555555" });
+  await user.update({ character: null });
+  const date = new Date().toLocaleDateString("fr-FR");
+  await a.update({
+    folder: dossier.id,
+    [`ownership.${user.id}`]: OBSERVER,
+    [`flags.${MOD}.ancienPJ`]: { joueur: user.id, nomJoueur: user.name, date, xp: valeurXP(a) }
+  });
+  ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
+    content: `<p>🚪 <b>${user.name}</b> a abandonné <b>${a.name}</b> (${date}). Il est rangé dans <b>Anciens PJ</b>, consultable mais plus jouable. Un nouveau personnage se choisit dans l'onglet Acteurs.</p>` });
+}
+let attenteAttribution = null, minuteurAttente = null;
+function demanderAuMJ(type, actorId) {
+  if (game.user.isGM) {
+    const a = game.actors.get(actorId);
+    return type === "prendre" ? executerPrendre(game.user, a) : executerAbandonner(game.user, a);
+  }
+  if (!game.users.some(u => u.isGM && u.active)) return ui.notifications.warn("Le MJ doit être connecté pour cela.");
+  if (attenteAttribution) return ui.notifications.warn("Une demande est déjà en cours : attends la réponse du MJ.");
+  attenteAttribution = actorId;
+  ui.actors?.render();
+  game.socket.emit(CANAL, { type, actorId, userId: game.user.id });
+  ui.notifications.info("Demande envoyée au MJ…");
+  minuteurAttente = setTimeout(() => {
+    attenteAttribution = null; ui.actors?.render();
+    ui.notifications.error("Le MJ n'a pas répondu. Le MJ doit relancer le monde (retour à l'écran d'accueil puis Lancer le monde) après la mise à jour du module.");
+  }, 8000);
+}
+const enCours = new Set();
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, async (msg) => {
+    if (msg?.type === "reponse") {
+      if (msg.userId !== game.user.id) return;
+      attenteAttribution = null; clearTimeout(minuteurAttente);
+      ui.actors?.render();
+      if (msg.ok) ui.notifications.info(msg.texte); else ui.notifications.warn(msg.texte);
+      return;
+    }
+    if (!estResponsable() || !msg?.type) return;
+    const user = game.users.get(msg.userId), a = game.actors.get(msg.actorId);
+    if (!user || enCours.has(user.id)) return;
+    enCours.add(user.id);
+    let ok = true, texte = "";
+    try {
+      if (msg.type === "prendre") {
+        if (persoActuel(user)) { ok = false; texte = `Tu as déjà un personnage : ${user.character.name}.`; }
+        else { await executerPrendre(user, a); texte = user.character ? `Tu as reçu ta propre copie : ${user.character.name} (l'original n'est pas modifié). Ouvre ta fiche avec la touche F.` : "Le MJ n'a pas pu t'attribuer ce personnage."; ok = !!user.character; }
+      } else if (msg.type === "supprimer") { await executerSupprimer(user, a); texte = "Ancien PJ supprimé."; ok = true;
+      } else if (msg.type === "abandonner") { await executerAbandonner(user, a); texte = "Personnage abandonné : il est rangé dans « Anciens PJ »."; }
+    } catch (e) { ok = false; texte = "Erreur chez le MJ : " + e.message; console.error(e); }
+    finally { enCours.delete(user.id); }
+    game.socket.emit(CANAL, { type: "reponse", userId: user.id, ok, texte });
+  });
+});
+async function confirmerAbandon(a) {
+  const xp = valeurXP(a);
+  const D = foundry.applications.api.DialogV2;
+  const ok = await D.confirm({
+    window: { title: "Abandonner ce personnage ?", icon: "fa-solid fa-triangle-exclamation" },
+    content: `<p><b>${a.name}</b> ne sera plus ton personnage : tu ne pourras plus jouer avec.</p>`
+      + `<p>📚 Il n'est pas supprimé : il part dans le dossier <b>Anciens PJ</b>, où tu peux toujours consulter sa fiche (historique, équipement, XP).</p>`
+      + `<p>📝 Son expérience ne passe pas à ton prochain personnage${xp !== null ? ` (<b>${xp} XP</b>)` : ""}.</p>`,
+    yes: { label: "Abandonner", icon: "fa-solid fa-door-open" }, no: { label: "Annuler", default: true }
+  });
+  if (ok) demanderAuMJ("abandonner", a.id);
+}
+function optionsActeurs(_app, options) {
+  options.push({
+    name: "M'attribuer ce personnage", icon: '<i class="fa-solid fa-user-plus"></i>',
+    condition: (li) => {
+      const a = game.actors.get(idDe(li));
+      if (!a || a.type !== "stormknight" || game.user.character || a.getFlag(MOD, "ancienPJ")) return false;
+      if (estModele(a)) return true;
+      const p = proprietaireJoueur(a);
+      return !p || p.id === game.user.id;
+    },
+    callback: (li) => demanderAuMJ("prendre", idDe(li))
+  });
+  options.push({
+    name: "Abandonner ce personnage", icon: '<i class="fa-solid fa-door-open"></i>',
+    condition: (li) => game.user.character?.id === idDe(li),
+    callback: (li) => { const a = game.actors.get(idDe(li)); if (a) confirmerAbandon(a); }
+  });
+}
+Hooks.on("getActorContextOptions", optionsActeurs);
+Hooks.on("getActorDirectoryEntryContext", optionsActeurs);
+
+/* ===== 25. Les mêmes choix dans le menu ⋮ de la fiche ===== */
+function optionsMenuFiche(app, controls) {
+  const a = app.document ?? app.actor;
+  if (!(a instanceof Actor) || a.type !== "stormknight" || !Array.isArray(controls)) return;
+  if (controls.some(c => c.action === "teCombat" || c.action === "teAttribuer" || c.action === "teAbandonner")) return;
+  const peutPrendre = !game.user.isGM && peutSAttribuer(a);
+  if (peutPrendre) controls.push({ action: "teAttribuer", icon: "fa-solid fa-user-plus", label: "M'attribuer ce personnage",
+    onClick: () => demanderAuMJ("prendre", a.id) });
+  if (game.user.character?.id === a.id) controls.push({ action: "teAbandonner", icon: "fa-solid fa-door-open", label: "Abandonner ce personnage",
+    onClick: () => confirmerAbandon(a) });
+  if (a.isOwner) controls.push({ action: "teCombat", icon: "fa-solid fa-swords", label: "Entrer dans le combat",
+    onClick: () => entrerEnCombat(a) });
+}
+Hooks.on("getHeaderControlsApplicationV2", optionsMenuFiche);
+Hooks.on("getHeaderControlsActorSheetV2", optionsMenuFiche);
+
+/* ===== 26. Bouton « + » au bout de la ligne dans l'onglet Acteurs : un clic, on a son perso ===== */
+function peutSAttribuer(a) {
+  // Règle simple : tu as un personnage → pas de « + » ; tu n'en as pas → « + » sur les originaux
+  if (!a || a.type !== "stormknight" || persoActuel()) return false;
+  if (a.getFlag(MOD, "ancienPJ")) return false;
+  const c = a.getFlag(MOD, "copiePerso");
+  if (estCopie(a)) return c?.joueur === game.user.id;
+  return true;
+}
+async function supprimerAncienPJ(a) {
+  const D = foundry.applications.api.DialogV2;
+  const ok1 = await D.confirm({ window: { title: "Supprimer cet ancien PJ ?", icon: "fa-solid fa-trash" },
+    content: `<p>Supprimer <b>${a.name}</b> du dossier « Anciens PJ » ?</p>`,
+    yes: { label: "Oui", icon: "fa-solid fa-trash" }, no: { label: "Non", default: true } });
+  if (!ok1) return;
+  const ok2 = await D.confirm({ window: { title: "Êtes-vous vraiment sûr ?", icon: "fa-solid fa-triangle-exclamation" },
+    content: `<p>⚠️ <b>${a.name}</b> sera <b>supprimé définitivement</b>, avec sa fiche et son historique. Impossible de revenir en arrière.</p>`,
+    yes: { label: "Supprimer définitivement", icon: "fa-solid fa-trash" }, no: { label: "Non", default: true } });
+  if (!ok2) return;
+  if (game.user.isGM) return executerSupprimer(game.user, a);
+  if (!game.users.some(u => u.isGM && u.active)) return ui.notifications.warn("Le MJ doit être connecté pour cela.");
+  game.socket.emit(CANAL, { type: "supprimer", actorId: a.id, userId: game.user.id });
+}
+async function executerSupprimer(user, a) {
+  const f = a?.getFlag(MOD, "ancienPJ");
+  if (!f || !(user.isGM || f.joueur === user.id)) return;
+  for (const m of game.cards.filter(c => c.type === "hand" && c.name === a.name)) await m.delete();
+  const nom = a.name;
+  await a.delete();
+  ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
+    content: `<p>🗑️ L'ancien PJ <b>${nom}</b> a été supprimé par ${user.name}.</p>` });
+}
+function boutonsAttribuer(app, element) {
+  const racine = element instanceof HTMLElement ? element : element?.[0] ?? app.element;
+  if (!racine) return;
+  racine.querySelectorAll("li.directory-item[data-entry-id], li.document[data-entry-id], li[data-document-id]").forEach(li => {
+    li.querySelectorAll(".te-attribuer, .te-corbeille").forEach(x => x.remove());
+    const id = li.dataset.entryId ?? li.dataset.documentId;
+    const a = game.actors.get(id);
+    if (!a) return;
+    // Corbeille des anciens PJ (MJ, ou l'ancien joueur), double confirmation
+    const ancien = a.getFlag(MOD, "ancienPJ");
+    if (ancien && (game.user.isGM || ancien.joueur === game.user.id)) {
+      const t = document.createElement("a");
+      t.className = "te-corbeille"; t.dataset.tooltip = "Supprimer cet ancien PJ";
+      t.innerHTML = '<i class="fa-solid fa-trash"></i>';
+      t.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); supprimerAncienPJ(a); });
+      li.appendChild(t);
+      return;
+    }
+    if (game.user.isGM || !peutSAttribuer(a)) return;
+    const copie = !a.getFlag(MOD, "copiePerso");
+    const b = document.createElement("a");
+    b.className = "te-attribuer";
+    b.dataset.tooltip = copie ? "M'attribuer ce personnage (je reçois ma propre copie, l'original ne bouge pas)" : "Reprendre mon personnage";
+    b.innerHTML = '<i class="fa-solid fa-plus"></i>';
+    if (attenteAttribution) {
+      b.classList.add("te-attente");
+      if (attenteAttribution === a.id) { b.innerHTML = '<i class="fa-solid fa-hourglass-half"></i>'; b.dataset.tooltip = "Demande en cours…"; }
+    }
+    b.addEventListener("click", (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      if (attenteAttribution) return;
+      demanderAuMJ("prendre", a.id);
+    });
+    li.appendChild(b);
+  });
+}
+Hooks.on("renderActorDirectory", boutonsAttribuer);
+Hooks.on("updateUser", (u, chg) => { if (u.id === game.user.id && "character" in chg) setTimeout(() => ui.actors?.render(), 200); });
+Hooks.on("deleteActor", () => { if (!game.user.isGM) setTimeout(() => ui.actors?.render(), 200); });
+Hooks.on("createActor", () => { if (!game.user.isGM) setTimeout(() => ui.actors?.render(), 200); });
+Hooks.on("updateActor", (a, chg) => { if (!game.user.isGM && ("ownership" in chg || "flags" in chg)) ui.actors?.render(); });
+
+
+/* Réparation : un original marqué « ancien PJ » par la version 1.33 (avant la copie systématique) */
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(async () => {
+    const touches = game.actors.filter(a => a.getFlag(MOD, "ancienPJ") && !a.getFlag(MOD, "copiePerso"));
+    for (const a of touches) await a.unsetFlag(MOD, "ancienPJ");
+    if (touches.length) ChatMessage.create({ whisper: game.users.filter(u => u.isGM).map(u => u.id),
+      content: `<p>🔧 Originaux réparés (plus marqués « ancien PJ ») : <b>${touches.map(a => a.name).join(", ")}</b>. Ils sont dans « Anciens PJ » : <b>glisse-les dans leur dossier d'origine</b> (ex. Player Characters).</p>` });
+  }, 5000);
+});
+
+/* ===== 27. « Mon apparence » : le joueur change le portrait et le jeton de SA copie (jamais l'original) ===== */
+function peutModifierApparence(a) {
+  if (!a) return false;
+  if (game.user.isGM) return true;
+  return a.isOwner && estCopie(a) && !a.getFlag(MOD, "ancienPJ");
+}
+async function ouvrirApparence(a) {
+  if (!peutModifierApparence(a)) return ui.notifications.warn("Tu ne peux modifier que l'apparence de ton propre personnage (ta copie), pas l'original.");
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+  const peutParcourir = game.user.can?.("FILES_BROWSE");
+  const peutEnvoyer = game.user.can?.("FILES_UPLOAD");
+  let portrait = a.img, jeton = a.prototypeToken?.texture?.src || a.img;
+  let pied = (await imagePied(a)) ?? "";
+  const content = `
+  <div class="te-apparence">
+    <div class="te-app-col">
+      <h3>Portrait</h3>
+      <img class="te-app-portrait" src="${portrait}">
+      <p class="te-app-taille">Idéal : <b>512 × 512 px</b> (carré), visage centré, .webp ou .png.</p>
+      ${peutParcourir ? `<button type="button" data-choisir="portrait"><i class="fa-solid fa-folder-open"></i> Choisir / téléverser…</button>` : ""}
+      <input type="text" name="portrait" placeholder="ou colle l'adresse d'une image (https://…)" value="">
+    </div>
+    <div class="te-app-col">
+      <h3>Jeton</h3>
+      <img class="te-app-jeton" src="${jeton}">
+      <p class="te-app-taille">Idéal : <b>400 × 400 px</b>, rond, fond transparent (.png ou .webp).</p>
+      ${peutParcourir ? `<button type="button" data-choisir="jeton"><i class="fa-solid fa-folder-open"></i> Choisir / téléverser…</button>` : ""}
+      <input type="text" name="jeton" placeholder="ou colle l'adresse d'une image (https://…)" value="">
+      <label class="te-app-meme"><input type="checkbox" name="meme"> Utiliser le portrait comme jeton</label>
+    </div>
+    <div class="te-app-col">
+      <h3>En pied</h3>
+      <img class="te-app-pied" src="${pied || "icons/svg/mystery-man.svg"}">
+      <p class="te-app-taille">Idéal : <b>600 × 1200 px</b> (vertical), personnage entier, fond transparent.</p>
+      ${peutParcourir ? `<button type="button" data-choisir="pied"><i class="fa-solid fa-folder-open"></i> Choisir / téléverser…</button>` : ""}
+      <input type="text" name="pied" placeholder="ou colle l'adresse d'une image (https://…)" value="">
+    </div>
+  </div>
+  ${peutParcourir && peutEnvoyer ? "" : `<p class="te-app-info">ℹ️ Pour téléverser tes propres images, le MJ doit autoriser les joueurs à <b>utiliser l'explorateur de fichiers</b> et à <b>téléverser des fichiers</b> (Paramètres → Configurer les permissions). En attendant, colle l'adresse d'une image en ligne.</p>`}
+  <details class="te-app-guide"><summary>🎨 Où trouver ou fabriquer un beau jeton ?</summary>
+    <ul>
+      <li><b>Token Stamp 2</b> (rolladvantage.com/tokenstamp) : gratuit, transforme n'importe quelle image en jeton rond avec bordure, en quelques clics. Le plus simple.</li>
+      <li><b>Hero Forge</b> (heroforge.com) : crée ton personnage en 3D (homme, femme, tenue…), puis capture le portrait.</li>
+      <li><b>2-Minute Tabletop</b> (2minutetabletop.com) et <b>Forgotten Adventures</b> (forgotten-adventures.net) : grandes bibliothèques de jetons prêts à l'emploi.</li>
+      <li>Un <b>générateur d'images</b> : demande « portrait, style pulp années 30, fond neutre », puis passe l'image dans Token Stamp pour le jeton.</li>
+      <li>Garde le même personnage pour le portrait et le jeton : on le reconnaît mieux sur la carte.</li>
+    </ul>
+  </details>`;
+  const D = foundry.applications.api.DialogV2;
+  const d = new D({
+    window: { title: `Mon apparence : ${a.name}`, icon: "fa-solid fa-palette" },
+    position: { width: 820 },
+    content,
+    buttons: [
+      { action: "ok", label: "Enregistrer", icon: "fa-solid fa-floppy-disk", default: true, callback: async (ev, btn, dlg) => {
+        const el = dlg.element ?? dlg;
+        const urlP = el.querySelector('input[name="portrait"]').value.trim();
+        const urlJ = el.querySelector('input[name="jeton"]').value.trim();
+        if (urlP) portrait = urlP;
+        if (urlJ) jeton = urlJ;
+        const urlPied = el.querySelector('input[name="pied"]').value.trim();
+        if (urlPied) pied = urlPied;
+        if (el.querySelector('input[name="meme"]').checked) jeton = portrait;
+        await a.update({ img: portrait, "prototypeToken.texture.src": jeton, ...(pied ? { [`flags.${MOD}.portraitPied`]: pied } : {}) });
+        for (const t of a.getActiveTokens(true, true)) { try { await t.update({ "texture.src": jeton }); } catch (e) {} }
+        ui.notifications.info("Apparence enregistrée.");
+      } },
+      { action: "non", label: "Annuler" }
+    ]
+  });
+  await d.render({ force: true });
+  const el = d.element;
+  el.querySelectorAll("[data-choisir]").forEach(b => b.addEventListener("click", () => {
+    const cible = b.dataset.choisir;
+    new FP({ type: "image", current: cible === "portrait" ? portrait : jeton, callback: (chemin) => {
+      if (cible === "portrait") { portrait = chemin; el.querySelector(".te-app-portrait").src = chemin; }
+      else if (cible === "pied") { pied = chemin; el.querySelector(".te-app-pied").src = chemin; }
+      else { jeton = chemin; el.querySelector(".te-app-jeton").src = chemin; }
+    } }).render(true);
+  }));
+  el.querySelectorAll('input[name="portrait"], input[name="jeton"], input[name="pied"]').forEach(i => i.addEventListener("change", () => {
+    const img = el.querySelector({ portrait: ".te-app-portrait", jeton: ".te-app-jeton", pied: ".te-app-pied" }[i.name]);
+    if (i.value.trim()) img.src = i.value.trim();
+  }));
+}
+// Clic droit sur le petit jeton de la barre de titre → Mon apparence
+Hooks.on("renderActorSheetV2", (app) => {
+  const a = app.document ?? app.actor;
+  const img = app.element?.querySelector(".te-jeton-glisser");
+  if (!img || img.dataset.teApp) return;
+  img.dataset.teApp = "1";
+  if (peutModifierApparence(a)) img.dataset.tooltip = "Glisse ce jeton sur la carte · <b>clic droit</b> : changer portrait et jeton";
+  img.addEventListener("contextmenu", (ev) => { ev.preventDefault(); ev.stopPropagation(); ouvrirApparence(a); });
+});
+// Menu ⋮ de la fiche, et de la fenêtre « portrait » (View Character Artwork)
+Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+  if (!Array.isArray(controls) || controls.some(c => c.action === "teApparence")) return;
+  let a = app.document ?? app.actor;
+  if (!(a instanceof Actor) && app.options?.uuid) { try { a = fromUuidSync(app.options.uuid); } catch (e) {} }
+  if (!(a instanceof Actor) || a.type !== "stormknight" || !peutModifierApparence(a)) return;
+  controls.push({ action: "teApparence", icon: "fa-solid fa-palette", label: "Modifier mon portrait et mon jeton", onClick: () => ouvrirApparence(a) });
+});
+
+/* ===== 28. Portrait en pied (verso des écrans du MJ) =====
+   Image enregistrée sur le personnage (copiée avec lui quand un joueur prend un archétype).
+   Sinon, le module cherche portraits-pied/<nom-de-l-archétype>.webp dans son dossier. */
+const slugPied = (n) => norm(String(n).replace(/\s*\([^)]*\)\s*$/, "").replace(/^\s*(l['’]\s*|le\s+|la\s+|les\s+|the\s+)/i, "")).replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+let INDEX_PIED = null, DOSSIER_PIED = `modules/${MOD}/portraits-pied`;
+async function indexPied() {
+  if (!INDEX_PIED) { try { INDEX_PIED = await (await fetch(`torg-donnees/portraits-pied/index.json`)).json(); DOSSIER_PIED = "torg-donnees/portraits-pied"; } catch (e) { try { INDEX_PIED = await (await fetch(`modules/${MOD}/portraits-pied/index.json`)).json(); } catch (e2) { INDEX_PIED = []; } } }
+  return INDEX_PIED;
+}
+async function imagePied(a) {
+  const f = a?.getFlag(MOD, "portraitPied");
+  if (f) return f;
+  const modele = a?.getFlag(MOD, "copiePerso")?.modele;
+  const noms = [a?.name];
+  if (modele) { try { noms.push(fromUuidSync(modele)?.name); } catch (e) {} }
+  const index = await indexPied();
+  for (const n of noms.filter(Boolean)) {
+    const sl = slugPied(n);
+    const trouve = index.find(x => x === sl)
+      ?? index.find(x => x.length >= 5 && (sl.includes(x) || x.includes(sl)) && sl.length >= 5);
+    if (trouve) return `${DOSSIER_PIED}/${trouve}.webp`;
+  }
+  return null;
+}
+async function montrerPied(a) {
+  const img = await imagePied(a);
+  if (!img) {
+    if (peutModifierApparence(a)) { ui.notifications.info("Pas encore de portrait en pied : ajoute-le ici (colonne « En pied »)."); return ouvrirApparence(a); }
+    return ui.notifications.info("Pas encore de portrait en pied pour ce personnage.");
+  }
+  const IP = foundry.applications?.apps?.ImagePopout ?? globalThis.ImagePopout;
+  new IP({ src: img, uuid: a.uuid, window: { title: `${a.name} — en pied` } }).render({ force: true });
+}
+Hooks.on("renderActorSheetV2", (app) => {
+  const a = app.document ?? app.actor;
+  if (a?.type !== "stormknight") return;
+  const entete = app.element?.querySelector(".window-header");
+  if (!entete || entete.querySelector(".te-pied")) return;
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = "header-control icon fa-solid fa-person te-pied";
+  b.dataset.tooltip = "Portrait en pied";
+  b.setAttribute("aria-label", "Portrait en pied");
+  b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); montrerPied(a); });
+  entete.insertBefore(b, entete.querySelector(".te-bouton-aide") ?? entete.querySelector('[data-action="close"]') ?? null);
+});
+
+/* ===== 29. Jeton manquant : on prend le portrait =====
+   Un personnage dont le jeton est vide, l'inconnu de Foundry (mystery-man) ou une image introuvable
+   reçoit son portrait comme jeton (jeton de base et jetons déjà posés). Les jetons déjà choisis ne sont pas touchés. */
+const JETON_VIDE = /mystery-man|icons\/svg\/|^$/i;
+const cacheImages = new Map();
+async function imageExiste(src) {
+  if (!src) return false;
+  if (cacheImages.has(src)) return cacheImages.get(src);
+  let ok = false;
+  try { const r = await fetch(src, { method: "HEAD" }); ok = r.ok; } catch (e) {}
+  cacheImages.set(src, ok);
+  return ok;
+}
+async function reparerJeton(a) {
+  if (!a || !["stormknight", "threat"].includes(a.type) || !a.img || JETON_VIDE.test(a.img)) return false;
+  const src = a.prototypeToken?.texture?.src ?? "";
+  // Seulement un jeton vraiment vide ou l'inconnu de Foundry : un jeton choisi n'est jamais remplacé
+  if (!JETON_VIDE.test(src)) return false;
+  if (!(await imageExiste(a.img))) return false;
+  await a.update({ "prototypeToken.texture.src": a.img });
+  for (const t of a.getActiveTokens(true, true)) {
+    const ts = t.texture?.src ?? "";
+    if (JETON_VIDE.test(ts)) { try { await t.update({ "texture.src": a.img }); } catch (e) {} }
+  }
+  return true;
+}
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(async () => {
+    const repares = [];
+    for (const a of game.actors) { try { if (await reparerJeton(a)) repares.push(a.name); } catch (e) {} }
+    // Jetons non liés posés sur les scènes
+    for (const sc of game.scenes) for (const t of sc.tokens) {
+      const ts = t.texture?.src ?? "", img = t.actor?.img;
+      if (img && !JETON_VIDE.test(img) && JETON_VIDE.test(ts)) { try { await t.update({ "texture.src": img }); } catch (e) {} }
+    }
+    if (repares.length) ChatMessage.create({ whisper: game.users.filter(u => u.isGM).map(u => u.id),
+      content: `<p>🪙 Jeton manquant remplacé par le portrait : <b>${repares.join(", ")}</b>. Change-le quand tu veux (clic droit sur le jeton de la fiche → Mon apparence).</p>` });
+  }, 9000);
+});
+Hooks.on("createActor", (a) => { if (!a.pack && estResponsable()) setTimeout(() => reparerJeton(a), 2500); });
+
+/* ===== 30. Carte de menace flottante, posée sur la carte ; fermée = bulle rouge =====
+   Bouton dans la barre de titre des fiches de menace : ouvrir la carte (MJ) ou la montrer à tous.
+   Petite par défaut, clic dessus = grande. Glisser par le titre. Croix = elle devient une bulle rouge. */
+function donneesCarte(a) {
+  const d = a.system?.defenses ?? {};
+  const v = (x) => (x && typeof x === "object" ? x.value : x) ?? "—";
+  const res = d.armor ? `${d.toughness} (${d.armor})` : (d.toughness ?? "—");
+  const L = (k) => game.i18n.localize(k);
+  return {
+    id: a.id, nom: a.name,
+    img: a.system?.details?.threatcardbg || a.img,
+    jeton: a.prototypeToken?.texture?.src || a.img,
+    gauche: [[L("torgeternity.skills.intimidation"), v(d.intimidation)], [L("torgeternity.skills.maneuver"), v(d.maneuver)],
+             [L("torgeternity.skills.taunt"), v(d.taunt)], [L("torgeternity.skills.trick"), v(d.trick)]],
+    droite: [[L("torgeternity.sheetLabels.melee"), v(d.meleeWeapons)], [L("torgeternity.skills.dodge"), v(d.dodge)],
+             [L("torgeternity.sheetLabels.unarmed"), v(d.unarmedCombat)], [L("torgeternity.sheetLabels.toughness"), res]]
+  };
+}
+function zoneBulles() {
+  let z = document.getElementById("te-bulles-menace");
+  if (!z) { z = document.createElement("div"); z.id = "te-bulles-menace"; document.body.appendChild(z); }
+  return z;
+}
+function bulleMenace(c) {
+  const z = zoneBulles();
+  if (z.querySelector(`[data-menace="${c.id}"]`)) return;
+  const b = document.createElement("div");
+  b.className = "te-bulle-menace"; b.dataset.menace = c.id;
+  b.dataset.tooltip = `${c.nom} — clic : rouvrir la carte · clic droit : retirer`;
+  b.style.backgroundImage = `url("${c.jeton}")`;
+  b.addEventListener("click", () => { b.remove(); afficherCarteMenace(c); });
+  b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); b.remove(); });
+  z.appendChild(b);
+}
+function afficherCarteMenace(c, pres = null) {
+  document.querySelector(`.te-carte-menace[data-menace="${c.id}"]`)?.remove();
+  zoneBulles().querySelector(`[data-menace="${c.id}"]`)?.remove();
+  const el = document.createElement("div");
+  el.className = "te-carte-menace"; el.dataset.menace = c.id;
+  const champs = (l, cote) => l.map(([lab, val]) => `<div class="tcm-champ ${cote}"><span class="tcm-val">${val}</span><span class="tcm-lab">${lab}</span></div>`).join("");
+  el.innerHTML = `<header class="tcm-titre"><span>${c.nom}</span><span class="tcm-boutons">${game.user.isGM ? `<a class="tcm-vue" data-tooltip="Vue MJ (vraies valeurs) · clic : voir ce que voient les joueurs"><i class="fa-solid fa-crown"></i></a>` : ""}<a class="tcm-fermer" data-tooltip="Réduire en bulle"><i class="fa-solid fa-xmark"></i></a></span></header>
+    <div class="tcm-corps"><div class="tcm-col">${champs(c.gauche, "g")}</div>
+    <img class="tcm-img" src="${c.img}" data-tooltip="Clic : agrandir / réduire"><div class="tcm-col">${champs(c.droite, "d")}</div></div>`;
+  document.body.appendChild(el);
+  // Placée à côté du jeton s'il est sur la carte, sinon en haut au centre
+  let x = Math.round(window.innerWidth / 2 - 160), y = 80;
+  const t = pres ?? canvas?.tokens?.placeables?.find(p => p.actor?.id === c.id);
+  if (t?.center && canvas?.stage) {
+    const p = canvas.stage.worldTransform.apply(t.center ?? { x: t.x, y: t.y });
+    x = Math.round(p.x + (t.w ?? 100) * canvas.stage.scale.x / 2 + 12); y = Math.round(p.y - 120);
+  }
+  el.style.left = `${Math.max(8, Math.min(window.innerWidth - 340, x))}px`;
+  el.style.top = `${Math.max(8, Math.min(window.innerHeight - 260, y))}px`;
+  el.querySelector(".tcm-img").addEventListener("click", () => el.classList.toggle("grande"));
+  // MJ : bascule vue MJ / vue joueurs
+  const vue = el.querySelector(".tcm-vue");
+  if (vue) {
+    el.dataset.vue = "mj";
+    vue.addEventListener("click", () => {
+      const a = game.actors.get(c.id);
+      if (!a) return;
+      const joueurs = el.dataset.vue === "mj";
+      el.dataset.vue = joueurs ? "joueurs" : "mj";
+      el.classList.toggle("vue-joueurs", joueurs);
+      vue.innerHTML = joueurs ? '<i class="fa-solid fa-users"></i>' : '<i class="fa-solid fa-crown"></i>';
+      vue.dataset.tooltip = joueurs ? "Vue joueurs (ce qu'ils savent) · clic : revenir aux vraies valeurs" : "Vue MJ (vraies valeurs) · clic : voir ce que voient les joueurs";
+      remplirValeurs(el, joueurs ? donneesCarteJoueurs(a) : donneesCarte(a));
+    });
+  }
+  el.querySelector(".tcm-fermer").addEventListener("click", () => { el.remove(); bulleMenace(c); });
+  const titre = el.querySelector(".tcm-titre");
+  titre.addEventListener("pointerdown", (ev) => {
+    if (ev.target.closest(".tcm-fermer")) return;
+    const r = el.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
+    const bouger = (e) => { el.style.left = `${e.clientX - dx}px`; el.style.top = `${e.clientY - dy}px`; };
+    const lacher = () => { window.removeEventListener("pointermove", bouger); window.removeEventListener("pointerup", lacher); };
+    window.addEventListener("pointermove", bouger); window.addEventListener("pointerup", lacher);
+  });
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, (msg) => { if (msg?.type === "carteMenace" && msg.carte) afficherCarteMenace(msg.carte); });
+});
+Hooks.on("renderActorSheetV2", (app) => {
+  const a = app.document ?? app.actor;
+  if (a?.type !== "threat" || !game.user.isGM) return;
+  const entete = app.element?.querySelector(".window-header");
+  if (!entete || entete.querySelector(".te-carte-ouvrir")) return;
+  const fermer = entete.querySelector('[data-action="close"]');
+  const ouvrir = document.createElement("button");
+  ouvrir.type = "button"; ouvrir.className = "header-control icon fa-solid fa-id-card-clip te-carte-ouvrir";
+  ouvrir.dataset.tooltip = "Carte de menace sur la carte (pour moi)";
+  ouvrir.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); afficherCarteMenace(donneesCarte(a)); });
+  const montrer = document.createElement("button");
+  montrer.type = "button"; montrer.className = "header-control icon fa-solid fa-eye te-carte-montrer";
+  montrer.dataset.tooltip = "Montrer la carte de menace à tous les joueurs";
+  montrer.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    // Si les joueurs savent déjà des choses : continuer, ou repartir de zéro (nouvelle table, nouvelle partie)
+    const b = baseMenace(a);
+    const conn = b.getFlag(MOD, "connu") ?? {};
+    const dejaSu = Object.values(conn).some(k => k && (k.min != null || k.max != null)) || b.getFlag(MOD, "revele");
+    if (dejaSu) {
+      const choix = await foundry.applications.api.DialogV2.wait({
+        window: { title: `Montrer « ${a.name} »`, icon: "fa-solid fa-eye" },
+        content: `<p>Les joueurs ont déjà découvert des choses sur <b>${a.name}</b>.</p><p>Montrer la carte avec ce qu'ils savent, ou repartir de zéro (nouvelle partie, nouvelle table) ?</p>`,
+        buttons: [
+          { action: "garder", label: "Avec ce qu'ils savent", icon: "fa-solid fa-book-open", default: true },
+          { action: "vierge", label: "Vierge (tout oublier)", icon: "fa-solid fa-eraser" }
+        ],
+        rejectClose: false
+      });
+      if (!choix) return;
+      if (choix === "vierge") await b.update({ [`flags.${MOD}.connu`]: null, [`flags.${MOD}.revele`]: false });
+    }
+    afficherCarteMenace(donneesCarte(a));
+    game.socket.emit(CANAL, { type: "carteMenace", carte: donneesCarteJoueurs(a) });
+    ui.notifications.info(`Carte de « ${a.name} » montrée aux joueurs.`);
+  });
+  const reveler = document.createElement("button");
+  reveler.type = "button"; reveler.className = "header-control icon fa-solid fa-lock-open te-carte-reveler";
+  const majTip = () => reveler.dataset.tooltip = baseMenace(a).getFlag(MOD, "revele")
+    ? "Défenses révélées aux joueurs · clic : les cacher à nouveau (garder ce qu'ils ont appris)"
+    : "Révéler toutes les défenses aux joueurs · Maj+clic : oublier ce qu'ils ont appris";
+  majTip();
+  reveler.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const b = baseMenace(a);
+    if (ev.shiftKey) { await b.update({ [`flags.${MOD}.connu`]: null, [`flags.${MOD}.revele`]: false }); ui.notifications.info(`Les joueurs ne savent plus rien de « ${a.name} » : tout repasse en « ? ».`); }
+    else { await b.setFlag(MOD, "revele", !b.getFlag(MOD, "revele")); }
+    majTip();
+    const cj = donneesCarteJoueurs(a);
+    game.socket.emit(CANAL, { type: "majCarteMenace", carte: cj });
+    majCarteOuverte(cj); // ta propre carte, si elle est en vue joueurs
+  });
+  entete.insertBefore(ouvrir, fermer ?? null);
+  entete.insertBefore(montrer, fermer ?? null);
+  entete.insertBefore(reveler, fermer ?? null);
+});
+
+/* ===== 31. Ce que les joueurs savent d'une menace (dévoilement progressif) =====
+   Chaque attaque ou interaction sur une menace apprend aux joueurs quelque chose sur la défense visée :
+   raté avec 8 → « > 8 » ; réussi avec 12 → « ≤ 12 » ; à force, « 9–12 », puis la valeur exacte.
+   Pareil pour la Résistance d'après les dommages. Le MJ voit toujours les vraies valeurs.
+   Les « vs. N » du chat sont masqués pour les joueurs quand la cible est une menace. */
+const CLES_DEF = ["intimidation", "maneuver", "taunt", "trick", "meleeWeapons", "dodge", "unarmedCombat"];
+function cleDefense(desc) {
+  if (typeof desc !== "string" || !desc.startsWith("target")) return null;
+  const k = desc.slice(6, 7).toLowerCase() + desc.slice(7);
+  return CLES_DEF.includes(k) ? k : null;
+}
+// Le savoir des joueurs est rangé sur l'acteur de base (partagé par tous les jetons de la même menace)
+const baseMenace = (a) => (a?.isToken ? (game.actors.get(a.id) ?? a.baseActor ?? a) : a);
+function acteurDeBase(uuid) {
+  try { const a = fromUuidSync(uuid); return a?.isToken ? (game.actors.get(a.id) ?? a.baseActor ?? a) : a; } catch (e) { return null; }
+}
+function borner(conn, cle, min, max) {
+  const k = { ...(conn[cle] ?? {}) };
+  if (min != null) k.min = Math.max(k.min ?? -Infinity, min);
+  if (max != null) k.max = Math.min(k.max ?? Infinity, max);
+  if (k.min === -Infinity) delete k.min;
+  if (k.max === Infinity) delete k.max;
+  conn[cle] = k;
+}
+const jaugesFaites = new Set();
+async function apprendreDuMessage(msg, nouveau = false) {
+  const test = msg?.system;
+  if (!test?.targets?.length) return;
+  const cle = cleDefense(test.DNDescriptor);
+  for (const t of test.targets) {
+    if (t.type !== "threat" || t.dummyTarget) continue;
+    const a = acteurDeBase(t.actorUuid);
+    if (!a || a.type !== "threat") continue;
+    const conn = foundry.utils.deepClone(a.getFlag(MOD, "connu") ?? {});
+    const avant = JSON.stringify(conn);
+    // Défense visée
+    const txt = t.actionTotalContent ?? test.actionTotalContent ?? "";
+    const m = String(txt).match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+    if (cle && m && test.rollTotal !== 1) {
+      const total = Number(m[1]), dn = Number(m[2]);
+      const vraie = Number(a.system?.defenses?.[cle]?.value ?? a.system?.defenses?.[cle]);
+      const extra = Number.isFinite(vraie) ? dn - vraie : 0;
+      if (total >= dn) borner(conn, cle, null, total - extra);
+      else borner(conn, cle, total - extra + 1, null);
+    }
+    // Observation / Analyse d'indices réussie en ciblant la menace : une valeur inconnue devient exacte (2 sur Spectaculaire)
+    // Une seule révélation par jet : jamais sur une mise à jour du message (relance, bonus, boutons…)
+    const cleJauge = `${msg.id}:${a.id}`;
+    if (nouveau && !jaugesFaites.has(cleJauge) && !msg.getFlag?.(MOD, "jauge")
+        && ["find", "evidenceAnalysis"].includes(test.skillName) && (test.result ?? 0) >= 3 && test.rollTotal !== 1) {
+      jaugesFaites.add(cleJauge);
+      try { msg.setFlag(MOD, "jauge", true); } catch (e) {}
+      const vraie = (k) => k === "toughness" ? Number(a.system?.defenses?.toughness) : Number(a.system?.defenses?.[k]?.value ?? a.system?.defenses?.[k]);
+      const inconnues = [...CLES_DEF, "toughness"].filter(k => Number.isFinite(vraie(k)) && !(conn[k]?.min != null && conn[k]?.max != null && conn[k].min >= conn[k].max));
+      const n = (test.result ?? 0) >= 5 ? 2 : 1;
+      for (let i = 0; i < n && inconnues.length; i++) {
+        const k = inconnues.splice(Math.floor(Math.random() * inconnues.length), 1)[0];
+        conn[k] = { min: vraie(k), max: vraie(k) };
+      }
+    }
+    // Résistance d'après les dommages
+    const d = String(t.damageSubDescription ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+    if (d) {
+      const dmg = Number(d[1]), T = Number(d[2]);
+      const vraieT = Number(a.system?.defenses?.toughness);
+      const decal = Number.isFinite(vraieT) ? vraieT - T : 0;
+      const diff = dmg - T;
+      let lo, hi;
+      if (diff < -5) { lo = dmg + 6; }
+      else if (diff < 0) { lo = dmg + 1; hi = dmg + 5; }
+      else if (diff < 5) { lo = dmg - 4; hi = dmg; }
+      else { const w = Math.floor(diff / 5); lo = dmg - 5 * w - 4; hi = dmg - 5 * w; }
+      borner(conn, "toughness", lo != null ? lo + decal : null, hi != null ? hi + decal : null);
+    }
+    if (JSON.stringify(conn) !== avant) {
+      const ancien = JSON.parse(avant);
+      await a.setFlag(MOD, "connu", conn);
+      annoncerDecouverte(a, ancien, conn);
+      const c = donneesCarteJoueurs(a);
+      game.socket.emit(CANAL, { type: "majCarteMenace", carte: c });
+      majCarteOuverte(c);
+    }
+  }
+}
+const LIB_DEF = {
+  intimidation: "torgeternity.skills.intimidation", maneuver: "torgeternity.skills.maneuver", taunt: "torgeternity.skills.taunt",
+  trick: "torgeternity.skills.trick", meleeWeapons: "torgeternity.sheetLabels.melee", dodge: "torgeternity.skills.dodge",
+  unarmedCombat: "torgeternity.sheetLabels.unarmed", toughness: "torgeternity.sheetLabels.toughness"
+};
+const exact = (k) => k && k.min != null && k.max != null && k.min >= k.max;
+function annoncerDecouverte(a, ancien, conn) {
+  if (a.getFlag(MOD, "revele") || !game.settings.get(MOD, "annoncerDecouvertes")) return;
+  const lignes = [];
+  for (const [cle, k] of Object.entries(conn)) {
+    if (JSON.stringify(ancien[cle] ?? {}) === JSON.stringify(k)) continue;
+    const lib = game.i18n.localize(LIB_DEF[cle] ?? cle);
+    lignes.push(exact(k) && !exact(ancien[cle]) ? `<li>✅ <b>${lib} : ${texteConnu(k)}</b> — percé à jour !</li>` : `<li>🔍 ${lib} : <b>${texteConnu(k)}</b></li>`);
+  }
+  if (!lignes.length) return;
+  const toutes = Object.keys(LIB_DEF).every(c => exact(conn[c]));
+  const etaient = Object.keys(LIB_DEF).every(c => exact(ancien[c]));
+  const fin = toutes && !etaient ? `<p class="te-dec-fin">🏆 Vous connaissez maintenant <b>parfaitement</b> ${a.name} !</p>` : "";
+  const premiere = !Object.keys(ancien).length ? `<p class="te-dec-intro">Vous apprenez à connaître vos ennemis : chaque attaque en dit un peu plus.</p>` : "";
+  ChatMessage.create({ speaker: { alias: "Connaissance de l'ennemi" },
+    content: `<div class="te-decouverte"><header><img src="${a.prototypeToken?.texture?.src || a.img}"><span>${a.name}</span></header>${premiere}<ul>${lignes.join("")}</ul>${fin}</div>` });
+}
+function texteConnu(k) {
+  if (!k || (k.min == null && k.max == null)) return "?";
+  if (k.min != null && k.max != null) return k.min >= k.max ? `${k.max}` : `${k.min}–${k.max}`;
+  return k.max != null ? `≤ ${k.max}` : `≥ ${k.min}`;
+}
+function donneesCarteJoueurs(a) {
+  const c = donneesCarte(a);
+  a = baseMenace(a);
+  if (a.getFlag(MOD, "revele")) return c;
+  const conn = a.getFlag(MOD, "connu") ?? {};
+  const g = ["intimidation", "maneuver", "taunt", "trick"], dr = ["meleeWeapons", "dodge", "unarmedCombat", "toughness"];
+  c.gauche = c.gauche.map(([lab], i) => [lab, texteConnu(conn[g[i]])]);
+  c.droite = c.droite.map(([lab], i) => [lab, texteConnu(conn[dr[i]])]);
+  c.joueurs = true;
+  return c;
+}
+function remplirValeurs(el, c) {
+  el.querySelectorAll(".tcm-col").forEach((col, i) => {
+    const l = i === 0 ? c.gauche : c.droite;
+    col.querySelectorAll(".tcm-val").forEach((v, j) => { if (l[j]) v.textContent = l[j][1]; });
+  });
+}
+function majCarteOuverte(c) {
+  const el = document.querySelector(`.te-carte-menace[data-menace="${c.id}"]`);
+  if (!el) return;
+  if (game.user.isGM && c.joueurs && el.dataset.vue !== "joueurs") return; // le MJ en vue MJ garde les vraies valeurs
+  el.querySelectorAll(".tcm-col").forEach((col, i) => {
+    const l = i === 0 ? c.gauche : c.droite;
+    col.querySelectorAll(".tcm-val").forEach((v, j) => { if (l[j]) v.textContent = l[j][1]; });
+  });
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, (msg) => { if (msg?.type === "majCarteMenace" && msg.carte && !game.user.isGM) majCarteOuverte(msg.carte); });
+});
+Hooks.on("createChatMessage", (msg) => { if (estResponsable()) apprendreDuMessage(msg, true).catch(e => console.warn(MOD, e)); });
+Hooks.on("updateChatMessage", (msg, chg) => { if (estResponsable() && chg.system) apprendreDuMessage(msg).catch(e => console.warn(MOD, e)); });
+
+// Masquer les « vs. N » des menaces dans le chat, pour les joueurs
+Hooks.once("init", () => {
+  game.settings.register(MOD, "annoncerDecouvertes", {
+    name: "Annoncer dans le chat ce que les joueurs découvrent des menaces",
+    hint: "« 🔍 Mêlée : ≥ 9 », « ✅ Esquive : 10 — percé à jour ! », « 🏆 Vous connaissez parfaitement… ».",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "cacherDefensesMenaces", {
+    name: "Cacher les défenses des menaces aux joueurs",
+    hint: "Dans le chat, « vs. 10 » devient « vs. ? » quand la cible est une menace. Les joueurs découvrent les défenses peu à peu sur la carte de menace.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+function masquerVs(msg, html) {
+  if (game.user.isGM || !game.settings.get(MOD, "cacherDefensesMenaces")) return;
+  const cibles = msg?.system?.targets;
+  if (!cibles?.some(t => t.type === "threat")) return;
+  const racine = html instanceof HTMLElement ? html : html?.[0];
+  if (!racine) return;
+  const w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
+  const noeuds = []; while (w.nextNode()) noeuds.push(w.currentNode);
+  for (const n of noeuds) if (/vs\.?\s*-?\d+/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/(vs\.?\s*)-?\d+/g, "$1?");
+}
+Hooks.on("renderChatMessageHTML", masquerVs);

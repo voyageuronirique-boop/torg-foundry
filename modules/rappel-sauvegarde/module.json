@@ -1,0 +1,16 @@
+{
+  "id": "rappel-sauvegarde",
+  "title": "Rappel de sauvegarde",
+  "description": "Affiche au MJ un rappel de sauvegarde à chaque ouverture du monde.",
+  "version": "1.0.2",
+  "compatibility": {
+    "minimum": "11",
+    "verified": "14"
+  },
+  "esmodules": [
+    "rappel.js"
+  ],
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/rappel-sauvegarde/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/rappel-sauvegarde.zip"
+}

@@ -1,0 +1,158 @@
+<section class="tab te-aide scrollable {{tab.cssClass}}" data-group="{{tab.group}}" data-tab="{{tab.id}}">
+  <h1 class="te-aide-titre"><i class="fa-solid fa-circle-question"></i> Aide de jeu rapide</h1>
+  <p class="te-aide-intro">Clique sur une rubrique pour l'ouvrir. Les pages renvoient au <b>Livre de base</b>.</p>
+
+  <details class="te-aide-bloc"><summary>🇫🇷 Mettre Foundry en français</summary>
+    <ul>
+      <li><b>Paramètres</b> (roue dentée, à droite) → <b>Configurer les paramètres</b> → onglet <b>Général</b> (Core).</li>
+      <li><b>Langue</b> (Language Preference) → <b>Français</b> → <b>Enregistrer</b>. Foundry se recharge.</li>
+      <li>Réglage propre à chaque joueur : chacun le fait sur son ordinateur.</li>
+      <li>Si « Français » n'est pas proposé : le MJ doit installer et activer le module de traduction <b>« Français [Core] »</b> (fr-FR).</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🧭 Mon personnage, mon jeton, le combat</summary>
+    <ul>
+      <li><b>Choisir un personnage</b> : onglet <b>Acteurs</b> → ouvre le dossier des personnages (Archétypes / Player Characters) → <b>clic droit</b> ou <b>⋮</b> sur un personnage → <b>M'attribuer ce personnage</b>. Un archétype te donne ta propre copie ; l'original reste intact. Le MJ doit être connecté.</li>
+      <li><b>Changer de personnage</b> (mort, envie d'un autre) : clic droit sur ton personnage → <b>Abandonner ce personnage</b>. Après confirmation, il part dans le dossier <b>Anciens PJ</b> : plus jouable, mais sa fiche reste consultable (historique, XP).</li>
+      <li><b>Ouvrir ma fiche</b> : bouton doré <i class="fa-solid fa-id-card"></i> au-dessus de la liste des joueurs, ou touche <b>F</b>.</li>
+      <li><b>Poser mon jeton</b> : glisse le petit portrait rond de la barre de titre de la fiche sur la carte.</li>
+      <li><b>Entrer dans le combat</b> : bouton <i class="fa-solid fa-swords"></i> dans la barre de titre de la fiche (le MJ doit avoir lancé la rencontre).</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc" open><summary>🎲 Faire un test <span>p. 108-109</span></summary>
+    <ul>
+      <li>Lance un <b>d20</b>. Sur un <b>10 ou un 20</b>, relance et additionne (autant de fois que ça sort).</li>
+      <li>Lis le <b>bonus</b> correspondant dans la Table des bonus (sur ta fiche) et ajoute-le à ta compétence : c'est ton <b>total</b>.</li>
+      <li>Réussite si le total atteint le <b>ND</b> (10 par défaut) : <b>Simple</b> (0 à 4 au-dessus), <b>Supérieur</b> (5 à 9), <b>Spectaculaire</b> (10 et plus).</li>
+      <li><b>1 au premier dé</b> = échec critique : toujours un échec, aucune Possibilité ne peut le rattraper.</li>
+      <li><b>Favorisé</b> : après le premier dé (sauf échec critique), tu peux le relancer une fois et garder le nouveau résultat (pas en Actions multiples).</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>⏱️ Le round et ton tour <span>p. 111-114</span></summary>
+    <ul>
+      <li>Un <b>round</b> = une carte du Paquet d'Action (10 secondes). Elle indique quel camp agit en premier (<b>H</b> héros, <b>V</b> vilains), la <b>Ligne de Conflit</b> et l'<b>Action approuvée</b>.</li>
+      <li><b>Ton tour</b> : un <b>déplacement</b> + une <b>action</b> (tout ce qui demande un jet), plus une ou deux <b>actions simples</b> (parler, dégainer, actionner un interrupteur) et autant d'<b>actions gratuites</b> que tu veux (ex. annuler des dommages).</li>
+      <li><b>Déplacement</b> : autant de mètres que ta Dextérité. <b>Courir</b> : 3 × Dextérité, mais -2 à tous tes autres tests du tour.</li>
+      <li>Les héros jouent dans l'ordre qu'ils veulent. Tu peux te mettre <b>En attente</b> (tout ton tour) pour agir plus tard avec -2, voire interrompre un ennemi (test de Dextérité en opposition).</li>
+      <li><b>Action approuvée</b> réussie ce round : tu pioches une Carte du Destin dans ta main (une par type d'action).</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>📜 La Ligne de Conflit <span>p. 112</span></summary>
+    <ul>
+      <li><b>Inspiration</b> : le camp récupère 2 points de Choc (réveille un personnage KO).</li>
+      <li><b>Un de plus !</b> : chacun lance un dé de plus et l'ajoute (pas de minimum 10).</li>
+      <li><b>Vivacité</b> : le camp joue un tour supplémentaire ce round.</li>
+      <li><b>Déferlement</b> : chacun fait un test de Contradiction.</li>
+      <li><b>Désorientés</b> : impossible de jouer des cartes de la Réserve ce round.</li>
+      <li><b>Déstabilisés</b> : -2 à tous les tests jusqu'à la fin de leur prochain tour.</li>
+      <li><b>Fatigués</b> : 2 points de Choc à la fin du tour (plus avec certaines armures).</li>
+      <li><b>Revers</b> : un coup du sort décidé par le MJ ; à défaut, le camp perd son tour.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>✨ Les Possibilités <span>p. 110, 117</span></summary>
+    <ul>
+      <li>Tu commences chaque <b>Acte</b> avec 3 Possibilités (plus avec certains Atouts).</li>
+      <li><b>Améliorer une action</b> : dépense 1 Possibilité pour lancer un d20 de plus et l'ajouter ; un résultat sous 10 compte comme 10. <b>Une seule par action.</b></li>
+      <li><b>Annuler des dommages</b> (action gratuite, même KO) : 1 Possibilité + test de <b>Réalité</b> (ND 10), juste après le calcul des dommages. Simple : 1 Blessure et tout le Choc ; Supérieur : 2 Blessures et tout le Choc ; Spectaculaire : tout.</li>
+      <li><b>Déconnecté</b>, tu ne peux plus dépenser de Possibilités, même pour annuler.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🃏 Les cartes <span>p. 112-113</span></summary>
+    <ul>
+      <li>Tu as <b>4 Cartes du Destin</b> en main au début de chaque Scène. Hors combat, tu les joues quand tu veux.</li>
+      <li><b>En combat</b>, il faut d'abord les poser dans ta <b>Réserve d'Action</b> : <b>une carte à la fin de chacun de tes tours</b> (proposé automatiquement quand tu coches « tour joué »). Ensuite tu peux la jouer à tout moment, même tout de suite.</li>
+      <li>Les cartes se cumulent (ex. deux Coup de grâce = deux dés bonus).</li>
+      <li><b>Échanges</b> : carte contre carte, depuis la main hors combat, depuis la Réserve en combat.</li>
+      <li><b>Moment Critique</b> (une fois par Acte, action gratuite) : toute ta main passe dans ta Réserve, à utiliser tout de suite ; ce qui reste est défaussé.</li>
+      <li>Après le combat tu récupères ta Réserve ; en fin de Scène tu complètes à 4 et peux en échanger une.</li>
+      <li><b>Carte de Cosm</b> : une par Acte, hors main et hors Réserve, à jouer selon son texte.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>⚔️ Attaquer <span>p. 115-122</span></summary>
+    <ul>
+      <li><b>ND</b> : à distance, l'<b>Esquive</b> de la cible ; au contact, son <b>Armes de mêlée</b> (si elle est armée) ou son <b>Combat à mains nues</b>.</li>
+      <li><b>Supérieur</b> : +1 dé bonus (DB) aux dommages ; <b>Spectaculaire</b> : +2 DB. Un symbole Éternité sur un DB = 5 et on relance.</li>
+      <li><b>Portée</b> : courte 0, moyenne -2, longue -4 (extrême -8 si le MJ l'accepte).</li>
+      <li><b>Cibles multiples</b> : -2 par cible en plus (pas pour les armes à zone d'effet).</li>
+      <li><b>Actions multiples</b> : annonce tout, -2 par action en plus, un seul jet ; jamais deux fois la même compétence.</li>
+      <li><b>Attaque ciblée</b> : -2 (bras, jambe), -4 (main, tête), -6 (œil, jointure) ; à la tête ou sur un point vital : +4 aux dommages.</li>
+      <li><b>Attaque totale</b> (mêlée ou mains nues) : +4, mais tu es Très vulnérable jusqu'à la fin de ton prochain tour.</li>
+      <li><b>Couvert de la cible</b> : -2 partiel, -4 moyen, -6 majeur.</li>
+      <li>Au corps à corps, seules les armes « Pistolet » ou « Carabine » peuvent tirer.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🎯 Cibles multiples <span>p. 121-122</span></summary>
+    <ul>
+      <li>Une seule action contre <b>plusieurs adversaires</b> : attaque physique ou interaction (Intimidation, Provocation…).</li>
+      <li><b>-2 par cible en plus</b> sur le test : 2 cibles = -2, 3 cibles = -4.</li>
+      <li>Un seul jet, comparé à la défense de <b>chaque</b> cible. Chaque cible touchée subit les dommages ou l'effet normalement.</li>
+      <li>Pas plus de cibles que de coups tirés (voir les rafales). Explosifs et zones d'effet : <b>aucun malus</b>, tout le monde dans la zone est visé.</li>
+      <li>Dans Foundry : <b>Ctrl + clic</b> sur chaque ennemi, puis lance l'attaque ; le malus est calculé tout seul.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🔀 Actions multiples <span>p. 120</span></summary>
+    <ul>
+      <li>Faire <b>plusieurs choses différentes</b> dans le même tour (ex. Provoquer un garde et tirer sur un autre).</li>
+      <li>Annonce toutes tes actions d'abord. <b>-2 par action en plus</b>, sur toutes : 2 actions = -2 chacune, 3 actions = -4 chacune.</li>
+      <li>Un seul dé (un seul bonus) pour toutes, puis chaque action est résolue dans l'ordre que tu veux, avec ses propres modificateurs.</li>
+      <li><b>Jamais deux fois la même compétence</b> (pas deux tests d'Armes à feu) : pour viser plusieurs ennemis avec la même arme, c'est <b>Cibles multiples</b>.</li>
+      <li>Un seul sort, un seul miracle et un seul pouvoir psionique par tour.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🔍 Connaître ses ennemis</summary>
+    <ul>
+      <li>Au début, les défenses d'une menace sont inconnues : <b>?</b> sur sa carte, « vs. ? » dans le chat.</li>
+      <li>Chaque attaque ou interaction vous apprend quelque chose : raté avec 8 → <b>≥ 9</b> ; réussi avec 12 → <b>≤ 12</b> ; puis <b>9–12</b>… jusqu'à la valeur exacte.</li>
+      <li>Les dommages renseignent sur sa <b>Résistance</b>.</li>
+      <li><b>Jauger l'adversaire</b> : cible-le, puis fais un test d'<b>Observation</b> ou d'<b>Analyse d'indices</b> (même avant le combat). Réussite : une valeur encore inconnue est révélée, au hasard (deux sur un succès Spectaculaire).</li>
+      <li>Ce savoir reste acquis : le prochain soldat du même type, vous le connaîtrez déjà. Le chat annonce chaque découverte.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🗣️ Les interactions <span>p. 115</span></summary>
+    <ul>
+      <li>Quatre compétences : <b>Intimidation</b>, <b>Manœuvre</b>, <b>Provocation</b>, <b>Ruse</b>. ND = la même compétence chez la cible (ou son attribut si elle ne l'a pas).</li>
+      <li><b>Simple</b> : 1 état au choix ; <b>Supérieur</b> : 2 états ; <b>Spectaculaire</b> : 2 états + <b>Choix du joueur</b> (un sbire est mis hors de combat, un ennemi important perd son tour…).</li>
+      <li><b>Déstabilisé</b> : -2 à toutes ses actions (Très : -4).</li>
+      <li><b>Vulnérable</b> : +2 aux actions contre lui (Très : +4).</li>
+      <li>Ces états durent <b>jusqu'à la fin de son prochain tour</b> : agis en premier pour en faire profiter tes alliés.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🛡️ Se défendre <span>p. 115, 122</span></summary>
+    <ul>
+      <li><b>Défense passive</b> (sans rien faire) : tes compétences servent de ND aux attaques : Esquive contre les tirs, Armes de mêlée ou Combat à mains nues au contact, la compétence d'interaction visée contre les interactions.</li>
+      <li><b>Défense active</b> : annonce-la avant d'avoir agi ce round ; tu sacrifies ton action (actions simples permises). À la première attaque, lance un d20 : le bonus (au minimum +1) s'ajoute à <b>toutes</b> tes défenses jusqu'à ton prochain tour.</li>
+      <li>Contre une explosion, la Défense active compte aussi comme un couvert.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🩸 Dommages, KO et Défaite <span>p. 116-118</span></summary>
+    <ul>
+      <li>Compare les dommages à la <b>Résistance</b> : 6+ en dessous : rien ; 1 à 5 en dessous : 1 Choc ; de 0 à 4 au-dessus : 2 Choc ; 5 à 9 au-dessus : <b>1 Blessure</b> + 2 Choc ; 10 à 14 : 2 Blessures + 4 Choc ; et ainsi de suite par tranche de 5.</li>
+      <li>Plus de Choc que ton maximum : <b>KO</b> (plus aucune action, ni Possibilité, ni carte).</li>
+      <li>Chaque Blessure : -1 à tous les tests (maximum -3).</li>
+      <li>Plus de Blessures que ton maximum (3) : KO et test de <b>Défaite</b> (ND 10, avec le plus faible entre Force et Esprit). Échec : mort (avec une dernière action) ; Simple : Séquelle (-1 à un attribut) ; Supérieur : Séquelle jusqu'à guérison ; Spectaculaire : simple KO.</li>
+      <li><b>Récupérer</b> : en combat, sacrifie ton tour (ni déplacement ni action, pas au contact) pour 2 points de Choc. Après le combat, le Choc revient. Blessures : un test de Force par jour.</li>
+    </ul>
+  </details>
+
+  <details class="te-aide-bloc"><summary>🌀 Contradictions et déconnexion <span>p. 178-179</span></summary>
+    <ul>
+      <li>Utiliser un objet ou un pouvoir au-dessus des <b>axiomes</b> (le tien ou celui de la zone) provoque une Contradiction.</li>
+      <li><b>Cas 1</b> (au-dessus de l'un des deux) : déconnexion sur un <b>1</b>. <b>Cas 4</b> (au-dessus des deux) : sur <b>1 à 4</b>.</li>
+      <li><b>Déconnecté</b> : plus de Contradiction possible, ni Possibilités, ni annulation de dommages ; l'équipement étranger ne marche plus.</li>
+      <li><b>Se reconnecter</b> : action gratuite au début de ton tour, test de <b>Réalité</b> : sans malus en zone Mixte, -4 en zone Dominante, -8 en zone Pure.</li>
+    </ul>
+  </details>
+</section>

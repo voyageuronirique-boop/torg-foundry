@@ -1,0 +1,26 @@
+/* Carte masquée : on ne voit plus que le fond (Backdrop) */
+body.tsb-masquee #board { visibility: hidden !important; }
+
+#tsb-fermer {
+  position: fixed; top: 70px; left: 50%; transform: translateX(-50%); z-index: 60;
+  width: auto; height: 30px; padding: 0 12px; line-height: 28px;
+  background: rgba(20,18,15,.88); color: #e8c66a; border: 1px solid #b08a3e; border-radius: 15px;
+  font-weight: bold; cursor: pointer; opacity: .75;
+}
+#tsb-fermer:hover { opacity: 1; }
+
+#tsb-bulle {
+  touch-action: none; cursor: grab;
+  position: fixed; left: 50%; bottom: 110px; transform: translateX(-50%); z-index: 60;
+  width: 76px; height: 76px; padding: 0; border-radius: 50%; cursor: pointer;
+  border: 3px solid #e8c66a; background: radial-gradient(circle at 35% 30%, #fff8 0, #4f7fa8aa 45%, #1d3550dd 100%);
+  box-shadow: 0 0 18px #e8c66a88, inset 0 0 12px #fff6;
+  display: flex; align-items: center; justify-content: center; overflow: hidden;
+}
+#tsb-bulle img { width: 100%; height: 100%; object-fit: cover; border: none; border-radius: 50%; opacity: .9; }
+#tsb-bulle span { position: absolute; bottom: -24px; white-space: nowrap; color: #f3eee4; font-weight: bold; text-shadow: 0 1px 3px #000; }
+@media (prefers-reduced-motion: no-preference) {
+  #tsb-bulle:not(.tsb-deplacee) { animation: tsb-flotte 3s ease-in-out infinite; }
+  @keyframes tsb-flotte { 50% { transform: translate(-50%, -6px); } }
+}
+body:not(.tsb-masquee) #tsb-bulle, body.tsb-masquee #tsb-fermer, body.tsb-sans-scene #tsb-fermer { display: none; }

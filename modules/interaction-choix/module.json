@@ -1,0 +1,25 @@
+{
+  "id": "interaction-choix",
+  "title": "Torg – Choix des états d'interaction",
+  "description": "Après une attaque d'interaction réussie (Manœuvre, Provocation, Ruse, Intimidation), ouvre une fenêtre pour choisir Stymied / Vulnerable selon le niveau de réussite et les applique aux cibles.",
+  "version": "1.0.2",
+  "compatibility": {
+    "minimum": "12",
+    "verified": "14"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "torgeternity",
+        "type": "system"
+      }
+    ]
+  },
+  "esmodules": [
+    "interaction-choix.js"
+  ],
+  "socket": true,
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/interaction-choix/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/interaction-choix.zip"
+}

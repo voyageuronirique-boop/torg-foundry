@@ -1,0 +1,282 @@
+#torg-etats {
+  position: fixed; top: 70px; left: 50%; transform: translateX(-50%);
+  z-index: 70; max-width: 560px; pointer-events: auto;
+  background: rgba(20, 18, 15, 0.88); color: #f3eee4;
+  border: 1px solid #b08a3e; border-radius: 8px;
+  padding: 8px 12px; font-size: 15px; box-shadow: 0 2px 10px rgba(0,0,0,.5);
+}
+#torg-etats.cache { display: none; }
+#torg-etats .te-titre { font-weight: bold; margin-bottom: 4px; color: #e8c66a; }
+#torg-etats .te-ligne { display: flex; align-items: center; gap: 10px; margin: 4px 0; }
+#torg-etats .te-ligne img { border: none; flex: none; }
+#torg-etats .te-nom { font-weight: bold; }
+#torg-etats .te-expl { opacity: .9; font-size: 14px; }
+
+/* Palette d'états rapides (MJ) */
+#torg-palette {
+  position: fixed; left: 8px; top: 50%; z-index: 1000;
+  display: flex; flex-direction: column; gap: 3px;
+  background: rgba(20, 18, 15, 0.85); border: 1px solid #b08a3e;
+  border-radius: 6px; padding: 4px;
+}
+#torg-palette.cache { display: none; }
+#torg-palette .tp-sep { height: 1px; background: #b08a3e; margin: 3px 0; opacity: .6; }
+#torg-palette button {
+  width: 36px; height: 36px; padding: 2px; margin: 0; line-height: 0;
+  background: rgba(255,255,255,0.06); border: 1px solid transparent; border-radius: 4px; cursor: pointer;
+}
+#torg-palette button img { width: 30px; height: 30px; border: none; }
+#torg-palette button.actif { border-color: #e8c66a; background: rgba(232,198,106,0.25); }
+#torg-palette button.introuvable { opacity: .3; cursor: help; }
+#torg-palette .tp-aide { color: #e8c66a; font-size: 12px; height: 22px; line-height: 20px; }
+
+/* ---------- Menu du clic droit (HUD du jeton) ---------- */
+/* Agrandi par le script quand la vue est dézoomée (variable --te-hud-k) */
+/* « scale » (et non « transform ») : Foundry place déjà le menu avec sa propre transformation, on ne l'écrase pas */
+
+/* Palette des états : grande, avec le nom de chaque état */
+body.te-hud-lisible #token-hud .status-effects {
+  display: grid !important; grid-template-columns: repeat(2, minmax(150px, 1fr)); gap: 4px;
+  width: auto !important; max-height: 60vh; overflow-y: auto; padding: 6px;
+  background: rgba(20,18,15,.95); border: 1px solid #b08a3e; border-radius: 6px;
+}
+body.te-hud-lisible #token-hud .status-effects .te-etat {
+  display: flex; align-items: center; gap: 8px; padding: 3px 6px; border-radius: 4px; cursor: pointer;
+  color: #f3eee4; font-size: 14px; white-space: nowrap; border: 1px solid transparent;
+}
+body.te-hud-lisible #token-hud .status-effects .te-etat:hover { background: rgba(232,198,106,.18); }
+body.te-hud-lisible #token-hud .status-effects .te-etat.active { background: rgba(232,198,106,.30); border-color: #e8c66a; font-weight: bold; }
+body.te-hud-lisible #token-hud .status-effects .te-etat .effect-control { width: 32px !important; height: 32px !important; flex: none; margin: 0; }
+
+/* ---------- Fenêtre d'attaque : l'essentiel en évidence ---------- */
+.test-dialog fieldset.te-cle {
+  border: 2px solid #c99a3b !important; border-radius: 6px;
+  background: rgba(201,154,59,.12);
+}
+.test-dialog fieldset.te-cle > legend { color: #e8c66a; font-weight: bold; }
+.test-dialog label.te-interdit { opacity: .35; text-decoration: line-through; pointer-events: none; }
+.test-dialog details.te-avance { margin-top: 4px; border: 1px dashed rgba(201,154,59,.5); border-radius: 6px; padding: 2px 6px; }
+.test-dialog details.te-avance > summary { cursor: pointer; color: #e8c66a; font-weight: bold; padding: 4px 0; }
+
+/* ---------- Munitions ---------- */
+.te-mun {
+  display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; padding: 1px 7px;
+  border-radius: 10px; font: bold 12px/18px var(--font-primary, sans-serif); white-space: nowrap; vertical-align: middle;
+  background: #1f3a24; color: #b9f0c4; border: 1px solid #4caf6a;
+}
+.te-mun.bas { background: #3d2e10; color: #ffd98a; border-color: #e0a030; }
+.te-mun.vide { background: #4a1712; color: #ffb3a8; border-color: #e0483a; }
+.te-mun svg { width: 12px; height: 14px; flex: none; }
+.test-dialog-munitions {
+  position: absolute; top: 14px; right: 46px; z-index: 5; pointer-events: none;
+  display: flex; align-items: center; gap: 6px; padding: 4px 12px;
+  border-radius: 8px; font: bold 18px/22px var(--font-primary, sans-serif);
+  background: #1f3a24; color: #d8ffe0; border: 2px solid #4caf6a; box-shadow: 0 2px 8px rgba(0,0,0,.6);
+}
+.test-dialog-munitions.bas { background: #3d2e10; color: #ffe2a0; border-color: #e0a030; }
+.test-dialog-munitions.vide { background: #4a1712; color: #ffc4bb; border-color: #e0483a; }
+.test-dialog-munitions svg { width: 16px; height: 20px; }
+.test-dialog-munitions small { font-size: 12px; opacity: .8; font-weight: normal; }
+
+footer.te-pied-mun { display: flex; align-items: stretch; gap: 8px; }
+footer.te-pied-mun > button { flex: 1 1 auto; min-width: 0; }
+.te-mun-pied {
+  flex: none; display: flex; align-items: center; gap: 6px; padding: 2px 12px;
+  border-radius: 8px; font: bold 18px/22px var(--font-primary, sans-serif);
+  background: #1f3a24; color: #d8ffe0; border: 2px solid #4caf6a;
+}
+.te-mun-pied.bas { background: #3d2e10; color: #ffe2a0; border-color: #e0a030; }
+.te-mun-pied.vide { background: #4a1712; color: #ffc4bb; border-color: #e0483a; }
+.te-mun-pied svg { width: 16px; height: 20px; }
+.te-mun-pied small { font-size: 12px; opacity: .8; font-weight: normal; }
+
+/* Boutons « + » illustrés */
+.te-ajout {
+  background-repeat: no-repeat !important;
+  background-position: right 4px center !important;
+  background-size: auto 85% !important;
+  padding-right: 34px !important;
+  min-height: 28px;
+  display: inline-flex; align-items: center;
+}
+.te-ajout:hover { filter: brightness(1.4); }
+
+/* Fin de tour : main en éventail */
+.te-dialogue-reserve .te-eventail { display:flex; justify-content:center; align-items:flex-end; padding:18px 10px 6px; min-height:230px; }
+.te-dialogue-reserve .te-carte { margin:0 -18px; transform:rotate(var(--a)); transform-origin:50% 120%; transition:transform .15s, margin .15s; cursor:pointer; }
+.te-dialogue-reserve .te-carte input { display:none; }
+.te-dialogue-reserve .te-carte img { width:130px; border-radius:8px; border:2px solid transparent; box-shadow:0 3px 10px rgba(0,0,0,.6); }
+.te-dialogue-reserve .te-carte:hover { transform:rotate(var(--a)) translateY(-14px); z-index:2; }
+.te-dialogue-reserve .te-carte:has(input:checked) { transform:rotate(0deg) translateY(-26px) scale(1.08); z-index:3; }
+.te-dialogue-reserve .te-carte:has(input:checked) img { border-color:#f0c040; box-shadow:0 0 14px #f0c040; }
+
+/* Onglet Aide de jeu */
+.te-aide { padding: 6px 10px; }
+.te-aide .te-aide-titre { color: #fff; font-size: 1.4em; margin: 4px 0; }
+.te-aide .te-aide-intro { color: #ddd; font-style: italic; margin: 0 0 6px; }
+.te-aide .te-aide-bloc { background: rgba(10,10,20,.82); color: #f0f0f0; border: 1px solid #555; border-radius: 6px; margin: 6px 0; padding: 2px 10px; }
+.te-aide .te-aide-bloc[open] { border-color: #d4a937; }
+.te-aide .te-aide-bloc summary { cursor: pointer; font-weight: bold; font-size: 1.1em; padding: 5px 0; color: #ffd76a; }
+.te-aide .te-aide-bloc summary span { float: right; font-weight: normal; font-size: .8em; color: #aaa; }
+.te-aide .te-aide-bloc ul { margin: 2px 0 8px 16px; padding: 0; }
+.te-aide .te-aide-bloc li { margin: 3px 0; line-height: 1.35; }
+.te-aide .te-aide-bloc b { color: #fff; }
+
+/* ===== Main en éventail (mode « réaliste ») : pas de fenêtre, grandes cartes ===== */
+.application.te-main-eventail {
+  background: transparent !important; border: none !important; box-shadow: none !important;
+  backdrop-filter: none !important; overflow: visible !important; min-height: 0 !important;
+}
+/* Fenêtre réduite : la barre est juste au-dessus des cartes ; la carte agrandie déborde au-dessus */
+.application.te-main-eventail .window-content {
+  background: none !important; backdrop-filter: none !important; overflow: visible !important;
+  padding-top: 12px !important; flex: 0 0 auto !important;
+}
+.application.te-main-eventail .window-content > * { backdrop-filter: none !important; }
+.application.te-main-eventail .window-header {
+  background: rgba(10,10,20,.85) !important; border: 1px solid #d4a937 !important; border-radius: 8px; color: #fff;
+}
+/* Interrupteur « éventail / fenêtre » bien visible (doré, pas de rouge) */
+.application.te-main-eventail .window-header .handdesign {
+  color: #ffd76a; font-weight: bold; text-shadow: 0 0 3px #000;
+}
+.application.te-main-eventail .window-header .handdesign input { outline: 2px solid #ffd76a; outline-offset: 1px; }
+.application.te-main-eventail .handSize { color: #fff; text-shadow: 0 0 4px #000; text-align: center; }
+.application.te-main-eventail .form-footer { justify-content: center; gap: 6px; opacity: .6; transition: opacity .2s; }
+.application.te-main-eventail .form-footer:hover { opacity: 1; }
+.application.te-main-eventail #handedCards { justify-content: center; gap: 140px; align-items: flex-end; }
+.application.te-main-eventail #handedCards .destinyCards,
+.application.te-main-eventail #handedCards .cosmCards {
+  width: var(--te-carte-l, 240px); height: var(--te-carte-h, 348px); margin: 0;
+}
+.application.te-main-eventail #handedCards li.card {
+  width: var(--te-carte-l, 240px) !important; height: var(--te-carte-h, 348px) !important; left: 0; transform-origin: 50% 160% !important;
+  border-radius: 10px; transition: transform .25s, top .25s, box-shadow .25s;
+}
+.application.te-main-eventail #handedCards li.card img.card-face { border-radius: 10px; }
+.application.te-main-eventail #handedCards li.card:not(.focusedCard):hover { top: -40px; z-index: 350; }
+/* Carte cliquée : droite, bien plus grande, au-dessus de l'éventail */
+.application.te-main-eventail #handedCards li.card.focusedCard {
+  transform: translateY(-45%) scale(1.5) rotate(0deg) !important; transform-origin: 50% 100% !important;
+  z-index: 500 !important; top: 0 !important; box-shadow: 0 0 40px 10px rgba(0,0,0,.8) !important;
+}
+/* Cartes posées dans la Réserve : relevées, liseré doré, étiquette */
+.application.te-main-eventail #handedCards li.card.pooled:not(.focusedCard) {
+  top: -70px !important; border: 3px solid #f0c040 !important; box-shadow: 0 0 18px 4px rgba(240,192,64,.8) !important;
+}
+.application.te-main-eventail #handedCards li.card.pooled::after {
+  content: "RÉSERVE"; position: absolute; top: -22px; left: 50%; transform: translateX(-50%);
+  background: #f0c040; color: #000; font-weight: bold; font-size: 11px; padding: 1px 8px; border-radius: 8px; letter-spacing: .1em;
+}
+
+/* Actions de la carte au-dessus de chaque carte (survol ou carte cliquée) */
+.application.te-main-eventail #handedCards li.card div.torg-card-controls {
+  position: absolute !important; left: 0 !important; top: -44px !important; width: 100% !important; height: 40px !important;
+  flex-direction: row !important; align-items: center; justify-content: space-around; border-radius: 8px !important;
+  background: rgba(10,10,20,.9) !important; border: 1px solid #d4a937; opacity: 0; pointer-events: none; transition: opacity .15s;
+}
+.application.te-main-eventail #handedCards li.card div.torg-card-controls > * { height: auto !important; }
+.application.te-main-eventail #handedCards li.card div.torg-card-controls i { font-size: 1.3em !important; color: #fff; }
+.application.te-main-eventail #handedCards li.card div.torg-card-controls .card-faces { display: none; }
+.application.te-main-eventail #handedCards li.card div.torg-card-controls .card-pooled { display: flex; align-items: center; gap: 4px; }
+.application.te-main-eventail #handedCards li.card div.torg-card-controls .card-pooled h5 { position: static; transform: none; margin: 0; color: #ffd76a; font-size: 11px; }
+.application.te-main-eventail #handedCards li.card:hover div.torg-card-controls,
+.application.te-main-eventail #handedCards li.card.focusedCard div.torg-card-controls { opacity: 1; pointer-events: auto; }
+.application.te-main-eventail #handedCards li.card.focusedCard div.torg-card-controls { top: -30px !important; height: 28px !important; }
+.application.te-main-eventail #handedCards li.card.focusedCard div.torg-card-controls i { font-size: 1em !important; }
+
+/* Fin du tour dans la vraie main */
+.te-fin-tour {
+  background: rgba(10,10,20,.9); color: #fff; border: 2px solid #f0c040; border-radius: 8px;
+  padding: 6px 10px; margin: 0 auto 8px; max-width: 720px; display: flex; align-items: center; gap: 10px; justify-content: space-between;
+}
+.te-fin-tour button { flex: 0 0 auto; width: auto; }
+li.card .te-poser {
+  position: absolute; left: 8%; right: 8%; bottom: 8%; z-index: 6;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  font-family: var(--font-body, "Signika", sans-serif); font-size: 15px; font-weight: 600; letter-spacing: .02em;
+  text-transform: none; line-height: 1.2; white-space: nowrap;
+  background: rgba(10,10,20,.88); color: #fff; border: 2px solid #f0c040; border-radius: 8px;
+  padding: 7px 0; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,.7);
+}
+li.card .te-poser i { color: #f0c040; }
+li.card .te-poser:hover { background: #f0c040; color: #000; }
+li.card .te-poser:hover i { color: #000; }
+.application:not(.te-main-eventail) li.card { position: relative; }
+.te-fin-tour-actif .card-pooled { display: none !important; }
+
+/* ===== Boutons rapides du joueur (Ma fiche, visite guidée) ===== */
+#te-boutons-joueur { display: flex; gap: 6px; justify-content: flex-start; padding: 4px 6px; pointer-events: auto; }
+#te-boutons-joueur.te-flottant { position: fixed; right: 320px; top: 10px; z-index: 70; }
+#te-boutons-joueur .te-bouton-rond {
+  width: 32px; height: 32px; border-radius: 50%; padding: 0; line-height: 1; flex: 0 0 auto;
+  background: radial-gradient(circle at 35% 30%, #ffe9a6, #d4a937 60%, #7a5c1e);
+  border: 2px solid #1a1a2a; box-shadow: 0 0 6px rgba(0,0,0,.7); color: #1a1a2a; font-size: 15px; cursor: pointer;
+}
+#te-boutons-joueur .te-bouton-rond:hover { box-shadow: 0 0 10px 3px #ffd76a; }
+.te-bouton-aide { color: #ffd76a !important; }
+.te-aide-fenetre { overflow-y: auto; max-height: 100%; }
+.te-aide-fenetre .te-aide { display: block !important; }
+.te-jeton-glisser { width: 30px; height: 30px; border-radius: 50%; border: 2px solid #d4a937; object-fit: cover; cursor: grab; flex: 0 0 auto; margin: 0 4px; background: #222; }
+.te-jeton-glisser:active { cursor: grabbing; }
+.te-entrer-combat { color: #ffd76a !important; }
+#torg-palette .tp-poignee { text-align: center; color: #d4a937; cursor: grab; padding: 0 0 3px; font-size: 13px; user-select: none; }
+#torg-palette .tp-poignee:active { cursor: grabbing; }
+/* Bouton « + » M'attribuer ce personnage (onglet Acteurs) */
+#actors li.directory-item { position: relative; }
+.te-attribuer {
+  margin-left: auto; flex: 0 0 26px; width: 26px; height: 26px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; align-self: center; margin-right: 4px;
+  background: radial-gradient(circle at 35% 30%, #ffe9a6, #d4a937 60%, #7a5c1e);
+  border: 2px solid #1a1a2a; color: #1a1a2a !important; font-size: 13px; cursor: pointer;
+}
+.te-attribuer:hover { box-shadow: 0 0 8px 2px #ffd76a; }
+.te-attribuer.te-attente { opacity: .5; pointer-events: none; }
+.te-corbeille { margin-left: auto; flex: 0 0 26px; width: 26px; height: 26px; display: flex; align-items: center; justify-content: center; align-self: center; margin-right: 4px; color: #c0392b !important; cursor: pointer; border-radius: 50%; }
+.te-corbeille:hover { background: rgba(192,57,43,.15); }
+/* Fenêtre « Mon apparence » */
+.te-apparence { display: flex; gap: 16px; }
+.te-app-col { flex: 1; display: flex; flex-direction: column; gap: 6px; align-items: center; }
+.te-app-col h3 { margin: 0; border: none; }
+.te-app-portrait { width: 160px; height: 160px; object-fit: cover; border: 2px solid #d4a937; border-radius: 6px; background: #222; }
+.te-app-jeton { width: 120px; height: 120px; object-fit: contain; border: none; background: #333; border-radius: 50%; }
+.te-app-taille { font-size: .85em; margin: 0; text-align: center; }
+.te-app-col input[type="text"] { width: 100%; }
+.te-app-meme { font-size: .9em; display: flex; align-items: center; gap: 4px; }
+.te-app-info { font-size: .85em; background: rgba(212,169,55,.15); padding: 6px; border-radius: 4px; }
+.te-app-guide { margin-top: 8px; } .te-app-guide ul { margin: 4px 0 0 16px; padding: 0; } .te-app-guide li { margin: 3px 0; }
+.te-app-pied { width: 90px; height: 180px; object-fit: contain; background: #333; border-radius: 6px; }
+.te-pied { color: #ffd76a !important; }
+/* ===== Carte de menace flottante ===== */
+.torgeternity .tab.threatcard .image-container img { max-width: 100%; max-height: 520px; object-fit: contain; }
+.torgeternity .tab.threatcard { overflow: auto; }
+.te-carte-menace {
+  position: fixed; z-index: 90; width: 320px; background: rgba(15,12,10,.94); color: #f3e9d2;
+  border: 2px solid #a8342a; border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.7); font-size: 12px; user-select: none;
+}
+.te-carte-menace.grande { width: 620px; font-size: 15px; }
+.te-carte-menace .tcm-titre { display: flex; align-items: center; justify-content: space-between; padding: 4px 8px;
+  background: linear-gradient(#7d1f17, #4a120d); border-radius: 8px 8px 0 0; font-weight: bold; cursor: move; }
+.te-carte-menace .tcm-fermer { color: #fff; cursor: pointer; padding: 0 4px; }
+.te-carte-menace .tcm-corps { display: flex; gap: 6px; padding: 6px; align-items: stretch; }
+.te-carte-menace .tcm-col { display: flex; flex-direction: column; justify-content: center; gap: 4px; flex: 0 0 auto; }
+.te-carte-menace .tcm-champ { display: flex; flex-direction: column; align-items: center; background: rgba(168,52,42,.25); border-radius: 6px; padding: 2px 4px; min-width: 54px; }
+.te-carte-menace .tcm-val { font-size: 1.5em; font-weight: bold; color: #ffd76a; line-height: 1.1; }
+.te-carte-menace .tcm-lab { font-size: .8em; opacity: .85; text-align: center; }
+.te-carte-menace .tcm-img { flex: 1; min-width: 0; max-height: 220px; object-fit: contain; cursor: zoom-in; border: none; }
+.te-carte-menace.grande .tcm-img { max-height: 520px; cursor: zoom-out; }
+#te-bulles-menace { position: fixed; right: 320px; top: 60px; z-index: 89; display: flex; flex-direction: column; gap: 8px; }
+.te-bulle-menace { width: 54px; height: 54px; border-radius: 50%; background-size: cover; background-position: center; cursor: pointer;
+  border: 3px solid #c0392b; box-shadow: 0 0 10px 2px rgba(192,57,43,.8); background-color: #300; }
+.te-bulle-menace:hover { box-shadow: 0 0 16px 5px rgba(255,80,60,.9); }
+/* Annonce « Connaissance de l'ennemi » */
+.te-decouverte { border: 2px solid #a8342a; border-radius: 8px; background: rgba(40,10,8,.08); padding: 4px 6px; }
+.te-decouverte header { display: flex; align-items: center; gap: 6px; font-weight: bold; font-size: 1.1em; color: #7d1f17; }
+.te-decouverte header img { width: 32px; height: 32px; border: none; border-radius: 50%; object-fit: cover; }
+.te-decouverte ul { margin: 4px 0 2px 16px; padding: 0; }
+.te-decouverte .te-dec-intro { font-style: italic; margin: 2px 0; }
+.te-decouverte .te-dec-fin { font-weight: bold; color: #7a5c1e; margin: 4px 0 0; }
+.te-carte-menace .tcm-boutons { display: flex; gap: 8px; align-items: center; }
+.te-carte-menace .tcm-vue { color: #ffd76a; cursor: pointer; }
+.te-carte-menace.vue-joueurs { border-color: #3a7bd5; }
+.te-carte-menace.vue-joueurs .tcm-titre { background: linear-gradient(#245a9e, #163a66); }

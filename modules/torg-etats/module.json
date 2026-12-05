@@ -1,0 +1,28 @@
+{
+  "id": "torg-etats",
+  "title": "Torg – États lisibles",
+  "description": "Retire Déstabilisé / Vulnérable (et Très…) à la fin du prochain tour de la cible, et affiche les états actifs en grand, avec une explication courte. Palette d'états rapides pour le MJ.",
+  "version": "1.42.0",
+  "compatibility": {
+    "minimum": "12",
+    "verified": "14"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "torgeternity",
+        "type": "system"
+      }
+    ]
+  },
+  "esmodules": [
+    "torg-etats.js"
+  ],
+  "styles": [
+    "torg-etats.css"
+  ],
+  "socket": true,
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-etats/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/torg-etats.zip"
+}

@@ -1,0 +1,21 @@
+{
+  "id": "torg-scenarios",
+  "title": "Torg Scénarios – journaux de MJ",
+  "description": "Crée et tient à jour tout seul les journaux des scénarios retravaillés (Jour Un – Empire du Nil, version étoffée).",
+  "version": "1.1.0",
+  "authors": [
+    {
+      "name": "Jérémy"
+    }
+  ],
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "esmodules": [
+    "scenarios.js"
+  ],
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-scenarios/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/torg-scenarios.zip"
+}

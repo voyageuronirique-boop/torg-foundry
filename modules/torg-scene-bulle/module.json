@@ -1,0 +1,19 @@
+{
+  "id": "torg-scene-bulle",
+  "title": "Torg – Masquer / rappeler la carte",
+  "description": "Chacun (MJ et joueurs) peut masquer la carte pour ne voir que le fond d'écran (Backdrop), puis la rappeler d'un clic sur une bulle, avec le bouton « cible » de sa fiche, ou avec Maj+M.",
+  "version": "1.1.1",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "esmodules": [
+    "bulle.js"
+  ],
+  "styles": [
+    "bulle.css"
+  ],
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-scene-bulle/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/torg-scene-bulle.zip"
+}

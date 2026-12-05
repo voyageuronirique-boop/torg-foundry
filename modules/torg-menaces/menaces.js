@@ -1,0 +1,843 @@
+// Torg – Cartes de menace automatiques
+// Choix de l'image : 1) image du même nom dans le dossier d'illustrations (réglage),
+// 2) version « -large » du portrait, 3) le portrait lui-même.
+// Un fond choisi à la main sur la carte n'est plus jamais remplacé automatiquement.
+
+const MOD = "torg-menaces";
+
+// Données tirées des livres : rangées hors du module (dossier « torg-donnees » des données de Foundry),
+// pour que le code puisse être publié sans le contenu des livres. Repli sur l'ancien emplacement.
+async function chargerDonnee(chemins, type = "json") {
+  for (const c of chemins) {
+    try { const r = await fetch(c); if (r.ok) return type === "json" ? await r.json() : await r.text(); } catch (e) {}
+  }
+  throw new Error(`Données introuvables : ${chemins.join(" ou ")}`);
+}
+const CHAMP = "system.details.threatcardbg";
+const PAR_DEFAUT = /icons\/svg\/|mystery-man|systems\/torgeternity\/images\/icons/i;
+const IMAGE = /\.(webp|png|jpe?g|avif|gif)$/i;
+const norm = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+const nomFichier = (c) => decodeURIComponent(c.split("/").pop()).replace(/\.[^.]+$/, "");
+const dossierDe = (c) => c.split("/").slice(0, -1).join("/");
+
+Hooks.once("init", () => {
+  game.settings.register(MOD, "dossier", {
+    name: "Dossier d'illustrations des menaces",
+    hint: "Facultatif. Une image qui porte le nom de la menace (ex. « Cobra Noir.webp ») y est choisie en priorité.",
+    scope: "world", config: true, type: String, default: "", filePicker: "folder"
+  });
+  game.settings.register(MOD, "rattrapage", {
+    name: "Au démarrage, compléter les menaces sans fond de carte",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+
+function estResponsable() {
+  const gms = game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id));
+  return gms[0]?.id === game.user.id;
+}
+
+const cache = new Map();
+async function fichiers(dossier) {
+  if (!dossier) return [];
+  if (cache.has(dossier)) return cache.get(dossier);
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
+  let liste = [];
+  try { liste = (await FP.browse("data", dossier)).files.filter(f => IMAGE.test(f)); } catch (e) {}
+  cache.set(dossier, liste);
+  return liste;
+}
+
+async function choisirImage(actor) {
+  const dossier = game.settings.get(MOD, "dossier").replace(/\/$/, "");
+  const parNom = (await fichiers(dossier)).find(f => norm(nomFichier(f)) === norm(actor.name));
+  if (parNom) return parNom;
+  if (!actor.img || PAR_DEFAUT.test(actor.img)) return null;
+  const large = (await fichiers(dossierDe(actor.img))).find(f => norm(nomFichier(f)) === norm(nomFichier(actor.img) + " large"));
+  return large ?? actor.img;
+}
+
+async function remplir(actor) {
+  const img = await choisirImage(actor);
+  if (!img || img === foundry.utils.getProperty(actor, CHAMP)) return;
+  await actor.update({ [CHAMP]: img, [`flags.${MOD}.auto`]: true }, { [MOD]: true });
+}
+
+// Nouvelle menace (créée ou importée d'un compendium)
+Hooks.on("createActor", (actor) => {
+  if (actor.type !== "threat" || !estResponsable() || actor.pack) return;
+  if (!foundry.utils.getProperty(actor, CHAMP)) remplir(actor);
+});
+
+// Portrait changé, ou fond choisi à la main
+Hooks.on("updateActor", (actor, changes, options) => {
+  if (actor.type !== "threat" || !estResponsable() || options?.[MOD] || actor.pack) return;
+  if (foundry.utils.hasProperty(changes, CHAMP)) {
+    // Choix manuel : on n'y touchera plus
+    actor.update({ [`flags.${MOD}.auto`]: false }, { [MOD]: true });
+    return;
+  }
+  const auto = actor.getFlag(MOD, "auto");
+  if (("img" in changes || "name" in changes) && (auto !== false || !foundry.utils.getProperty(actor, CHAMP))) remplir(actor);
+});
+
+// Au démarrage : rattraper les menaces sans fond (ajoutées pendant que le module était coupé)
+Hooks.once("ready", async () => {
+  if (!estResponsable() || !game.settings.get(MOD, "rattrapage")) return;
+  const sans = game.actors.filter(a => a.type === "threat" && !foundry.utils.getProperty(a, CHAMP));
+  for (const a of sans) await remplir(a);
+  if (sans.length) console.log(`torg-menaces | ${sans.length} menace(s) complétée(s) au démarrage`);
+});
+
+/* ---------------- Illustrations des objets sur les fiches ----------------
+   Quand un objet arrive sur une fiche (achat, glisser-déposer, nouveau PJ, import de compendium),
+   il prend automatiquement l'illustration de l'objet du même nom dans tes Objets du monde ou tes compendiums. */
+const DEFAUT_OBJET = /icons\/svg\/|mystery-man|item-bag/i;
+const normO = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+const cleO = (nom, type) => `${type}::${normO(nom)}`;
+let catalogue = null;
+
+Hooks.once("init", () => {
+  game.settings.register(MOD, "illusObjets", {
+    name: "Mettre à jour les illustrations des objets sur les fiches",
+    hint: "Un objet ajouté à une fiche prend l'illustration de l'objet du même nom dans tes Objets du monde ou tes compendiums.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+
+async function construireCatalogue() {
+  const c = new Map();
+  const ajouter = (nom, type, img) => { if (img && !DEFAUT_OBJET.test(img) && !c.has(cleO(nom, type))) c.set(cleO(nom, type), img); };
+  for (const it of game.items) ajouter(it.name, it.type, it.img);
+  const packs = game.packs.filter(p => p.documentName === "Item")
+    .sort((a, b) => (a.metadata.packageType === "system") - (b.metadata.packageType === "system"));
+  for (const p of packs) for (const e of await p.getIndex({ fields: ["img", "type"] })) ajouter(e.name, e.type, e.img);
+  // Une image utilisée par 4 objets différents ou plus est un « bouche-trou » : on ne la propage pas
+  const compte = new Map();
+  for (const [k, img] of c) { const t = k.split("::")[0] + "|" + img; compte.set(t, (compte.get(t) ?? 0) + 1); }
+  for (const [k, img] of [...c]) if ((compte.get(k.split("::")[0] + "|" + img) ?? 0) >= 4) c.delete(k);
+  catalogue = c;
+}
+
+async function corrigerObjets(actor, items) {
+  if (!catalogue) await construireCatalogue();
+  const maj = [];
+  for (const it of items) {
+    const img = catalogue.get(cleO(it.name, it.type));
+    if (img && img !== it.img) maj.push({ _id: it.id, img });
+  }
+  if (maj.length) await actor.updateEmbeddedDocuments("Item", maj, { [MOD]: true });
+}
+
+// Objet ajouté à une fiche du monde
+// Acteur importé (archétype du compendium, nouveau PJ…) : ses objets sont complétés tout de suite
+Hooks.on("createActor", (acteur) => {
+  if (acteur.pack || !estResponsable()) return;
+  completerObjets(acteur.items.contents, acteur);
+  setTimeout(() => illustrerGeneriques(acteur, acteur.items.contents), 2000);
+});
+Hooks.on("updateItem", (item, changes, options) => {
+  if (options?.[MOD] || item.pack || item.parent?.pack || !estResponsable()) return;
+  if (!foundry.utils.hasProperty(changes, "system.axioms")) return;
+  const sec = secondaireDevine(item);
+  if (sec) item.update({ "system.secondaryAxiom": sec }, { [MOD]: true });
+});
+Hooks.on("createItem", (item, options) => {
+  if (options?.[MOD] || !estResponsable() || !game.settings.get(MOD, "illusObjets")) return;
+  const actor = item.parent;
+  if (!actor || actor.pack) {
+    // Objet du monde ou de compendium créé/modifié : le catalogue sera reconstruit au prochain besoin
+    if (!actor) catalogue = null;
+    return;
+  }
+  corrigerObjets(actor, [item]);
+});
+Hooks.on("updateItem", (item, changes) => { if (!item.parent && "img" in changes) catalogue = null; });
+
+// Nouvelle fiche (créée ou importée) : tous ses objets d'un coup
+Hooks.on("createActor", (actor) => {
+  if (actor.pack || !estResponsable() || !game.settings.get(MOD, "illusObjets")) return;
+  corrigerObjets(actor, actor.items);
+});
+
+
+/* ---------------- Macro « Mise à jour des illustrations » installée automatiquement ----------------
+   Le module crée (ou met à jour) cette macro dans le dossier « Outils Torg », avec sa propre icône.
+   Tu n'as rien à copier : elle apparaît dans l'onglet Macros, glisse-la dans ta barre. */
+const MACRO_NOM = "Mise à jour des illustrations";
+const MACRO_VERSION = "2";
+const MACRO_CODE = "// MACRO « Mettre à jour les illustrations »  v2  (type : Script, MJ uniquement)\n// Remplace l'image des objets (armes, armures, atouts, équipement…) portés par les personnages\n// par l'image de l'objet du même nom trouvé dans tes Objets du monde ou tes compendiums.\n// Tu choisis QUELLES fiches traiter : jetons sélectionnés, tous les PJ, tous les acteurs du monde,\n// et en option les acteurs rangés dans les compendiums (prétirés…).\n// Une liste montre les changements AVANT d'appliquer, ainsi que les objets sans image trouvée.\n\nif (!game.user.isGM) return ui.notifications.warn(\"Réservé au MJ.\");\nconst DialogV2 = foundry.applications.api.DialogV2;\nconst IMAGES_PAR_DEFAUT = /icons\\/svg\\/|mystery-man|item-bag/i;\nconst norm = (t) => String(t ?? \"\").normalize(\"NFD\").replace(/[̀-ͯ]/g, \"\").toLowerCase().replace(/\\s+/g, \" \").trim();\nconst cle = (nom, type) => `${type}::${norm(nom)}`;\n\n// 1) Quelles fiches ?\nconst choix = await DialogV2.wait({\n  window: { title: \"Mettre à jour les illustrations\" },\n  content: `<p>Quelles fiches traiter ?</p>\n    <div class=\"form-group\"><label><input type=\"radio\" name=\"portee\" value=\"selection\"> Jetons sélectionnés</label></div>\n    <div class=\"form-group\"><label><input type=\"radio\" name=\"portee\" value=\"pj\" checked> Tous les PJ (Chevaliers de la Tempête) du monde</label></div>\n    <div class=\"form-group\"><label><input type=\"radio\" name=\"portee\" value=\"tous\"> Tous les acteurs du monde (PJ, menaces, véhicules)</label></div>\n    <hr><div class=\"form-group\"><label><input type=\"checkbox\" name=\"packs\"> Aussi les acteurs des compendiums (prétirés…)</label></div>`,\n  rejectClose: false,\n  buttons: [\n    { action: \"ok\", label: \"Analyser\", default: true,\n      callback: (e, b) => ({ portee: b.form.querySelector(\"input[name=portee]:checked\").value, packs: b.form.elements.packs.checked }) },\n    { action: \"annuler\", label: \"Annuler\", callback: () => null }\n  ]\n});\nif (!choix) return;\n\n// 2) Catalogue nom+type -> image (priorité : Objets du monde, puis compendiums de modules/monde, puis du système)\nconst catalogue = new Map();\nconst ajouter = (nom, type, img) => {\n  if (!img || IMAGES_PAR_DEFAUT.test(img)) return;\n  const k = cle(nom, type);\n  if (!catalogue.has(k)) catalogue.set(k, img);\n};\nfor (const it of game.items) ajouter(it.name, it.type, it.img);\nconst packsObjets = game.packs.filter(p => p.documentName === \"Item\")\n  .sort((a, b) => (a.metadata.packageType === \"system\") - (b.metadata.packageType === \"system\"));\nfor (const pack of packsObjets) {\n  for (const e of await pack.getIndex({ fields: [\"img\", \"type\"] })) ajouter(e.name, e.type, e.img);\n}\n\n// 3) Acteurs à traiter\nlet acteurs = [];\nif (choix.portee === \"selection\") acteurs = canvas.tokens.controlled.map(t => t.actor).filter(Boolean);\nelse if (choix.portee === \"pj\") acteurs = game.actors.filter(a => a.type === \"stormknight\" || a.hasPlayerOwner);\nelse acteurs = [...game.actors];\nconst packsActeurs = choix.packs ? game.packs.filter(p => p.documentName === \"Actor\" && p.metadata.packageType !== \"system\") : [];\nfor (const pack of packsActeurs) {\n  const docs = await pack.getDocuments();\n  acteurs.push(...(choix.portee === \"pj\" ? docs.filter(a => a.type === \"stormknight\") : docs));\n}\nif (!acteurs.length) return ui.notifications.warn(\"Aucune fiche trouvée pour ce choix.\");\n\n// 4) Changements + objets sans correspondance\nconst changements = [], introuvables = new Set();\nfor (const acteur of acteurs) {\n  const maj = [];\n  for (const it of acteur.items) {\n    const img = catalogue.get(cle(it.name, it.type));\n    if (!img) { introuvables.add(it.name); continue; }\n    if (img !== it.img) maj.push({ _id: it.id, img, nom: it.name });\n  }\n  if (maj.length) changements.push({ acteur, maj });\n}\nconst total = changements.reduce((n, c) => n + c.maj.length, 0);\nconst liste = changements.map(c => `<li><b>${foundry.utils.escapeHTML(c.acteur.name)}</b>${c.acteur.pack ? \" <i>(compendium)</i>\" : \"\"} : ${c.maj.map(m => foundry.utils.escapeHTML(m.nom)).join(\", \")}</li>`).join(\"\");\nconst sans = [...introuvables].sort().map(n => foundry.utils.escapeHTML(n)).join(\", \");\nconst resume = `<p><b>${acteurs.length}</b> fiche(s) analysée(s) — <b>${total}</b> illustration(s) à mettre à jour.</p>\n  ${total ? `<ul style=\"max-height:240px;overflow:auto\">${liste}</ul>` : \"<p>Tout est déjà à jour.</p>\"}\n  ${sans ? `<details><summary>${introuvables.size} objet(s) sans illustration trouvée (nom différent dans les compendiums ?)</summary><p style=\"max-height:160px;overflow:auto\">${sans}</p></details>` : \"\"}`;\nif (!total) return DialogV2.prompt({ window: { title: \"Illustrations\" }, content: resume });\nconst ok = await DialogV2.confirm({ window: { title: \"Appliquer ?\" }, content: resume });\nif (!ok) return;\n\n// 5) Appliquer (déverrouille un compendium le temps de l'écriture, puis le remet comme avant)\nconst verrous = new Map();\nfor (const c of changements) {\n  const pack = c.acteur.pack ? game.packs.get(c.acteur.pack) : null;\n  if (pack?.locked && !verrous.has(pack)) { verrous.set(pack, true); await pack.configure({ locked: false }); }\n  await c.acteur.updateEmbeddedDocuments(\"Item\", c.maj.map(({ _id, img }) => ({ _id, img })));\n}\nfor (const pack of verrous.keys()) await pack.configure({ locked: true });\nui.notifications.info(`${total} illustration(s) mise(s) à jour sur ${changements.length} fiche(s).`);\n";
+
+Hooks.once("ready", async () => {
+  if (!estResponsable()) return;
+  let dossier = game.folders.find(f => f.type === "Macro" && f.name === "Outils Torg");
+  if (!dossier) dossier = await Folder.create({ name: "Outils Torg", type: "Macro" });
+  const donnees = {
+    name: MACRO_NOM, type: "script", command: MACRO_CODE, folder: dossier.id,
+    img: `modules/${MOD}/icons/illustrations.svg`,
+    flags: { [MOD]: { macro: "illustrations", version: MACRO_VERSION } }
+  };
+  const existante = game.macros.find(m => m.getFlag(MOD, "macro") === "illustrations")
+                 ?? game.macros.find(m => m.name === MACRO_NOM || m.name === "Mettre à jour les illustrations");
+  if (!existante) await Macro.create(donnees);
+  else if (existante.getFlag(MOD, "version") !== MACRO_VERSION || existante.name !== MACRO_NOM) {
+    // Mise à jour du code et de l'icône ; le dossier choisi par le MJ est respecté
+    const { folder, ...maj } = donnees;
+    await existante.update(maj);
+  }
+});
+
+/* ---------------- Cosm et indice Tech des objets (d'après les tables d'équipement du livre de base) ----------------
+   Les contradictions se calculent avec les AXIOMES de l'objet (surtout Tech), comparés à ceux du personnage et de la zone.
+   Un objet dont les axiomes sont à 0 ne provoque donc jamais de contradiction.
+   - Les objets reconnus dans les tables du livre reçoivent leur indice Tech, leur cosm et leurs traits de rafale
+     (seulement si ces champs sont vides : rien de ce que tu as saisi n'est écrasé).
+   - Les autres objets sans axiomes portent un ⚠ sur la fiche, avec une bulle qui explique quoi compléter.
+   - Atouts : bulle d'aide sur le cosm (seuls les Atouts « ★ » dépendent de leur cosm). */
+const TYPES_EQUIPEMENT = ["meleeweapon", "missileweapon", "firearm", "heavyweapon", "armor", "shield", "gear", "implant"];
+let tableEquipement = null;
+const singulier = (t) => t.split(" ").map(m => m.length > 3 ? m.replace(/s$/, "") : m).join(" ");
+const variantesNom = (n) => { const a = normE(n), b = normE(String(n).replace(/\(.*?\)/g, "")); return [a, b, singulier(a), singulier(b)]; };
+const chercherRef = (table, nom) => { for (const c of variantesNom(nom)) if (table.has(c)) return table.get(c); return null; };
+const normE = (t) => String(t ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[’']/g, "'").replace(/[^a-z0-9'./-]+/g, " ").trim();
+
+Hooks.once("init", () => {
+  game.settings.register(MOD, "objetsAppris", { scope: "world", config: false, type: Object, default: {} });
+  game.settings.register(MOD, "apprendre", {
+    name: "Retenir les objets complétés à la main",
+    hint: "Quand vous remplissez la Tech, le cosm, l'axiome secondaire ou la référence (livre, page) d'un objet absent des livres, ces valeurs sont appliquées à tous ses exemplaires, présents et futurs.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "axiomesAuto", {
+    name: "Compléter le cosm et l'indice Tech des objets",
+    hint: "D'après les tables d'équipement du livre de base. Ne remplace jamais une valeur déjà saisie.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+
+async function chargerTable() {
+  if (tableEquipement) return tableEquipement;
+  try {
+    const brut = await chargerDonnee([`torg-donnees/menaces/equipement.json`, `modules/${MOD}/donnees/equipement.json`]);
+    tableEquipement = new Map(Object.entries(brut).map(([n, v]) => [normE(n), v]));
+    // Variantes : sans parenthèses, au singulier
+    for (const [n, v] of Object.entries(brut)) for (const c of variantesNom(n)) if (!tableEquipement.has(c)) tableEquipement.set(c, v);
+  } catch (e) { tableEquipement = new Map(); console.warn(`${MOD} | table d'équipement introuvable`, e); }
+  // Objets appris (saisis à la main dans ce monde) : le livre reste prioritaire
+  for (const [cle, v] of Object.entries(game.settings.get(MOD, "objetsAppris") ?? {}))
+    if (!tableEquipement.has(cle)) tableEquipement.set(cle, { ...v, appris: true });
+  return tableEquipement;
+}
+
+// Apprentissage : quand le MJ complète à la main un objet absent des livres,
+// ses valeurs sont retenues et appliquées à toutes les copies de cet objet, présentes et futures.
+async function apprendreObjet(it) {
+  if (!game.settings.get(MOD, "apprendre") || !TYPES_EQUIPEMENT.includes(it.type)) return;
+  const table = await chargerTable();
+  const ref = chercherRef(table, it.name);
+  if (ref && !ref.appris) return; // objet du livre : rien à apprendre
+  const ax = it.system?.axioms ?? {}, sec = it.system?.secondaryAxiom;
+  const src = it.getFlag(MOD, "source") ?? {};
+  const v = {};
+  if (Number(ax.tech) > 0) v.tech = Number(ax.tech);
+  if (it.system?.cosm && it.system.cosm !== "none") v.cosm = it.system.cosm;
+  if (sec && sec !== "none" && Number(ax[sec]) > 0) v.sec = { [sec]: Number(ax[sec]) };
+  if (src.livre) { v.livre = src.livre; if (src.page) v.page = src.page; }
+  if (!Object.keys(v).length) return;
+  const appris = foundry.utils.deepClone(game.settings.get(MOD, "objetsAppris") ?? {});
+  const cle = normE(it.name);
+  if (JSON.stringify(appris[cle]) === JSON.stringify(v)) return;
+  appris[cle] = v;
+  await game.settings.set(MOD, "objetsAppris", appris);
+  tableEquipement = null;
+  ui.notifications.info(`« ${it.name} » retenu : ses autres exemplaires et les futurs seront complétés automatiquement.`);
+  // Les autres exemplaires du même nom, tout de suite
+  const memes = (liste) => liste.filter(i => i.id !== it.id && normE(i.name) === cle);
+  await completerObjets(memes(game.items.contents));
+  for (const a of game.actors) { const l = memes(a.items.contents); if (l.length) await completerObjets(l, a); }
+}
+Hooks.on("updateItem", (item, changes, options) => {
+  if (options?.[MOD] || item.pack || item.parent?.pack || !estResponsable()) return;
+  const touche = ["system.axioms", "system.cosm", "system.secondaryAxiom", `flags.${MOD}.source`]
+    .some(c => foundry.utils.hasProperty(changes, c));
+  if (touche) setTimeout(() => apprendreObjet(item), 300);
+});
+
+const AXIOMES_SECONDAIRES = ["magic", "spirit", "social"];
+// Axiome non-Tech porté par l'objet mais pas choisi comme « axiome secondaire » : invisible sur la ligne
+const secondaireDevine = (it) => {
+  const ax = it.system?.axioms ?? {};
+  if (!("secondaryAxiom" in (it.system ?? {})) || (it.system.secondaryAxiom && it.system.secondaryAxiom !== "none")) return null;
+  const cands = AXIOMES_SECONDAIRES.filter(k => Number(ax[k]) > 0).sort((a, b) => Number(ax[b]) - Number(ax[a]));
+  return cands[0] ?? null;
+};
+// Valide = Tech > 0, ou axiome secondaire choisi (Magie / Spirituel / Social) avec une valeur > 0
+const axiomeValide = (it) => {
+  const ax = it.system?.axioms ?? {}, sec = it.system?.secondaryAxiom;
+  return Number(ax.tech) > 0 || (!!sec && sec !== "none" && Number(ax[sec]) > 0);
+};
+const sansAxiomes = (it) => {
+  const ax = it.system?.axioms ?? {};
+  if (Number(ax.tech) > 0) return false;
+  const sec = it.system?.secondaryAxiom;
+  if (sec && sec !== "none") return !(Number(ax[sec]) > 0);
+  return !AXIOMES_SECONDAIRES.some(k => Number(ax[k]) > 0);
+};
+
+// Notes des tables expliquées (d'après les livres)
+const VERSION_FICHE = 4;
+const GLOSSAIRE = [
+  [/^Intégrale$/i, "Intégrale", "protège tout le corps, y compris contre le feu et les attaques qui visent les zones découvertes (Livre de base p. 144)."],
+  [/^Torse$/i, "Torse", "ne couvre que le torse : une Attaque ciblée à -2 seulement (au lieu de -4) ignore le bonus d'armure (Livre de base p. 144)."],
+  [/^Fatigue$/i, "Fatigue", "quand Fatigue sort sur la Ligne de Conflit, le porteur subit 1 point de Choc de plus (Livre de base p. 144)."],
+  [/^Dex max (\d+)$/i, "Dex max", (m) => `la Dextérité du porteur ne peut pas dépasser ${m[1]} tant qu'il porte l'armure (Livre de base p. 144).`],
+  [/^For min (\d+)$/i, "For min", (m) => `-1 en Dextérité et compétences liées par point de Force sous ${m[1]} (Livre de base p. 144).`],
+  [/^Discret$/i, "Discret", "petit et facile à cacher : -2 à la fouille pour le trouver (Livre de base p. 148)."],
+  [/^Lancée$/i, "Lancée", "peut aussi être lancée avec Armes de jet (Livre de base p. 148)."],
+  [/^Lutte$/i, "Lutte", "permet une attaque de Lutte : voir Options de combat (Livre de base p. 125)."],
+  [/^Deux mains$/i, "Deux mains", "se manie à deux mains ; à une main avec 10 en Force ou plus (Livre de base p. 148)."],
+  [/^Déséquilibre$/i, "Déséquilibre", "la cible qui subit des dommages est Déstabilisée (Livre de base p. 148)."],
+  [/^Douleur$/i, "Douleur", "si l'attaque inflige des dommages : +1 point de Choc (Livre de base p. 148)."],
+  [/^Fragile$/i, "Fragile", "se brise sur un échec critique (Livre de base p. 148)."],
+  [/^Peu maniable$/i, "Peu maniable", "l'attaquant devient Vulnérable s'il rate (Livre de base p. 148)."],
+  [/^PA (\d+)$/i, "Pénétration d'armure", (m) => `ignore ${m[1]} points d'Armure de la cible (Livre de base p. 155).`],
+  [/^Rafale courte$/i, "Rafale courte", "option Rafale courte : consomme 3 tirs (Tir en rafale, Livre de base p. 126)."],
+  [/^Rafale longue$/i, "Rafale longue", "options Rafale courte ou longue : la longue consomme 7 tirs (Livre de base p. 126)."],
+  [/^Rafale nourrie$/i, "Rafale nourrie", "ne tire qu'en Rafale nourrie ; les munitions comptent des rafales, pas des balles (Livre de base p. 126)."],
+  [/^Encombrant$/i, "Encombrant", "prévue avec un appui ou un bipied : sans bouger, aucun malus ; en se déplaçant, compte comme For min 12 (Livre de base p. 155)."],
+  [/^Rechargement$/i, "Rechargement", "recharger prend un tour complet, sans autre action (Livre de base p. 155)."],
+  [/^Zone d'effet ?(.*)$/i, "Zone d'effet", (m) => `${m[1] ? m[1] + " : " : ""}touche toutes les cibles dans la zone ; une arme à zone d'effet n'a pas de malus de cibles multiples (Explosifs et attaques de zone, Livre de base p. 123).`],
+  [/^Non létal$/i, "Non létal", "si la cible subit sa dernière Blessure, elle est mise KO sans test de Défaite (Livre de base p. 123)."],
+  [/^Allonge (\d+) mètres?$/i, "Allonge", (m) => `peut frapper une cible jusqu'à ${m[1]} mètres.`],
+  [/^Pistolet$/i, "Pistolet", "utilisable contre un ennemi au corps à corps (les armes longues ne le sont pas) ; il se défend alors avec Armes de mêlée ou Combat à mains nues (Livre de base p. 120)."],
+  [/^Carabine$/i, "Carabine", "utilisable contre un ennemi au corps à corps, comme un pistolet (Livre de base p. 120)."],
+  [/^Fusil à pompe$/i, "Tir dispersé", "+2 à l'attaque à Portée courte, -2 à Portée longue. Deux canons tirés ensemble : encore +2 à Portée courte (Livre de base p. 124)."],
+  [/^Feu$/i, "Feu", "les dommages du feu frappent la zone la moins protégée ; dans les flammes, on subit des dommages chaque round (Livre de base p. 136)."],
+  [/^Poudre noire$/i, "Poudre noire", "Défaillance sur 1-2 (l'arme ne tire pas) ; inutilisable si la poudre est humide (Livre de base p. 159)."],
+  [/^HEAT$/i, "Munitions HEAT", "contre une cible Très Grande ou d'Armure supérieure à 5, ignore jusqu'à 5 points d'Armure ; sinon PA 2. Zone d'effet moyenne (Livre de base p. 165)."],
+  [/^Munitions (\d+)$/i, "Munitions", (m) => `${m[1]} tir(s) avant de recharger (Livre de base p. 125).`],
+  [/^Magie (\d+)$/i, "Axiome Magie", (m) => `il faut un Axiome Magie de ${m[1]} pour l'utiliser sans Contradiction.`],
+  [/^Plastic$/i, "Explosif", "à poser ; se déclenche avec un détonateur (Profession (démolition) pour le placer au mieux)."],
+  [/^Enchanté$/i, "Objet enchanté", "il faut un Axiome Magie 13 pour l'utiliser sans Contradiction (Aysle p. 48)."],
+  [/^Arcanique$/i, "Objet arcanique", "Axiome Magie 23. Il a une personnalité et doit être Harmonisé (1 minute) ; on ne s'harmonise qu'à un seul objet arcanique permanent à la fois (Aysle p. 48-49)."],
+  [/^Artefact$/i, "Artefact", "objet magique unique et conscient, Axiome Magie 24 ; on ne se lie qu'à un seul artefact, presque indestructible (Aysle p. 48-49)."],
+  [/^Sacré$/i, "Objet sacré", "imprégné en permanence d'énergie divine : Axiome Spirituel 18, indestructible sauf par une quête. Un seul objet sacré apporte son bénéfice (Aysle p. 48, Terre Vivante p. 29-30)."],
+  [/^Sanctifié$/i, "Objet sanctifié", "Axiome Spirituel 14 pour l'utiliser sans Contradiction. Un seul objet sanctifié permanent à la fois : avec plusieurs, aucun ne fonctionne (Aysle p. 49, Cyberpapauté p. 72)."],
+  [/^Habilitation Bêta$/i, "Habilitation Bêta", "l'utilisateur doit avoir l'Habilitation Bêta (Atout) pour s'en servir."],
+  [/^Rapide$/i, "Rapide", "attaques Favorisées contre une cible Déstabilisée ou Très déstabilisée (Aysle p. 57)."],
+  [/^Mutilation$/i, "Mutilation", "si l'arme inflige des dommages, la cible devient Vulnérable (Aysle p. 57)."],
+  [/^Usage limité$/i, "Usage limité", "un seul effet puis il disparaît ; action simple ; dure le reste de la Scène sauf mention ; pas de résultat Supérieur ou Spectaculaire ; ne compte pas dans les limites d'objets magiques (Aysle p. 51-52)."],
+  [/^Jakatt$/i, "Jakatt", "réservé à ceux qui ont au moins 1 rang en Foi et suivent la voie du Keta Kalles ; rare pour les autres (Terre Vivante p. 30)."],
+  [/^Stalek$/i, "Stalek", "réservé à ceux qui ont au moins 1 rang en Foi et suivent Rec Stalek ; rare pour les autres (Terre Vivante p. 30)."],
+  [/^Poison$/i, "Poison", "agit si ingéré ou si l'arme enduite dépasse la Résistance (pas besoin de Blessure). Effet au début de chaque tour pendant une minute, puis test de Force : réussi, il cesse ; raté, une minute de plus. Premiers soins peut aider. Une dose enduit une arme pour une Scène ; sur un échec critique, l'attaquant s'empoisonne (Terre Vivante p. 36)."],
+  [/^Implant$/i, "Implant", "s'installe avec l'Atout Cybertechnologie, une seule fois chacun ; en Contradiction il cesse de fonctionner mais reste en place (Livre de base p. 160, Cyberpapauté p. 30)."],
+  [/^Étourdissant$/i, "Étourdissant", "la première Blessure infligée est convertie en 3 points de Choc, après l'Encaissement (Pan-Pacifica p. 62)."],
+  [/^Sacrée$/i, "Objet sanctifié", "il faut un Axiome Spirituel 14 pour l'utiliser sans Contradiction. Un seul objet sanctifié à la fois : avec plusieurs, aucun ne fonctionne. Harmonisé à une seule personne (et une personne à une seule ankh). Sans prière quotidienne, son énergie dure une semaine ; indéfiniment si le porteur a des rangs en Foi et vénère une divinité appropriée (Empire du Nil p. 50)."],
+  [/^Magique$/i, "Objet magique", "il faut un Axiome Magie 13 pour l'utiliser sans Contradiction ; rare : -4 pour se le procurer (Empire du Nil p. 50)."],
+  [/^Science étrange$/i, "Science étrange", "gadget moins fiable qu'un pouvoir pulp acheté par Atout, souvent alimenté par un éclat d'éternium, consumé sur une Défaillance 1-2 et remplaçable seulement à la scène suivante. Vente illégale : marché noir, Débrouillardise ND 14 (Empire du Nil p. 50-51)."],
+];
+function blocRegle(ref) {
+  if (!ref?.desc && !ref?.regle) return null;
+  const titre = `${ref.livre ?? "Livre de base"}${ref.page ? ", p. " + ref.page : ""}`;
+  const STAT = /^(Bonus|Force|Dommages|Portée|Dex max|For min) /i;
+  const stats = (ref.notes ?? []).filter(n => /^(Bonus|Force|Dommages|Portée) /i.test(n));
+  const notes = (ref.notes ?? []).filter(n => !/^(Bonus|Force|Dommages|Portée) /i.test(n)).map(n => {
+    const g = GLOSSAIRE.find(([re]) => re.test(n));
+    if (!g) return `<li><b>${n}</b></li>`;
+    const m = n.match(g[0]);
+    return `<li><b>${g[1]}</b> : ${typeof g[2] === "function" ? g[2](m) : g[2]}</li>`;
+  }).join("");
+  const corps = ref.desc ? `<p>${ref.desc}</p>` : ref.regle;
+  const ligne = stats.length ? `<p><i>${stats.join(" · ")}</i></p>` : "";
+  return `<div class="tm-regle" data-v="${VERSION_FICHE}"><hr><p><b>Règles</b> (${titre})</p>${ligne}${corps}${notes ? `<ul>${notes}</ul>` : ""}</div>`;
+}
+
+function majDepuisTable(it, ref) {
+  const maj = {};
+  if (!Number(it.system?.axioms?.tech) && ref.tech) maj["system.axioms.tech"] = ref.tech;
+  // Axiome secondaire donné par le livre (ex. Fiole de soins : Spirituel 14)
+  // Le livre fait foi : on corrige aussi un mauvais axiome secondaire (ex. Ankh en Magie 14 → Spirituel 14)
+  if (ref.sec) {
+    const [k, v] = Object.entries(ref.sec)[0];
+    const actuel = it.system?.secondaryAxiom;
+    if (actuel !== k) {
+      if (actuel && actuel !== "none") maj[`system.axioms.${actuel}`] = 0;
+      maj[`system.axioms.${k}`] = v;
+      maj["system.secondaryAxiom"] = k;
+    } else if (!(Number(it.system?.axioms?.[k]) > 0)) maj[`system.axioms.${k}`] = v;
+  }
+  // Fiche complète dans la description : règle du livre + explication de chaque note
+  const bloc = blocRegle(ref);
+  if (bloc) {
+    const desc = String(it.system?.description ?? "");
+    if (!desc.includes(`data-v="${VERSION_FICHE}"`)) {
+      const sans = desc.replace(/<div class="tm-regle"[^>]*>[\s\S]*?<\/div>/g, "");
+      maj["system.description"] = sans + bloc;
+    }
+  }
+  // Référence : livre et page
+  if (!it.getFlag?.(MOD, "source") && (ref.page || ref.livre)) maj[`flags.${MOD}.source`] = { livre: ref.livre ?? "Livre de base", page: ref.page ?? null };
+  if ((!it.system?.cosm || it.system.cosm === "none") && ref.cosm && ref.cosm !== "none") maj["system.cosm"] = ref.cosm;
+  if (ref.burst?.length && it.system?.traits) {
+    const actuels = new Set(it.system.traits);
+    const manquants = ref.burst.filter(b => !actuels.has(b));
+    if (manquants.length) maj["system.traits"] = [...actuels, ...manquants];
+  }
+  return Object.keys(maj).length ? maj : null;
+}
+
+async function completerObjets(objets, parent = null, pack = null) {
+  if (!game.settings.get(MOD, "axiomesAuto")) return 0;
+  const table = await chargerTable();
+  const majs = [];
+  for (const it of objets) {
+    if (!TYPES_EQUIPEMENT.includes(it.type)) continue;
+    const ref = chercherRef(table, it.name);
+    const maj = (ref && majDepuisTable(it, ref)) || {};
+    const sec = secondaireDevine(it);
+    if (sec) maj["system.secondaryAxiom"] = sec;
+    if (Object.keys(maj).length) majs.push({ _id: it.id, ...maj });
+  }
+  if (!majs.length) return 0;
+  // Objet par objet : une erreur sur un objet ne bloque plus les autres
+  let n = 0;
+  for (const m of majs) {
+    try {
+      if (parent) await parent.updateEmbeddedDocuments("Item", [m], { [MOD]: true });
+      else await Item.updateDocuments([m], { [MOD]: true, ...(pack ? { pack } : {}) });
+      n++;
+    } catch (e) {
+      // Nouvel essai sans les traits (valeur refusée par le système ?)
+      const { ["system.traits"]: _t, ...sansTraits } = m;
+      try {
+        if (Object.keys(sansTraits).length > 1) {
+          if (parent) await parent.updateEmbeddedDocuments("Item", [sansTraits], { [MOD]: true });
+          else await Item.updateDocuments([sansTraits], { [MOD]: true, ...(pack ? { pack } : {}) });
+          n++;
+        }
+      } catch (e2) {
+        const nom = (parent?.items ?? game.items).get(m._id)?.name ?? objets.find(o => o.id === m._id)?.name;
+        console.warn(`${MOD} | impossible de compléter « ${nom} »${parent ? " (" + parent.name + ")" : ""}`, e2);
+      }
+    }
+  }
+  return n;
+}
+
+Hooks.once("ready", async () => {
+  if (!estResponsable()) return;
+  let n = await completerObjets(game.items.contents);
+  for (const a of game.actors) {
+    try { n += await completerObjets(a.items.contents, a); }
+    catch (e) { console.warn(`${MOD} | objets de ${a.name}`, e); }
+  }
+  if (n) console.log(`${MOD} | ${n} objet(s) complété(s) (cosm / Tech / rafale) d'après le livre de base`);
+});
+Hooks.on("createItem", (item, options) => {
+  if (options?.[MOD] || !estResponsable()) return;
+  const pack = game.packs.get(item.pack ?? item.parent?.pack ?? "");
+  if (pack && pack.locked) return; // compendium ouvert en écriture (déverrouillé) : on complète aussi
+  completerObjets([item], item.parent ?? null, item.parent ? null : (item.pack ?? null));
+});
+
+// ⚠ sur la fiche pour les objets sans axiomes
+function avertirSansAxiomes(app, element) {
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  const acteur = app.document ?? app.actor;
+  if (!racine || !acteur?.items) return;
+  racine.querySelectorAll("li[data-item-id]").forEach(li => {
+    const it = acteur.items.get(li.dataset.itemId);
+    const src = it?.getFlag?.(MOD, "source");
+    const nomEl = li.querySelector(".item-name");
+    if (src?.livre && nomEl && !nomEl.querySelector(".tm-ref")) {
+      const r = document.createElement("i");
+      r.className = "fa-solid fa-book tm-ref";
+      r.style.cssText = "margin-left:4px;opacity:.45;font-size:.8em;cursor:help";
+      r.dataset.tooltip = `${src.livre}${src.page ? ", p. " + src.page : ""}`;
+      nomEl.appendChild(r);
+    }
+    if (!it || !TYPES_EQUIPEMENT.includes(it.type) || axiomeValide(it)) return;
+    const aSecondaire = false;
+    const nom = li.querySelector(".item-name");
+    if (!nom || nom.querySelector(".tm-sans-axiome")) return;
+    const s = document.createElement("span");
+    s.className = "tm-sans-axiome"; s.textContent = " ⚠";
+    s.style.cssText = "color:#e0a030;cursor:help;font-weight:bold";
+    if (aSecondaire) s.style.color = "#e04040";
+    s.dataset.tooltip = aSecondaire ? "Tech à 0 (seul un axiome secondaire est renseigné) : à vérifier." : "Axiomes non renseignés : cet objet ne provoquera jamais de contradiction. Ouvre sa fiche et indique son indice Tech. Pour un objet magique, divin ou psionique : choisis Magie / Spirituel / Social dans l'axiome secondaire, sur la même ligne que Tech, et mets sa valeur.";
+    nom.appendChild(s);
+    // Bouton « éditer » en rouge : il manque un problème à régler
+    li.querySelectorAll('[data-action*="edit" i], .item-edit, a[data-tooltip*="dit" i], a[title*="dit" i]').forEach(b => {
+      b.classList.add("tm-editer-rouge");
+      b.style.color = "#e04040";
+      b.style.textShadow = "0 0 4px rgba(224,64,64,.8)";
+      b.dataset.tooltip = aSecondaire
+        ? "Tech à 0 : vérifie que c'est voulu. L'objet n'a qu'un axiome secondaire (Magie / Spirituel / Social) ; s'il a aussi une Tech dans le livre, indique-la."
+        : "Aucun axiome : Tech à 0 et pas d'axiome secondaire. Ouvre l'objet et indique Tech, ou, pour un objet magique / divin / psionique, choisis l'axiome secondaire (même ligne que Tech) et sa valeur.";
+    });
+  });
+}
+Hooks.on("renderActorSheetV2", avertirSansAxiomes);
+Hooks.on("renderActorSheet", avertirSansAxiomes);
+
+// Bulles d'aide sur la fiche d'un objet ou d'un Atout
+Hooks.on("renderItemSheetV2", (app, element) => {
+  const racine = element instanceof HTMLElement ? element : element?.[0];
+  const it = app.document;
+  if (!racine || !it) return;
+  const aide = (sel, txt) => racine.querySelectorAll(sel).forEach(el => {
+    el.dataset.tooltip = txt;
+    const lb = el.closest(".form-group")?.querySelector("label") ?? el.closest("label");
+    if (lb) { lb.dataset.tooltip = txt; lb.style.cursor = "help"; }
+  });
+  if (it.type === "perk") {
+    aide('[name="system.cosm"]', "Cosm de l'Atout : la plupart des Atouts (ex. Bagarreur) n'en ont pas besoin. Seuls les Atouts marqués ★ dans le livre dépendent des Lois du Monde de leur cosm : ils provoquent une contradiction hors de ce cosm. Pour ceux-là, choisis le cosm ET coche « contradiction générale ».");
+    aide('[name="system.generalContradiction"]', "À cocher seulement pour un Atout ★ du livre (il dépend des Lois du Monde de son cosm) : il provoquera une contradiction hors de son cosm.");
+  } else if (TYPES_EQUIPEMENT.includes(it.type)) {
+    // Référence (livre, page) : modifiable, pré-remplie d'après les tables
+    const asside = racine.querySelector(".asside");
+    if (asside && !asside.querySelector(".tm-source")) {
+      const src = it.getFlag(MOD, "source") ?? {};
+      const bloc = document.createElement("div");
+      bloc.className = "tm-source";
+      bloc.style.cssText = "grid-column:1/-1;display:flex;gap:4px;align-items:center;margin-bottom:4px";
+      bloc.innerHTML = `<i class="fa-solid fa-book" data-tooltip="Référence : livre et page où se trouve l'objet"></i>
+        <input type="text" class="tm-livre" placeholder="Livre" style="flex:3" value="${foundry.utils.escapeHTML(src.livre ?? "")}">
+        <span>p.</span><input type="number" class="tm-page" placeholder="?" style="flex:1;min-width:3em" value="${src.page ?? ""}">`;
+      const ok = it.isOwner;
+      bloc.querySelectorAll("input").forEach(inp => {
+        inp.disabled = !ok;
+        inp.removeAttribute("name");
+        inp.addEventListener("change", async (ev) => {
+          ev.stopPropagation();
+          const livre = bloc.querySelector(".tm-livre").value.trim(), page = Number(bloc.querySelector(".tm-page").value) || null;
+          await it.setFlag(MOD, "source", { livre, page });
+        });
+      });
+      asside.prepend(bloc);
+    }
+    // Axiome secondaire remonté juste sous Tech, avant Prix / Valeur
+    const sel = racine.querySelector("select.selectSecondaryAxiom");
+    const prix = racine.querySelector('[name="system.price.dollars"]');
+    const lblPrix = prix?.previousElementSibling;
+    if (sel && lblPrix?.tagName === "P" && sel.parentElement === lblPrix.parentElement
+        && (sel.compareDocumentPosition(lblPrix) & Node.DOCUMENT_POSITION_FOLLOWING) === 0) {
+      const bloc = [];
+      if (sel.previousElementSibling?.tagName === "P") bloc.push(sel.previousElementSibling);
+      bloc.push(sel);
+      const lblVal = sel.nextElementSibling, inVal = lblVal?.nextElementSibling;
+      if (lblVal?.tagName === "P" && inVal?.name?.startsWith("system.axioms.")) {
+        lblVal.textContent = "Valeur de l'axiome";
+        bloc.push(lblVal, inVal);
+      }
+      for (const el of bloc) lblPrix.before(el);
+    }
+    // Tech à 0 : champ entouré de rouge
+    const tech = racine.querySelector('[name="system.axioms.tech"]');
+    if (tech && !axiomeValide(it)) {
+      tech.style.outline = "2px solid #e04040";
+      tech.dataset.tooltip = "Tech à 0 et aucun axiome secondaire validé : indique la Tech, ou choisis Magie / Spirituel / Social juste en dessous avec une valeur supérieure à 0.";
+    }
+    aide('select.selectSecondaryAxiom, [name="system.secondaryAxiom"]', "Axiome secondaire : pour un objet qui dépend de la magie, du divin ou des pouvoirs psioniques, choisis Magie, Spirituel ou Social et mets sa valeur. Il s'affiche alors sur la même ligne que Tech dans la fiche du perso, et compte pour les contradictions.");
+    aide('[name^="system.axioms"]', "Axiomes de l'objet : c'est l'indice Tech (ou Magie, Spirituel, Social) qui déclenche les contradictions, comparé à celui du personnage et de la zone. À 0, l'objet n'en provoque jamais.");
+    aide('[name="system.cosm"]', "Cosm d'origine de l'objet (pour information). Ce sont ses axiomes, surtout Tech, qui comptent pour les contradictions.");
+  }
+});
+
+/* ---------------- Illustrations par mots-clés (bibliothèque d'icônes de Foundry) ----------------
+   Pour les objets et Atouts qui n'ont qu'une icône générique, et qu'aucun objet du même nom
+   ne peut illustrer : on cherche dans les milliers d'icônes livrées avec Foundry (dossier « icons »)
+   celle dont le nom correspond le mieux (ex. « Bouclier incassable » → shield). */
+const GENERIQUE = /icons\/svg\/|mystery-man|item-bag|systems\/torgeternity\/images\/icons\//i;
+const MOTS = {
+  epee: ["sword"], sabre: ["sword", "saber"], katana: ["katana", "sword"], dague: ["dagger"], couteau: ["knife", "dagger"],
+  hache: ["axe"], marteau: ["hammer"], masse: ["mace"], gourdin: ["club"], baton: ["staff"], lance: ["spear"],
+  hallebarde: ["halberd", "glaive"], pique: ["spear", "pike"], fouet: ["whip"], arc: ["bow"], arbalete: ["crossbow"],
+  fronde: ["sling"], shuriken: ["shuriken", "star"], boomerang: ["boomerang"], bolas: ["bolas"], filet: ["net"],
+  pistolet: ["pistol", "gun"], revolver: ["revolver", "pistol"], fusil: ["rifle", "gun"], mitrailleuse: ["gun"],
+  thompson: ["gun"], grenade: ["grenade", "bomb"], bombe: ["bomb"], dynamite: ["dynamite", "bomb"], mine: ["mine", "bomb"],
+  canon: ["cannon"], thermorayon: ["ray", "beam", "fire"], rayon: ["ray", "beam"], laser: ["laser", "beam"], plasma: ["plasma", "energy"],
+  bouclier: ["shield"], armure: ["armor", "breastplate"], cotte: ["chainmail", "mail"], veste: ["vest", "jacket"],
+  casque: ["helm", "helmet"], masque: ["mask"], cape: ["cape", "cloak"], manteau: ["coat", "cloak"], robe: ["robe"],
+  anneau: ["ring"], amulette: ["amulet"], bracelet: ["bracer", "bracelet"], bottes: ["boot"], gants: ["glove"], gantelet: ["gauntlet"],
+  ceinture: ["belt"], potion: ["potion"], fiole: ["vial", "potion"], parchemin: ["scroll"], livre: ["book"], carte: ["map"],
+  ankh: ["ankh"], sceptre: ["scepter", "staff"], baguette: ["wand"], orbe: ["orb", "sphere"], cristal: ["crystal"],
+  corde: ["rope"], lampe: ["lamp", "lantern"], torche: ["torch"], sac: ["bag", "sack"], kit: ["kit", "tool"], outil: ["tool"],
+  camera: ["camera"], radio: ["radio"], telephone: ["phone"], lunettes: ["goggles", "glasses"], jumelles: ["spyglass", "binocular"],
+  crochetage: ["lockpick", "key"], poison: ["poison"], venin: ["venom", "poison"], soin: ["heal"], soins: ["heal"],
+  oeil: ["eye"], poing: ["fist", "punch"], poings: ["fist", "punch"], griffe: ["claw"], croc: ["fang"], aile: ["wing"],
+  feu: ["fire", "flame"], glace: ["ice", "frost"], foudre: ["lightning"], eclair: ["lightning"], ombre: ["shadow"],
+  lumiere: ["light"], esquive: ["dodge", "evade"], saut: ["jump"], course: ["sprint", "run"], vitesse: ["speed", "haste"],
+  force: ["strength", "muscle"], bagarreur: ["punch", "fist"], visee: ["target", "aim"], tireur: ["target", "aim"],
+  revanchard: ["anger", "rage"], vengeance: ["anger", "rage"], chance: ["luck", "clover"], peur: ["fear", "skull"],
+  charme: ["charm", "heart"], seduction: ["heart"], intimidation: ["intimidat", "skull"], ruse: ["trick"], provocation: ["taunt"],
+  magie: ["magic"], sort: ["spell", "magic"], miracle: ["holy", "pray"], foi: ["holy", "faith"], pretre: ["holy", "pray"],
+  psi: ["psychic", "mind"], telepathie: ["mind", "psychic"], esprit: ["spirit", "mind"], cyber: ["cyber", "chip"], implant: ["chip", "cyber"],
+  dragon: ["dragon"], demon: ["demon"], mort: ["skull", "death"], sang: ["blood"], invisible: ["invisib"], vol: ["wing", "flight"],
+  protection: ["protect", "shield"], incassable: ["shield", "protect"], surhumain: ["super", "strength"], cheval: ["horse"],
+  loup: ["wolf"], serpent: ["snake"], aigle: ["eagle"], scarabee: ["scarab", "beetle"], pyramide: ["pyramid"], momie: ["mummy"],
+  justicier: ["justice", "mask"], heros: ["hero", "star"], leader: ["banner", "flag"], commandement: ["banner", "flag"],
+  medecin: ["medical", "heal"], medecine: ["medical", "heal"], premiers: ["bandage", "heal"], survie: ["survival", "camp"],
+  pistage: ["track", "footprint"], discretion: ["stealth", "hood"], observation: ["eye", "spyglass"], informatique: ["computer"],
+  explosif: ["bomb", "explos"], brave: ["courage", "lion", "heart"], courage: ["courage", "lion"], macabre: ["skull", "bone", "death"],
+  chaine: ["chain"], longueur: ["chain"], nues: ["fist", "punch"], mains: ["fist", "hand"], terreur: ["fear", "skull"], effrayant: ["fear", "skull"],
+  rapide: ["speed", "haste"], dur: ["armor", "shield"], tenace: ["strength", "heart"], robuste: ["strength", "armor"], sournois: ["dagger", "shadow"],
+  furtif: ["stealth", "shadow"], ombres: ["shadow"], chef: ["banner", "crown"], noble: ["crown"], riche: ["coin", "gold"], argent: ["coin"],
+  savant: ["book", "scroll"], erudit: ["book", "scroll"], genie: ["gear", "tool"], inventeur: ["gear", "tool"], mecanicien: ["wrench", "gear"],
+  pilote: ["plane", "wheel"], conducteur: ["wheel", "car"], chance: ["luck", "clover", "dice"], destin: ["dice", "star"], realite: ["star", "portal"],
+  regeneration: ["heal", "heart"], guerison: ["heal"], berserker: ["rage", "axe"], rage: ["rage"], mort: ["skull", "death"], vampire: ["blood", "fang"],
+  bete: ["claw", "beast"], animal: ["paw", "beast"], nature: ["leaf", "tree"], plante: ["leaf", "plant"], eau: ["water"], air: ["wind"], terre: ["earth", "rock"],
+  vision: ["eye"], sens: ["eye", "ear"], ouie: ["ear"], odorat: ["nose"], voix: ["mouth", "sound"], chant: ["music", "sound"], musique: ["music"],
+  armes: ["sword"], arme: ["sword"], tir: ["target", "bow"], precision: ["target"], mitraille: ["gun"], double: ["sword"], ambidextre: ["sword"], acrobate: ["acrobat", "jump"], athlete: ["sprint", "strength"], resistant: ["armor", "protect"],
+};
+const DOSSIERS_TYPE = {
+  firearm: ["weapons/guns", "weapons"], heavyweapon: ["weapons"], meleeweapon: ["weapons"], missileweapon: ["weapons"],
+  armor: ["equipment"], shield: ["equipment/shield"], gear: ["sundries", "tools", "equipment", "consumables"],
+  implant: ["equipment", "tools"], perk: ["skills", "magic"], spell: ["magic"], miracle: ["magic/holy", "magic"],
+  psionicpower: ["magic/perception", "magic"], customAttack: ["skills/melee", "weapons", "creatures"],
+};
+let indexIcones = null;
+async function indexerIcones() {
+  if (indexIcones) return indexIcones;
+  const FP = foundry.applications?.apps?.FilePicker?.implementation ?? FilePicker;
+  const tous = [];
+  const parcourir = async (dir, prof = 0) => {
+    if (prof > 5) return;
+    let r; try { r = await FP.browse("public", dir); } catch (e) { return; }
+    tous.push(...r.files.filter(f => IMAGE.test(f)));
+    for (const d of r.dirs) await parcourir(d, prof + 1);
+  };
+  await parcourir("icons");
+  indexIcones = tous.map(f => ({ f, mots: f.toLowerCase().replace(/^icons\//, "").split(/[\/\-_.]+/) }));
+  console.log(`${MOD} | ${indexIcones.length} icônes de Foundry indexées`);
+  return indexIcones;
+}
+const hacher = (t) => [...t].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+async function iconePourNom(nom, type) {
+  const cles = [...new Set(norm(nom).split(" ").flatMap(m => MOTS[m] ?? MOTS[m.replace(/s$/, "")] ?? []))];
+  if (!cles.length) return null;
+  const index = await indexerIcones();
+  const dossiers = DOSSIERS_TYPE[type] ?? [];
+  let meilleurs = [], meilleur = 0;
+  for (const e of index) {
+    let s = 0;
+    for (const k of cles) if (e.mots.some(m => m.startsWith(k))) s += 2;
+    if (!s) continue;
+    if (dossiers.some(d => e.f.startsWith(`icons/${d}`))) s += 1;
+    if (s > meilleur) { meilleur = s; meilleurs = [e.f]; } else if (s === meilleur) meilleurs.push(e.f);
+  }
+  return meilleurs.length ? meilleurs[hacher(nom) % meilleurs.length] : null;
+}
+// Une même image portée par beaucoup d'objets différents = image « bouche-trou »
+let imagesPartagees = null;
+function calculerImagesPartagees() {
+  const noms = new Map();
+  const voir = (it) => { if (!it.img) return; const k = `${it.type}|${it.img}`; if (!noms.has(k)) noms.set(k, new Set()); noms.get(k).add(norm(it.name)); };
+  for (const it of game.items) voir(it);
+  for (const a of game.actors) for (const it of a.items) voir(it);
+  imagesPartagees = new Set([...noms].filter(([, s]) => s.size >= 4).map(([k]) => k));
+}
+const estGenerique = (it) => !it.img || GENERIQUE.test(it.img) || imagesPartagees?.has(`${it.type}|${it.img}`);
+const DOSSIER_ATOUT = [
+  [/combat|martial/i, "icons/skills/melee"], [/social|charisme/i, "icons/skills/social"], [/miracle|spirit|foi|faith/i, "icons/magic/holy"],
+  [/magi|spell|sort/i, "icons/magic"], [/psi/i, "icons/magic/perception"], [/cyber|occult|implant/i, "icons/equipment"],
+  [/pulp|super/i, "icons/magic/lightning"], [/.*/, "icons/skills"],
+];
+async function iconeParDefautAtout(it) {
+  const cat = String(it.system?.category ?? "");
+  const dossier = DOSSIER_ATOUT.find(([re]) => re.test(cat))[1];
+  const liste = (await indexerIcones()).filter(e => e.f.startsWith(dossier + "/"));
+  return liste.length ? liste[hacher(it.name) % liste.length].f : null;
+}
+async function illustrerGeneriques(actor, items) {
+  if (!game.settings.get(MOD, "iconesMotsCles")) return 0;
+  if (!imagesPartagees) calculerImagesPartagees();
+  const maj = [];
+  for (const it of items) {
+    if (!estGenerique(it)) continue;
+    let img = await iconePourNom(it.name, it.type);
+    if (!img && it.type === "perk") img = await iconeParDefautAtout(it);
+    if (img && img !== it.img) maj.push({ _id: it.id, img });
+  }
+  if (!maj.length) return 0;
+  if (actor) await actor.updateEmbeddedDocuments("Item", maj, { [MOD]: true });
+  else await Item.updateDocuments(maj, { [MOD]: true });
+  return maj.length;
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "iconesMotsCles", {
+    name: "Remplacer les icônes génériques par une icône de Foundry adaptée",
+    hint: "Objets et Atouts à l'icône générique : choisit, d'après leur nom, une icône de la bibliothèque livrée avec Foundry (épée, bouclier, pistolet, potion…). Ne touche jamais une illustration déjà choisie.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", async () => {
+  if (!estResponsable() || !game.settings.get(MOD, "iconesMotsCles")) return;
+  // Laisse d'abord passer la recherche par nom dans les compendiums, puis complète
+  setTimeout(async () => {
+    let n = await illustrerGeneriques(null, game.items.contents);
+    for (const a of game.actors) { try { n += await illustrerGeneriques(a, a.items.contents); } catch (e) {} }
+    if (n) console.log(`${MOD} | ${n} icône(s) générique(s) remplacée(s)`);
+  }, 4000);
+});
+Hooks.on("createItem", (item, options) => {
+  if (options?.[MOD] || item.pack || item.parent?.pack || !estResponsable()) return;
+  setTimeout(() => { const it = item.parent ? item.parent.items.get(item.id) : game.items.get(item.id); if (it) illustrerGeneriques(item.parent ?? null, [it]); }, 1500);
+});
+
+/* ---------------- Attaques faites avec un objet : même image que l'objet ----------------
+   « Frappe du bouclier », « Bouclier d'éternium » (lancé)… prennent l'image du bouclier du personnage.
+   Une seule fois par arme : si tu changes ensuite l'image à la main, elle est respectée. */
+const LIENS = [
+  { re: /bouclier/i, types: ["shield"] },
+  { re: /armure|carapace/i, types: ["armor"] },
+];
+async function imagesLiees(actor) {
+  if (!actor?.items || !game.settings.get(MOD, "iconesMotsCles")) return;
+  const maj = [];
+  for (const it of actor.items) {
+    if (!["meleeweapon", "missileweapon", "customAttack", "heavyweapon"].includes(it.type) || it.getFlag(MOD, "imgLiee")) continue;
+    const lien = LIENS.find(l => l.re.test(it.name));
+    if (!lien) continue;
+    const source = actor.items.find(o => lien.types.includes(o.type) && o.img && !GENERIQUE.test(o.img));
+    if (source && source.img !== it.img) maj.push({ _id: it.id, img: source.img, [`flags.${MOD}.imgLiee`]: true });
+  }
+  if (maj.length) await actor.updateEmbeddedDocuments("Item", maj, { [MOD]: true });
+}
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(async () => { for (const a of game.actors) { try { await imagesLiees(a); } catch (e) {} } }, 6000);
+});
+Hooks.on("createItem", (item, options) => {
+  if (options?.[MOD] || !item.parent || item.parent.pack || !estResponsable()) return;
+  setTimeout(() => imagesLiees(item.parent), 2500);
+});
+Hooks.on("createActor", (acteur) => {
+  if (acteur.pack || !estResponsable()) return;
+  setTimeout(() => imagesLiees(acteur), 3000);
+});
+
+/* ---------------- Attaques à mains nues : toujours un poing ----------------
+   « Mains nues » porte la même image partout sous le même nom : on lui donne une icône de poing,
+   une seule fois (un changement fait à la main ensuite est respecté). */
+const FORCER = [/^(attaque (a|à) )?mains nues$|^combat (a|à) mains nues$|^poings?$|^coup de poing$/i];
+async function forcerIcones(actor) {
+  if (!actor?.items || !game.settings.get(MOD, "iconesMotsCles")) return;
+  const maj = [];
+  for (const it of actor.items) {
+    if (it.getFlag(MOD, "imgForcee") || !FORCER.some(re => re.test(it.name.trim()))) continue;
+    const img = await iconePourNom("poings", "customAttack");
+    if (img && img !== it.img) maj.push({ _id: it.id, img, [`flags.${MOD}.imgForcee`]: true });
+  }
+  if (maj.length) await actor.updateEmbeddedDocuments("Item", maj, { [MOD]: true });
+}
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(async () => { for (const a of game.actors) { try { await forcerIcones(a); } catch (e) {} } }, 7000);
+});
+Hooks.on("createActor", (a) => { if (!a.pack && estResponsable()) setTimeout(() => forcerIcones(a), 3500); });
+Hooks.on("createItem", (it, o) => { if (!o?.[MOD] && it.parent && !it.parent.pack && estResponsable()) setTimeout(() => forcerIcones(it.parent), 3000); });
+
+/* ---------------- Verso des archétypes de l'Empire du Nil ----------------
+   Les archétypes du Nil n'ont pas le verso (présentation, tactiques, objectif…) dans leurs Notes.
+   On l'ajoute une seule fois (marqueur tm-verso), dans le monde et dans les compendiums d'acteurs. */
+let VERSO = null;
+async function chargerVerso() {
+  if (!VERSO) { try { VERSO = await chargerDonnee([`torg-donnees/menaces/verso_nil.json`, `modules/${MOD}/donnees/verso_nil.json`]); } catch (e) { VERSO = {}; } }
+  return VERSO;
+}
+const sansArticle = (n) => norm(String(n).replace(/^\s*(l['’]\s*|le\s+|la\s+|les\s+|un\s+|une\s+|the\s+)/i, ""));
+function versoPour(nom) {
+  const n = sansArticle(nom);
+  for (const [cle, v] of Object.entries(VERSO ?? {})) {
+    const k = norm(cle);
+    if (n === k || n.startsWith(k + " ") || n.endsWith(" " + k)) return v;
+  }
+  return null;
+}
+function htmlVerso(v) {
+  const p = (t) => `<p>${t}</p>`;
+  const prose = (t) => Array.isArray(t) ? t.join(" ") : t;
+  let h = `<div class="tm-verso" data-v="2"><h2>Écran du MJ de l'Empire du Nil — niveau ${v.niveau ?? "Alpha"}</h2>`;
+  h += `<h3>Présentation</h3>${p(v.presentation)}`;
+  h += `<h3>Tactiques</h3>${p(prose(v.tactiques))}`;
+  if (v.instant) h += `<h3>Instant fatidique</h3>${p(v.instant)}`;
+  h += `<h3>Citation</h3>${p(v.citation)}`;
+  h += `<h3>Description</h3>${p(v.description)}`;
+  h += `<h3>Objectif</h3>${p(v.objectif)}`;
+  h += `<h3>Noms</h3>${p(v.noms)}`;
+  if (v.progression?.length) h += `<h3>Piste de progression (optionnelle)</h3><ul>${v.progression.map(x => `<li>${x}</li>`).join("")}</ul>`;
+  return h + `</div>`;
+}
+async function ajouterVerso(acteur) {
+  if (!acteur || acteur.type !== "stormknight") return false;
+  let actuel = acteur.system?.details?.background ?? "";
+  if (actuel.includes('tm-verso" data-v="2"')) return false;
+  // Verso déjà présent, mis à la main (comme pour les autres cosms) : on n'y touche pas
+  if (!actuel.includes("tm-verso") && /[ÉE]cran du MJ/i.test(actuel)) return false;
+  // Un verso d'une version précédente est remplacé
+  actuel = actuel.replace(/<div class="tm-verso"[\s\S]*<\/div>\s*$/, "").trimEnd();
+  await chargerVerso();
+  const v = versoPour(acteur.name);
+  if (!v) return false;
+  await acteur.update({ "system.details.background": (actuel ? actuel + "\n" : "") + htmlVerso(v) }, { [MOD]: true });
+  return true;
+}
+async function versoCompendiums() {
+  await chargerVerso();
+  for (const pack of game.packs.filter(p => p.documentName === "Actor")) {
+    const cibles = pack.index.filter(e => versoPour(e.name));
+    if (!cibles.length) continue;
+    const verrou = pack.locked;
+    try {
+      if (verrou) await pack.configure({ locked: false });
+      let n = 0;
+      for (const e of cibles) { try { if (await ajouterVerso(await pack.getDocument(e._id))) n++; } catch (err) {} }
+      if (n) console.log(`${MOD} | verso ajouté à ${n} archétype(s) de ${pack.title}`);
+    } catch (err) { console.warn(`${MOD} | compendium ${pack.title} non modifiable`, err); }
+    finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+  }
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "versoNil", {
+    name: "Verso des archétypes de l'Empire du Nil",
+    hint: "Ajoute automatiquement présentation, tactiques, objectif et noms suggérés dans les Notes des archétypes du Nil (monde et compendiums).",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", () => {
+  if (!estResponsable() || !game.settings.get(MOD, "versoNil")) return;
+  setTimeout(async () => {
+    await chargerVerso();
+    for (const a of game.actors) { try { await ajouterVerso(a); } catch (e) {} }
+    await versoCompendiums();
+  }, 8000);
+});
+Hooks.on("createActor", (a) => {
+  if (a.pack || !estResponsable() || !game.settings.get(MOD, "versoNil")) return;
+  setTimeout(() => ajouterVerso(a), 4000);
+});
+
+
+/* ---------------- Tes propres compendiums (archétypes, objets) ----------------
+   Les acteurs et objets rangés dans les compendiums du monde reçoivent aussi Tech, cosm,
+   livre/page et description. Le compendium est déverrouillé le temps de l'écriture. */
+async function completerCompendiums() {
+  const packs = game.packs.filter(p => p.metadata?.packageType === "world" && ["Actor", "Item"].includes(p.documentName));
+  for (const pack of packs) {
+    const verrou = pack.locked;
+    let n = 0;
+    try {
+      const docs = await pack.getDocuments();
+      if (verrou) await pack.configure({ locked: false });
+      if (pack.documentName === "Item") n += await completerObjets(docs, null, pack.collection);
+      else for (const a of docs) { try { n += await completerObjets(a.items.contents, a); } catch (e) {} }
+      if (n) console.log(`${MOD} | ${n} objet(s) complété(s) dans le compendium ${pack.title}`);
+    } catch (e) { console.warn(`${MOD} | compendium ${pack.title} non complété`, e); }
+    finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+  }
+}
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(() => completerCompendiums(), 12000);
+});

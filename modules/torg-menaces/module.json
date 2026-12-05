@@ -1,0 +1,24 @@
+{
+  "id": "torg-menaces",
+  "title": "Torg Menaces – objets, axiomes et illustrations",
+  "description": "Fond des cartes de menace, illustrations des objets, et cosm / indice Tech / traits de rafale des objets complétés d'après le livre de base.",
+  "version": "1.13.0",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "torgeternity",
+        "type": "system"
+      }
+    ]
+  },
+  "esmodules": [
+    "menaces.js"
+  ],
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-menaces/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/torg-menaces.zip"
+}
