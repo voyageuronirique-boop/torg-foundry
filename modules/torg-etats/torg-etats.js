@@ -2329,22 +2329,46 @@ async function imageTournee(src, angle) {
   await FP.upload("data", dossier, new File([blob], nom, { type: "image/webp" }), {}, { notify: false });
   return `${dossier}/${nom}`;
 }
+/* Oriente un jeton rectangulaire : angle A (0/90/180/270) appliqué à l'image d'origine, rotation du jeton remise à 0,
+   largeur/hauteur échangées selon l'angle. Les images de véhicules regardent vers le haut. */
+async function orienter(td, angle) {
+  const f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
+  if (f.w0 == null) { const swap = (f.angle ?? 0) % 180 !== 0; f.w0 = swap ? td.height : td.width; f.h0 = swap ? td.width : td.height; }
+  angle = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
+  const src = await imageTournee(f.src, angle);
+  const g = td.parent.grid.size;
+  const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
+  const swap = angle % 180 !== 0;
+  const w = swap ? f.h0 : f.w0, h = swap ? f.w0 : f.h0;
+  const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
+  await td.update({ width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: 0,
+    "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src, w0: f.w0, h0: f.h0 } }, { animate: false, teOrient: true });
+}
 async function quartDeTour(td, sens) {
   try {
-    const f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
-    const angle = ((f.angle - sens * 90) % 360 + 360) % 360;
-    const src = await imageTournee(f.src, angle);
-    const g = td.parent.grid.size;
-    const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
-    const w = td.height, h = td.width;
-    const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
-    await td.update({ width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: 0,
-      "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src } }, { animate: false });
+    const a = td.getFlag(MOD, "orient")?.angle ?? 0;
+    await orienter(td, a - sens * 90);
   } catch (e) {
     console.warn("Torg-MJ | quart de tour :", e);
     ui.notifications.warn("Impossible de tourner ce jeton (droit d'envoi de fichiers ?). Voir la console F12.");
   }
 }
+/* Rotation automatique de Foundry pendant un déplacement (le jeton « regarde » où il va) :
+   pour un jeton rectangulaire, on la convertit en quart de tour pour que l'emprise suive. */
+const enAttenteOrient = new Map();
+Hooks.on("updateToken", (td, ch, options, userId) => {
+  if (userId !== game.user.id || options?.teOrient || !("rotation" in ch)) return;
+  const f = td.getFlag(MOD, "orient");
+  const rect = f ? (f.w0 ?? td.width) !== (f.h0 ?? td.height) : td.width !== td.height;
+  if (!rect || ch.rotation === 0 && !f) return;
+  clearTimeout(enAttenteOrient.get(td.id));
+  enAttenteOrient.set(td.id, setTimeout(async () => {
+    try { await td.movement?.finished; } catch (e) {}
+    const r = td.rotation ?? 0;
+    // Foundry : rotation 0 = regarde vers le bas ; nos images regardent vers le haut (+180°)
+    try { await orienter(td, r - 180); } catch (e) { console.warn("Torg-MJ | orientation", e); }
+  }, 150));
+});
 
 /* ===== 33 ter. Jeton écrasé par un véhicule : marque de pneu ou de sabots sur le jeton =====
    Un personnage sous un véhicule (même hauteur ou plus bas) reçoit une marque ; ceux montés dessus (plus haut) n'en ont pas. */
