@@ -19,6 +19,7 @@ class FenetrePage extends ApplicationV2 {
     d.className = "tl-page";
     d.innerHTML = `<nav class="tl-nav"><a data-n="-1" data-tooltip="Page précédente">◀</a><span>${this.index + 1} / ${l.length}</span><a data-n="1" data-tooltip="Page suivante">▶</a>
       <a class="tl-sommaire" data-tooltip="Ouvrir le sommaire"><i class="fa-solid fa-list"></i></a>
+      <a class="tl-pnj" data-tooltip="PNJ et véhicules du scénario"><i class="fa-solid fa-users"></i></a>
       <a class="tl-journal" data-tooltip="Ouvrir dans le journal complet"><i class="fa-solid fa-book"></i></a></nav>
       <h1 class="tl-titre">${p?.name ?? ""}</h1><article class="tl-corps journal-page-content">${corps}</article>`;
     return d;
@@ -29,6 +30,11 @@ class FenetrePage extends ApplicationV2 {
     content.querySelectorAll(".tl-nav [data-n]").forEach(a => a.addEventListener("click", () => {
       const n = pagesTriees(this.entry).length; this.index = (this.index + Number(a.dataset.n) + n) % n; this.render(); sommaire.render();
     }));
+    content.querySelector(".tl-pnj")?.addEventListener("click", () => {
+      const l = pagesTriees(this.entry); const k = l.findIndex(p => p.getFlag(MODL, "pnj"));
+      if (k < 0) return ui.notifications.info("Pas de page « PNJ et véhicules » pour ce journal.");
+      this.index = k; this.render(); sommaire.render();
+    });
     content.querySelector(".tl-sommaire")?.addEventListener("click", () => sommaire.ouvrir(this.entry));
     content.querySelector(".tl-journal")?.addEventListener("click", () => this.entry.sheet.render(true, { pageId: pagesTriees(this.entry)[this.index]?.id }));
     content.scrollTop = 0;

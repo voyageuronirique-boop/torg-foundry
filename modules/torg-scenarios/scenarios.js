@@ -63,3 +63,41 @@ Hooks.once("init", () => {
   });
 });
 Hooks.once("ready", () => document.body.classList.toggle("te-theme-journal", game.settings.get(MOD, "themeJournal")));
+
+
+/* ===== Page « PNJ et véhicules » du scénario, tenue à jour toute seule =====
+   Les acteurs vivent forcément dans l'onglet Acteurs ; le journal du scénario a une page qui les liste
+   (portrait + lien cliquable / glissable sur la carte), d'après le dossier d'acteurs du même nom. */
+const normN = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+function acteursDuScenario(nom) {
+  const prefixe = normN(nom.split(" (")[0]);
+  const dossiers = game.folders.filter(f => f.type === "Actor" && normN(f.name).startsWith(prefixe.split(" ").slice(0, 2).join(" ")));
+  const tous = new Set();
+  const parcourir = (f) => { f.contents.forEach(a => tous.add(a)); f.children?.forEach(c => parcourir(c.folder ?? c)); };
+  dossiers.forEach(parcourir);
+  return [...tous];
+}
+async function pagePNJ(s) {
+  const j = game.journal.find(x => x.getFlag(MOD, "cle") === s.cle);
+  if (!j) return;
+  const acteurs = acteursDuScenario(s.nom);
+  if (!acteurs.length) return;
+  const groupe = (titre, liste) => liste.length ? `<h2>${titre}</h2><table class="te-pnj-table">${liste.sort((a, b) => a.name.localeCompare(b.name)).map(a =>
+    `<tr><td><img src="${a.prototypeToken?.texture?.src || a.img}"></td><td>@UUID[${a.uuid}]{${a.name}}</td></tr>`).join("")}</table>` : "";
+  const html = `<p>Les personnages et véhicules du scénario, tenus à jour tout seuls. <b>Clic</b> sur un nom : sa fiche. <b>Glisser</b> un nom sur la carte : son jeton.</p>`
+    + groupe("Menaces et PNJ", acteurs.filter(a => a.type === "threat"))
+    + groupe("Véhicules", acteurs.filter(a => a.type === "vehicle"))
+    + groupe("Autres", acteurs.filter(a => !["threat", "vehicle"].includes(a.type)));
+  const p = j.pages.find(x => x.getFlag(MOD, "pnj"));
+  if (p) { if (p.text?.content !== html) await p.update({ "text.content": html }); }
+  else await j.createEmbeddedDocuments("JournalEntryPage", [{ name: "PNJ et véhicules", type: "text", sort: 99999999, text: { content: html, format: 1 }, flags: { [MOD]: { pnj: true } } }]);
+}
+let minuterie = null;
+function majPNJ() {
+  if (!game.user.isGM) return;
+  clearTimeout(minuterie);
+  minuterie = setTimeout(async () => { for (const s of SCENARIOS) { try { await pagePNJ(s); } catch (e) { console.warn(`${MOD} | PNJ`, e); } } }, 1500);
+}
+Hooks.once("ready", () => setTimeout(majPNJ, 4000));
+Hooks.on("createActor", majPNJ); Hooks.on("deleteActor", majPNJ);
+Hooks.on("updateActor", (a, chg) => { if ("name" in chg || "folder" in chg || "img" in chg) majPNJ(); });

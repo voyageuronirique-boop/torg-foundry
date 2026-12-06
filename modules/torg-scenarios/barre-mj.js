@@ -86,7 +86,11 @@ export function dessiner() {
   const nav = document.createElement("div");
   nav.className = "tbm-nav";
   nav.innerHTML = `<a class="tbm-fl" data-d="-1" data-tooltip="Page précédente">▲</a><span class="tbm-num" data-tooltip="Raccourcis MJ de la scène « ${scene.name} » (page ${page + 1}/${PAGES})">MJ${page + 1}</span><a class="tbm-fl" data-d="1" data-tooltip="Page suivante">▼</a>`;
-  nav.querySelectorAll(".tbm-fl").forEach(f => f.addEventListener("click", () => { pageCourante[scene.id] = (page + Number(f.dataset.d) + PAGES) % PAGES; dessiner(); }));
+  nav.querySelectorAll(".tbm-fl").forEach(f => {
+    f.addEventListener("click", () => { pageCourante[scene.id] = (page + Number(f.dataset.d) + PAGES) % PAGES; dessiner(); });
+    // Survoler une flèche en glissant un raccourci : change de page
+    f.addEventListener("dragenter", () => { pageCourante[scene.id] = (page + Number(f.dataset.d) + PAGES) % PAGES; setTimeout(dessiner, 250); });
+  });
   barre.appendChild(nav);
   for (let n = 0; n < NB; n++) {
     const i = page * NB + n;
@@ -101,6 +105,10 @@ export function dessiner() {
       else { d.textContent = String(e.label).match(/^\p{Extended_Pictographic}/u)?.[0] ?? ICONES[e.type] ?? "•"; d.style.background = `${cat.couleur}33`; }
       d.dataset.tooltip = `<b>${cat.label}</b> — ${e.label}${e.fichier && e.fichier !== e.label ? `<br><small>${e.fichier}</small>` : ""}<br><small>clic : ouvrir · clic droit : retirer</small>`;
       d.addEventListener("click", () => actionCase(e));
+      // Glisser une case sur une autre : échange de place (et entre pages via les flèches)
+      d.draggable = true;
+      d.addEventListener("dragstart", (ev) => { d.classList.add("deplace"); ev.dataTransfer.setData("text/plain", JSON.stringify({ teBarre: i, scene: scene.id })); });
+      d.addEventListener("dragend", () => d.classList.remove("deplace"));
       d.addEventListener("contextmenu", async (ev) => { ev.preventDefault(); const cc = cases(scene); cc[i] = null; await enregistrer(scene, cc); dessiner(); });
     } else d.dataset.tooltip = "Case libre : glisse un journal, une menace, une scène, un son, une image, une macro…";
     d.addEventListener("dragover", (ev) => { ev.preventDefault(); d.classList.add("survol"); });
@@ -108,6 +116,10 @@ export function dessiner() {
     d.addEventListener("drop", async (ev) => {
       ev.preventDefault(); d.classList.remove("survol");
       let data; try { data = JSON.parse(ev.dataTransfer.getData("text/plain")); } catch (e) { return; }
+      if (Number.isInteger(data?.teBarre) && data.scene === scene.id) {
+        const cc = cases(scene); const tmp = cc[i] ?? null; cc[i] = cc[data.teBarre] ?? null; cc[data.teBarre] = tmp;
+        await enregistrer(scene, cc); return dessiner();
+      }
       const entree = await depuisDrop(data);
       if (!entree) return ui.notifications.warn("Ce type d'élément ne peut pas aller dans la barre MJ.");
       const cc = cases(scene); cc[i] = entree; await enregistrer(scene, cc); dessiner();
