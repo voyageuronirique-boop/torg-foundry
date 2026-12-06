@@ -2338,22 +2338,37 @@ async function quartDeTour(td, sens) {
   }
 }
 
-/* ===== 33 ter. Jetons recouverts par un véhicule : semi-transparents =====
-   Un personnage sous un véhicule (même hauteur ou plus bas) devient transparent ; ceux montés dessus (plus haut) restent nets. */
-function sousVehicule(tok) {
-  if (!canvas?.ready || tok.document.actor?.type === "vehicle") return false;
+/* ===== 33 ter. Jeton écrasé par un véhicule : marque de pneu ou de sabots sur le jeton =====
+   Un personnage sous un véhicule (même hauteur ou plus bas) reçoit une marque ; ceux montés dessus (plus haut) n'en ont pas. */
+const BETES = /cheval|chevaux|dromadaire|chameau|b[œo]euf|tigre|raptor|saure|tric[ée]ratops|lakten|drake|dauphin|marsouin|phoque|uvwe|monture/i;
+function vehiculeDessus(tok) {
+  if (!canvas?.ready || tok.document.actor?.type === "vehicle") return null;
   const c = tok.center, el = tok.document.elevation ?? 0;
-  return canvas.tokens.placeables.some(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden
-    && (v.document.elevation ?? 0) >= el && v.bounds?.contains(c.x, c.y));
+  return canvas.tokens.placeables.find(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden
+    && (v.document.elevation ?? 0) <= el + 0.01 && (v.document.elevation ?? 0) >= el - 0.01 && v.bounds?.contains(c.x, c.y)) ?? null;
+}
+async function marqueEcrase(tok) {
+  const v = vehiculeDessus(tok);
+  const voulu = v ? (BETES.test(v.document.actor?.name ?? "") ? "sabots" : "roues") : null;
+  let sp = tok._teEcrase;
+  if (!voulu) { if (sp) { sp.destroy(); tok._teEcrase = null; } return; }
+  if (sp && sp._teType === voulu && !sp.destroyed) return;
+  if (sp) sp.destroy();
+  const tex = await foundry.canvas.loadTexture(`modules/${MOD}/icones/ecrase-${voulu}.svg`);
+  if (!tex || tok.destroyed) return;
+  sp = new PIXI.Sprite(tex);
+  sp._teType = voulu;
+  sp.width = tok.w; sp.height = tok.h; sp.alpha = 0.9; sp.eventMode = "none";
+  tok.addChild(sp); tok._teEcrase = sp;
 }
 Hooks.on("refreshToken", (tok, flags) => {
   try {
     if (tok.document.actor?.type === "vehicle") {
       if (flags?.refreshPosition || flags?.refreshSize || flags?.refreshState)
-        for (const o of canvas.tokens.placeables) if (o !== tok && o.document.actor?.type !== "vehicle") o.renderFlags.set({ refreshState: true });
+        for (const o of canvas.tokens.placeables) if (o !== tok && o.document.actor?.type !== "vehicle") marqueEcrase(o);
       return;
     }
-    if (sousVehicule(tok) && tok.mesh) tok.mesh.alpha = Math.min(tok.mesh.alpha, 0.35);
+    if (flags?.refreshPosition || flags?.refreshSize || flags?.refreshState || tok._teEcrase) marqueEcrase(tok);
   } catch (e) {}
 });
 
@@ -2448,14 +2463,15 @@ function natureAttaque(test) {
   else if (["firearm", "heavyweapon", "missileweapon"].some(x => tr.has(x)) || ["fireCombat", "heavyWeapons", "missileWeapons"].includes(test.skillName)) n = "tir";
   else n = "melee";
   const lourd = tr.has("heavyweapon") || test.skillName === "heavyWeapons";
+  const tailleBlast = tr.has("hugeBlast") ? 6 : tr.has("veryLargeBlast") ? 5 : tr.has("largeBlast") ? 4 : tr.has("mediumBlast") ? 3 : 2;
   const armeFeu = tr.has("firearm") || tr.has("heavyweapon") || test.skillName === "fireCombat";
-  return { n, blast, lourd, armeFeu, rafale: Number(test.burstModifier) || 0 };
+  return { n, blast, lourd, armeFeu, tailleBlast, rafale: Number(test.burstModifier) || 0 };
 }
 const derniereAttaque = new Map();
 function tracesDuMessage(msg) {
   const test = msg?.system;
   if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return [];
-  const { n, blast, lourd, armeFeu, rafale } = natureAttaque(test);
+  const { n, blast, lourd, armeFeu, tailleBlast, rafale } = natureAttaque(test);
   let douillesFaites = false;
   let attaquant = null;
   try { attaquant = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
@@ -2519,7 +2535,7 @@ function tracesDuMessage(msg) {
         // Feu : flammes -> fumée + brûlure au round suivant -> la fumée se dissipe
         if (!ajoute("flamme", p, taille, undefined, null, 0.95, { cycle: "flamme" })) ajoute("brulure", p, taille);
       } else ajoute(element, p, taille, undefined, null, n === "arcane" ? 0.75 : 0.9);
-      if (blast) explosion(p, 2);
+      if (blast) explosion(p, tailleBlast);
       if (n === "laser" && touche) sang();
     } else if (n === "tir") {
       const nb = rafale >= 6 ? 7 : rafale >= 4 ? 5 : rafale >= 2 ? 3 : 1;
@@ -2531,7 +2547,7 @@ function tracesDuMessage(msg) {
         if (Math.random() < 0.12 && ajoute("verre", q, auHasard(0.5, 0.7))) continue;
         ajoute("impact", q, auHasard(0.28, 0.4));
       }
-      if (blast) explosion(P(0), 2.2);
+      if (blast) explosion(touche ? P(0) : P(auHasard(g * 0.5, g * 1.5), auHasard(-g * 0.7, g * 0.7)), tailleBlast);
       // douilles à côté du tireur (une fois par attaque)
       if (armeFeu && ca && !douillesFaites) {
         douillesFaites = true;
@@ -2771,3 +2787,26 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   });
   col.appendChild(b);
 });
+
+/* ===== 35. Rechargement forcé (Maj + clic sur la cible de rechargement) =====
+   Le système Torg refuse Maj + clic quand le personnage n'a aucune munition de rechange dans son inventaire.
+   Ici, Maj + clic recharge quand même l'arme au maximum (décision du MJ), avec un message dans le chat. */
+document.addEventListener("click", async (ev) => {
+  if (!ev.shiftKey) return;
+  const bouton = ev.target.closest?.('[data-action="reloadWeapon"]');
+  if (!bouton) return;
+  const fiche = bouton.closest(".application, .window-app");
+  const ligne = bouton.closest("[data-item-id]");
+  if (!fiche || !ligne) return;
+  const app = foundry.applications.instances?.get(fiche.id) ?? ui.windows?.[fiche.dataset.appid];
+  const actor = app?.actor ?? app?.document;
+  const arme = actor?.items?.get(ligne.dataset.itemId);
+  if (!arme?.system?.ammo || !actor.isOwner) return;
+  if (actor.itemTypes?.ammunition?.length) return;            // il a des munitions : le système gère
+  ev.preventDefault(); ev.stopImmediatePropagation();
+  await arme.update({ "system.ammo.value": arme.system.ammo.max });
+  ChatMessage.implementation.create({
+    content: `<p><i class="fa-solid fa-rotate"></i> <b>${foundry.utils.escapeHTML(arme.name)}</b> rechargé (${arme.system.ammo.max}) — rechargement forcé, sans munition de rechange.</p>`,
+    speaker: ChatMessage.implementation.getSpeaker({ actor })
+  });
+}, true);

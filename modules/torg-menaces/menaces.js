@@ -960,3 +960,30 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   });
   col.appendChild(b);
 });
+
+/* Munitions de rechange génériques dans le compendium d'équipement (le système n'en fournit pas).
+   Un objet « munitions » dans l'inventaire permet de recharger : chaque rechargement en consomme 1. */
+const MUNITIONS = [
+  { name: "Roquettes de rechange", img: "icons/weapons/ammunition/bullets-cartridge-shell-gray.webp", q: 3, d: "Roquettes pour lance-roquettes / bazooka (une par rechargement)." },
+  { name: "Chargeurs de rechange", img: "icons/weapons/ammunition/bullets-cartridge-shell-gray.webp", q: 3, d: "Chargeurs pour armes à feu (un par rechargement)." },
+  { name: "Obus de rechange", img: "icons/weapons/ammunition/bullets-cartridge-shell-gray.webp", q: 3, d: "Obus pour armes lourdes et canons (un par rechargement)." },
+  { name: "Carquois de flèches / carreaux", img: "icons/weapons/ammunition/arrows-bodkin-yellow-red.webp", q: 3, d: "Pour arcs et arbalètes (un par rechargement)." }
+];
+async function ajouterMunitions() {
+  const pack = game.packs.find(p => p.documentName === "Item" && p.metadata?.name === "torg-equipement-fr");
+  if (!pack) return;
+  const index = await pack.getIndex();
+  const manque = MUNITIONS.filter(m => !index.some(e => e.name === m.name));
+  if (!manque.length) return;
+  const verrou = pack.locked;
+  try {
+    if (verrou) await pack.configure({ locked: false });
+    let f = pack.folders.find(x => x.name === "Munitions");
+    if (!f) f = await Folder.create({ name: "Munitions", type: "Item", sorting: "a" }, { pack: pack.collection });
+    await Item.createDocuments(manque.map(m => ({ name: m.name, type: "ammunition", img: m.img, folder: f.id,
+      system: { quantity: m.q, description: `<p>${m.d}</p>` } })), { pack: pack.collection });
+    console.log(`${MOD} | ${manque.length} munition(s) de rechange ajoutée(s) au compendium d'équipement`);
+  } catch (e) { console.warn(`${MOD} | munitions`, e); }
+  finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+}
+Hooks.once("ready", () => { if (estResponsable()) setTimeout(() => ajouterMunitions(), 16000); });
