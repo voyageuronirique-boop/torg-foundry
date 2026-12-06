@@ -2240,3 +2240,6 @@ Hooks.once("init", () => {
     type: DiagnosticMenu, restricted: true
   });
 });
+
+// Pour la barre MJ de la scène (torg-scenarios) : ouvrir la carte de menace d'un acteur
+globalThis.TorgCarteMenace = (a) => { if (a?.type === "threat") afficherCarteMenace(donneesCarte(a)); else a?.sheet?.render(true); };

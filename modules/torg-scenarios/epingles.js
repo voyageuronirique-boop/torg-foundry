@@ -1,5 +1,6 @@
 // Torg Scénarios — épingles de scénario : sélectionner un texte dans un journal → « 📌 Épingle » → clic sur la carte.
 // L'épingle (note de carte native de Foundry) ouvre la page du journal. Type stocké dans un flag : icône et couleur automatiques.
+import { ajouterABarre } from "./barre-mj.js";
 const MODE = "torg-scenarios";
 export const TYPES_EPINGLE = {
   narration: { label: "Narration", icon: "icons/svg/book.svg", tint: "#d4a937" },
@@ -66,11 +67,17 @@ async function creerEpingle({ entry, page, texte }) {
     buttons: [
       { action: "ok", label: "Placer sur la carte", icon: "fa-solid fa-location-dot", default: true,
         callback: (ev, btn, dlg) => { const el = dlg.element ?? dlg; return { type: el.querySelector('input[name="type"]:checked')?.value ?? "narration", texte: el.querySelector('input[name="texte"]').value.trim() || texte }; } },
+      { action: "barre", label: "Ajouter à la barre MJ", icon: "fa-solid fa-grip",
+        callback: (ev, btn, dlg) => { const el = dlg.element ?? dlg; return { barre: true, type: el.querySelector('input[name="type"]:checked')?.value ?? "narration", texte: el.querySelector('input[name="texte"]').value.trim() || texte }; } },
       { action: "non", label: "Annuler" }
     ],
     rejectClose: false
   });
   if (!res || typeof res !== "object") return;
+  if (res.barre) {
+    const ico = { narration: "📖", musique: "🔊", menace: "💀", indice: "👁" }[res.type];
+    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null });
+  }
   ui.notifications.info("Clique sur la carte à l'endroit de l'épingle (Échap pour annuler).");
   const pos = await attendreClicCarte();
   if (!pos) return;

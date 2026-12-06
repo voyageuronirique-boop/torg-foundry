@@ -39,8 +39,18 @@ body.te-theme-journal .sheet.journal-entry article.journal-entry-page.text {
   border-radius: 8px; box-shadow: 0 6px 22px rgba(0,0,0,.55); padding: 14px 22px !important; margin: 10px auto;
 }
 body.te-theme-journal article.journal-entry-page h1,
-body.te-theme-journal article.journal-entry-page h2 { color: #6b1d14; border-bottom: 2px solid #c9a24a; }
-body.te-theme-journal article.journal-entry-page h3 { color: #7a5c1e; }
+body.te-theme-journal article.journal-entry-page h2 { color: #1c2236 !important; border-bottom: 2px solid #c9a24a; text-shadow: none !important; }
+body.te-theme-journal article.journal-entry-page h3 { color: #5a4416 !important; }
+/* Titres posés sur fond sombre : or, jamais de rouge sur bleu */
+body.te-theme-journal .monks-enhanced-journal .journal-header input,
+body.te-theme-journal .monks-enhanced-journal .journal-entry-content > header,
+body.te-theme-journal .monks-enhanced-journal .journal-entry-content .title,
+body.te-theme-journal .monks-enhanced-journal .window-header .window-title,
+body.te-theme-journal .monks-enhanced-journal h1:not(article *), body.te-theme-journal .monks-enhanced-journal h2:not(article *),
+body.te-theme-journal .monks-enhanced-journal .journal-page-header h1, body.te-theme-journal .monks-enhanced-journal .journal-page-header h2,
+body.te-theme-journal .monks-enhanced-journal .journal-page-header h4 {
+  color: #ffd76a !important; text-shadow: 0 1px 2px #000 !important; background: transparent !important;
+}
 body.te-theme-journal article.journal-entry-page blockquote {
   background: rgba(201,162,74,.15); border-left: 4px solid #c9a24a; border-radius: 4px; padding: 6px 12px; font-style: italic;
 }
@@ -58,3 +68,14 @@ body.te-theme-journal article.journal-entry-page table tr:nth-child(even) td { b
 .te-types-epingle label { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid rgba(0,0,0,.2); border-radius: 6px; cursor: pointer; }
 .te-types-epingle img { width: 36px; height: 36px; border: none; }
 .te-types-epingle input:checked + img { filter: drop-shadow(0 0 6px #d4a937); }
+
+/* ===== Barre MJ de la scène (au-dessus de la barre de raccourcis) ===== */
+#te-barre-mj { position: fixed; z-index: 60; display: flex; gap: 3px; padding: 3px 5px; border-radius: 8px 8px 0 0;
+  background: rgba(16,19,29,.88); border: 1px solid rgba(212,169,55,.55); border-bottom: none; }
+#te-barre-mj .tbm-case { width: 30px; height: 30px; border-radius: 5px; border: 1px solid rgba(212,169,55,.35);
+  background: rgba(255,255,255,.05) center/cover no-repeat; position: relative; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #ffd76a; font-size: 14px; }
+#te-barre-mj .tbm-case.vide { opacity: .35; cursor: default; }
+#te-barre-mj .tbm-case.survol { outline: 2px solid #ffd76a; opacity: 1; }
+#te-barre-mj .tbm-case:not(.vide):hover { box-shadow: 0 0 8px 2px #ffd76a; }
+#te-barre-mj .tbm-case .tbm-type { position: absolute; right: -3px; bottom: -3px; font-size: 9px; background: #10131d; border-radius: 50%; padding: 1px 2px; }
+#te-barre-mj .tbm-titre { color: #ffd76a; font-size: 10px; writing-mode: vertical-rl; transform: rotate(180deg); opacity: .8; margin-right: 2px; }
