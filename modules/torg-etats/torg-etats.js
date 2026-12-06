@@ -2394,7 +2394,7 @@ Hooks.once("ready", async () => {
 });
 
 Hooks.once("init", () => {
-  game.settings.register(MOD, "tracesMode", {
+  game.settings.register(MOD, "tracesMoment", {
     name: "Traces de combat", hint: "Sang, impacts de balles, brûlures, givre, restes de magie et débris laissés sur la carte par les attaques.",
     scope: "world", config: true, type: String, default: "direct",
     choices: { round: "À la fin de chaque round", direct: "Tout de suite après l'attaque", off: "Désactivées" }
@@ -2451,6 +2451,7 @@ function natureAttaque(test) {
   const armeFeu = tr.has("firearm") || tr.has("heavyweapon") || test.skillName === "fireCombat";
   return { n, blast, lourd, armeFeu, rafale: Number(test.burstModifier) || 0 };
 }
+const derniereAttaque = new Map();
 function tracesDuMessage(msg) {
   const test = msg?.system;
   if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return [];
@@ -2473,6 +2474,7 @@ function tracesDuMessage(msg) {
     const ecart = d ? Number(d[1]) - Number(d[2]) : -99;
     const blesse = touche && ecart >= -5, blessures = ecart >= 5 ? Math.floor(ecart / 5) : 0;
     const cible = t.type === "vehicle" ? "vehicle" : "chair";
+    derniereAttaque.set(td.uuid, { n, blast, ang, t: Date.now() });
     const P = (dist, lat = 0) => ({ x: c.x + Math.cos(ang) * dist - Math.sin(ang) * lat, y: c.y + Math.sin(ang) * dist + Math.cos(ang) * lat });
     const ajoute = (type, p, taille, a = Math.random() * 2 * Math.PI, tint = null, alpha = 0.9, extra = null) => {
       const data = tuileTrace(scene, type, p.x, p.y, taille, a, tint, alpha);
@@ -2495,9 +2497,19 @@ function tracesDuMessage(msg) {
         return;
       }
       const coul = couleurSangDe(td.actor);
-      ajoute("sang", P(c.r * 0.5), Math.min(2.2, 0.9 + 0.35 * blessures), ang, coul);
-      if (blessures >= 2) ajoute("sang", P(c.r * 0.9, auHasard(-g * 0.4, g * 0.4)), 0.7, ang + auHasard(-0.5, 0.5), coul);
-      if (blessures >= 3) ajoute("chair", P(c.r * 1.1, auHasard(-g * 0.4, g * 0.4)), 0.6, undefined, coul);
+      const v = (x) => x * auHasard(0.85, 1.15);                         // taille variable
+      const Pj = (d) => P(d + auHasard(-g * 0.2, g * 0.25), auHasard(-g * 0.35, g * 0.35));   // position variable
+      const a = () => ang + auHasard(-0.45, 0.45);                       // direction variable
+      if (blessures === 0) {            // choc seul : quelques gouttes
+        const nb = 1 + Math.floor(Math.random() * 3);
+        for (let i = 0; i < nb; i++) ajoute("sang", Pj(c.r * auHasard(0.3, 0.9)), v(0.4), a(), coul, 0.85);
+      } else if (blessures === 1) {     // une Blessure : une grosse projection
+        ajoute("sang", Pj(c.r * 0.5), v(1.15), a(), coul);
+      } else {                          // 2 Blessures et plus : grosse tache + flaque (+ chair à 3)
+        ajoute("sang", Pj(c.r * 0.6), v(Math.min(2, 1.2 + 0.2 * blessures)), a(), coul);
+        ajoute("flaque", Pj(c.r * 0.2), v(Math.min(1.6, 0.6 + 0.3 * blessures)), undefined, coul, 0.9);
+        if (blessures >= 3) ajoute("chair", Pj(c.r * 1.1), v(0.6), undefined, coul);
+      }
     };
     const element = { feu: "flamme", foudre: "foudre", givre: "givre", laser: "brulure", arcane: "arcane" }[n];
     if (element) {
@@ -2587,7 +2599,7 @@ async function viderFile(combat) {
 
 Hooks.on("createChatMessage", async (msg) => {
   if (!estMJActif()) return;
-  const mode = game.settings.get(MOD, "tracesMode");
+  const mode = game.settings.get(MOD, "tracesMoment");
   if (mode === "off") return;
   let sorties = [];
   try { sorties = tracesDuMessage(msg); } catch (e) { console.warn("Torg-MJ | traces de combat :", e); }
@@ -2605,6 +2617,54 @@ Hooks.on("updateCombat", (combat, changes) => {
   (async () => { await cycleFeu(combat.scene ?? canvas?.scene); await viderFile(combat); })();
 });
 Hooks.on("deleteCombat", (combat) => { if (estMJActif()) viderFile(combat); });
+
+/* Mort : le système Torg pose l'état « dead » ; on laisse des restes selon la dernière arme subie */
+async function restesDeMort(actor) {
+  const toks = actor.getActiveTokens?.(false, true) ?? [];
+  for (const td of toks) {
+    const scene = td.parent; if (!scene) continue;
+    if (td.getFlag?.(MOD, "mortTraitee")) continue;
+    const g = scene.grid.size, c = centreJeton(td);
+    const der = derniereAttaque.get(td.uuid) ?? { n: "melee", blast: false, ang: Math.random() * 6.28 };
+    const coul = couleurSangDe(td.actor);
+    const L = [];
+    const pose = (type, dx, dy, taille, tint = null, alpha = 0.92, ang = Math.random() * 6.28) => {
+      const d = tuileTrace(scene, type, c.x + dx * g, c.y + dy * g, taille, ang, tint, alpha);
+      if (d) { L.push({ sceneId: scene.id, data: d }); return true; } return false;
+    };
+    const r = () => auHasard(-0.6, 0.6);
+    const machine = td.actor?.type === "vehicle" || couleurDevinee(td.actor) === "huile";
+    if (machine) {
+      pose("ferraille", 0, 0, 1.3) || pose("debris", 0, 0, 1.3);
+      pose("electronique", r(), r(), 0.8); pose(dispo("huile") ? "huile" : "flaque", r(), r(), 1.1, dispo("huile") ? null : COULEURS_SANG.huile.hex);
+    } else if (der.blast) {                       // explosion : déchiqueté
+      pose("flaque", 0, 0, 1.7, coul); pose("sang", r(), r(), 1.6, coul);
+      pose("chair", r(), r(), 0.7, coul); pose("chair", r(), r(), 0.6, coul); pose("membre", r() * 1.5, r() * 1.5, 0.9, coul);
+    } else if (der.n === "feu") {
+      pose("brulure", 0, 0, 1.6); pose("os", r() * 0.4, r() * 0.4, 0.9) || pose("cranes", 0, 0, 0.8); pose("fumee", 0, 0, 1.6, null, 0.6);
+    } else if (der.n === "givre") {
+      pose("givre", 0, 0, 1.6); pose("flaque", r() * 0.3, r() * 0.3, 0.9, coul, 0.8);
+    } else if (der.n === "foudre") {
+      pose("foudre", 0, 0, 1.6); pose("brulure", 0, 0, 1.1);
+    } else if (der.n === "arcane") {
+      pose("arcane", 0, 0, 1.5, null, 0.8); pose("flaque", r() * 0.3, r() * 0.3, 1.1, coul);
+    } else if (der.n === "melee") {               // arme blanche : démembrement
+      pose("flaque", 0, 0, 1.5, coul); pose("sang", Math.cos(der.ang) * 0.5, Math.sin(der.ang) * 0.5, 1.4, coul, 0.92, der.ang);
+      if (Math.random() < 0.6) pose("membre", r() * 1.4, r() * 1.4, 0.9, coul);
+    } else {                                     // balles, laser…
+      pose("flaque", 0, 0, 1.6, coul); pose("sang", Math.cos(der.ang) * 0.6, Math.sin(der.ang) * 0.6, 1.5, coul, 0.92, der.ang);
+      if (Math.random() < 0.5) pose("chair", r(), r(), 0.6, coul);
+    }
+    if (L.length) await poserTraces(L);
+    try { await td.setFlag(MOD, "mortTraitee", true); } catch (e) {}
+  }
+}
+Hooks.on("createActiveEffect", (effet) => {
+  if (!estMJActif() || game.settings.get(MOD, "tracesMoment") === "off") return;
+  if (!effet.statuses?.has?.("dead")) return;
+  const actor = effet.parent;
+  if (actor instanceof Actor) restesDeMort(actor);
+});
 
 /* Effacer les traces d'une scène */
 async function effacerTraces(scene) {
