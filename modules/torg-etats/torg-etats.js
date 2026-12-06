@@ -3239,3 +3239,69 @@ Hooks.on("canvasReady", () => setTimeout(placerNettoyage, 50));
 Hooks.on("collapseSidebar", () => setTimeout(placerNettoyage, 300));
 window.addEventListener("resize", () => placerNettoyage());
 globalThis.TorgNettoyer = nettoyer;
+
+/* ===== 40. Monter / descendre (avec le module Rideable) =====
+   Clic droit sur un personnage : « Monter dans… » (véhicules et montures proches) ou « Descendre ».
+   Clic droit sur un véhicule : « Faire descendre tout le monde ».
+   Au premier lancement, active dans Rideable « monter à l'entrée » et « les passagers tournent avec le véhicule ». */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "rideableRegle", { scope: "world", config: false, type: Boolean, default: false });
+});
+const RIDE = () => (game.modules.get("Rideable")?.active ? game.Rideable : null);
+const RIDE_API = () => game.modules.get("Rideable")?.api?.RideableFlags;
+Hooks.once("ready", async () => {
+  if (!estMJActif() || !RIDE() || game.settings.get(MOD, "rideableRegle")) return;
+  try {
+    await game.settings.set("Rideable", "allowMountingonEntering", true);
+    await game.settings.set("Rideable", "RiderRotation", true);
+    await game.settings.set(MOD, "rideableRegle", true);
+    ui.notifications.info("Rideable réglé : on monte en posant son jeton sur un véhicule, et les passagers tournent avec lui.");
+  } catch (e) { console.warn("Torg-MJ | réglage Rideable", e); }
+});
+function vehiculesProches(tok) {
+  const g = canvas.grid.size, c = tok.center;
+  return canvas.tokens.placeables.filter(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden)
+    .map(v => { const b = v.bounds; const dx = Math.max(b.left - c.x, 0, c.x - b.right), dy = Math.max(b.top - c.y, 0, c.y - b.bottom); return { v, d: Math.hypot(dx, dy) / g }; })
+    .filter(x => x.d <= 3).sort((a, b) => a.d - b.d).map(x => x.v);
+}
+async function monterDans(tokens) {
+  const R = RIDE(); if (!R) return ui.notifications.warn("Le module Rideable n'est pas activé.");
+  const proches = vehiculesProches(tokens[0]);
+  if (!proches.length) return ui.notifications.info("Aucun véhicule ni monture à moins de 3 cases.");
+  let cible = proches[0];
+  if (proches.length > 1) {
+    const choix = await foundry.applications.api.DialogV2.wait({
+      window: { title: "Monter dans…", icon: "fa-solid fa-horse" },
+      content: `<p>Choisis le véhicule ou la monture :</p>`,
+      buttons: proches.slice(0, 8).map((v, i) => ({ action: String(i), label: v.name, default: i === 0 })),
+      rejectClose: false
+    }).catch(() => null);
+    if (choix == null) return;
+    cible = proches[Number(choix)];
+  }
+  const places = RIDE_API()?.TokenRidingSpaceleft?.(cible.document);
+  if (places !== undefined && places < tokens.length) ui.notifications.warn(`${cible.name} : plus que ${Math.max(0, places)} place(s).`);
+  await R.Mount(tokens.map(t => t.document), cible.document);
+}
+Hooks.on("renderTokenHUD", (hud, html) => {
+  const R = RIDE(); if (!R) return;
+  const tok = hud.object; const td = tok?.document; if (!td?.isOwner) return;
+  const el = html instanceof HTMLElement ? html : html?.[0];
+  const col = el?.querySelector(".col.left"); if (!col || col.querySelector('[data-action="te-monter"]')) return;
+  const F = RIDE_API();
+  const bouton = (action, icone, titre, fn) => {
+    const b = document.createElement("button"); b.type = "button"; b.className = "control-icon"; b.dataset.action = action;
+    b.dataset.tooltip = titre; b.innerHTML = `<i class="fa-solid ${icone}"></i>`;
+    b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); fn(); });
+    col.appendChild(b);
+  };
+  const lot = canvas.tokens.controlled.includes(tok) ? canvas.tokens.controlled : [tok];
+  if (td.actor?.type === "vehicle") {
+    const passagers = F?.RiderCount?.(td) ?? 0;
+    if (passagers) bouton("te-monter", "fa-person-walking-arrow-right", `Faire descendre tout le monde (${passagers})`, () => R.UnMountallRiders(td));
+  } else if (F?.isRider?.(td)) {
+    bouton("te-monter", "fa-person-walking-arrow-right", "Descendre", () => R.UnMount(lot.map(t => t.document)));
+  } else {
+    bouton("te-monter", "fa-horse", "Monter dans un véhicule ou sur une monture proche", () => monterDans(lot));
+  }
+});

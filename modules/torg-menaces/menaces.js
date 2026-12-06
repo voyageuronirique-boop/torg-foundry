@@ -879,6 +879,13 @@ function majImageVehicule(a, data, imgs) {
     Object.assign(maj, { "prototypeToken.width": taille[0], "prototypeToken.height": taille[1], "prototypeToken.lockRotation": false,
       "prototypeToken.texture.fit": "contain", [`flags.${MOD}.tailleFaite`]: true, [`flags.${MOD}.tailleAuto`]: taille });
   }
+  // Rideable : nombre de places = « Passagers » de la fiche Torg ; monter en entrant sur le véhicule
+  if (game.modules.get("Rideable")?.active) {
+    const pax = Math.max(1, Number(a.system?.passengers) || 1);
+    const rf = a.prototypeToken?.flags?.Rideable ?? {};
+    if (rf.MaxRiderFlag !== pax) maj["prototypeToken.flags.Rideable.MaxRiderFlag"] = pax;
+    if (rf.MountonEnterFlag !== true) maj["prototypeToken.flags.Rideable.MountonEnterFlag"] = true;
+  }
   return Object.keys(maj).length ? maj : null;
 }
 async function gererVehicules() {
@@ -899,6 +906,15 @@ async function gererVehicules() {
       const t = data.tailles?.[a.name], anc = data.anciennes?.[a.name]; if (!t || !anc) continue;
       if (td.width === anc[0] && td.height === anc[1] && (td.width !== t[0] || td.height !== t[1])) majs.push({ _id: td.id, width: t[0], height: t[1] });
       else if (td.width === anc[1] && td.height === anc[0] && anc[0] !== anc[1]) majs.push({ _id: td.id, width: t[1], height: t[0] });   // déjà tourné d'un quart
+    }
+    if (game.modules.get("Rideable")?.active) for (const td of sc.tokens) {
+      const a = td.actor; if (a?.type !== "vehicle") continue;
+      const pax = Math.max(1, Number(a.system?.passengers) || 1), rf = td.flags?.Rideable ?? {};
+      if (rf.MaxRiderFlag === undefined || rf.MountonEnterFlag === undefined) {
+        const m = majs.find(x => x._id === td.id) ?? (majs.push({ _id: td.id }), majs[majs.length - 1]);
+        if (rf.MaxRiderFlag === undefined) m["flags.Rideable.MaxRiderFlag"] = pax;
+        if (rf.MountonEnterFlag === undefined) m["flags.Rideable.MountonEnterFlag"] = true;
+      }
     }
     if (majs.length) try { await sc.updateEmbeddedDocuments("Token", majs); } catch (e) {}
   }
