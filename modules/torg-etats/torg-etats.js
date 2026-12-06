@@ -2409,31 +2409,39 @@ function marqueEcrase(tok) {
   sp._teType = voulu; sp.width = tok.w; sp.height = tok.h; sp.alpha = 0.9; sp.eventMode = "none";
   tok.addChild(sp); tok._teEcrase = sp;
 }
-/* Lien jaune : un personnage caché sous un véhicule garde une « poignée » visible au bord du véhicule,
-   reliée à son jeton par un fil jaune. Clic = le sélectionner (puis flèches/WASD pour le sortir), double-clic = sa fiche. */
+/* Main écrasée : un personnage caché sous un véhicule laisse dépasser sa main au bord du véhicule (côté le plus proche),
+   avec un petit rond à son portrait. Clic = le sélectionner (puis flèches/WASD pour le sortir), double-clic = sa fiche. */
+let TEX_MAIN = null;
+Hooks.once("canvasReady", async () => { try { TEX_MAIN = await foundry.canvas.loadTexture(`modules/${MOD}/icones/main-ecrasee.webp`); } catch (e) {} });
 function lienEcrase(tok, v) {
   let L = tok._teLien;
-  const voir = v && (game.user.isGM || tok.document.isOwner || tok.document.disposition === CONST.TOKEN_DISPOSITIONS.FRIENDLY) && tok.visible !== false;
+  const voir = v && TEX_MAIN && (game.user.isGM || tok.document.isOwner || tok.document.disposition === CONST.TOKEN_DISPOSITIONS.FRIENDLY) && tok.visible !== false;
   if (!voir) { if (L) { L.destroy({ children: true }); tok._teLien = null; } return; }
   const g = canvas.grid.size, c = tok.center, b = v.bounds;
-  // bord du véhicule le plus proche du personnage, poignée posée juste à l'extérieur
   const d = { g: c.x - b.left, dr: b.right - c.x, h: c.y - b.top, ba: b.bottom - c.y };
-  const min = Math.min(d.g, d.dr, d.h, d.ba), m = g * 0.55;
-  const pt = min === d.g ? { x: b.left - m, y: c.y } : min === d.dr ? { x: b.right + m, y: c.y } : min === d.h ? { x: c.x, y: b.top - m } : { x: c.x, y: b.bottom + m };
+  const min = Math.min(d.g, d.dr, d.h, d.ba), dedans = g * 0.2;
+  // point de sortie sur le bord, et rotation pour que la main pointe vers l'extérieur (l'image pointe vers le haut)
+  const sortie = min === d.g ? { x: b.left + dedans, y: c.y, rot: -Math.PI / 2 }
+    : min === d.dr ? { x: b.right - dedans, y: c.y, rot: Math.PI / 2 }
+    : min === d.h ? { x: c.x, y: b.top + dedans, rot: 0 } : { x: c.x, y: b.bottom - dedans, rot: Math.PI };
   if (!L || L.destroyed) {
     L = new PIXI.Container(); L.eventMode = "static"; L.cursor = "pointer";
-    L._fil = L.addChild(new PIXI.Graphics());
-    L._rond = L.addChild(new PIXI.Container());
-    const r = g * 0.3;
-    const v8 = typeof PIXI.Graphics.prototype.circle === "function";
-    const disque = (gr, rayon, couleur) => { if (v8) gr.circle(0, 0, rayon).fill({ color: couleur }); else { gr.beginFill(couleur); gr.drawCircle(0, 0, rayon); gr.endFill(); } };
-    disque(L._rond.addChild(new PIXI.Graphics()), r + 3, 0xffd23f);
+    const main = L.addChild(new PIXI.Sprite(TEX_MAIN));
+    main.anchor.set(0.5, 1);
+    const h = g * 1.1; main.height = h; main.width = h * TEX_MAIN.width / TEX_MAIN.height;
+    L._main = main;
+    // petit portrait au bout des doigts
     const tex = tok.mesh?.texture ?? tok.texture;
     if (tex) {
-      const sp = L._rond.addChild(new PIXI.Sprite(tex)); sp.anchor.set(0.5); sp.width = sp.height = r * 2;
-      const masque = L._rond.addChild(new PIXI.Graphics()); disque(masque, r, 0xffffff); sp.mask = masque;
+      const v8 = typeof PIXI.Graphics.prototype.circle === "function", r = g * 0.17;
+      const disque = (gr, rayon, couleur) => { if (v8) gr.circle(0, 0, rayon).fill({ color: couleur }); else { gr.beginFill(couleur); gr.drawCircle(0, 0, rayon); gr.endFill(); } };
+      const rond = L.addChild(new PIXI.Container()); rond.position.set(0, -h - r * 0.6);
+      disque(rond.addChild(new PIXI.Graphics()), r + 3, 0xffd23f);
+      const sp = rond.addChild(new PIXI.Sprite(tex)); sp.anchor.set(0.5); sp.width = sp.height = r * 2;
+      const masque = rond.addChild(new PIXI.Graphics()); disque(masque, r, 0xffffff); sp.mask = masque;
+      L._rond = rond;
     }
-    L.hitArea = new PIXI.Circle(0, 0, r + 4);
+    L.hitArea = new PIXI.Rectangle(-g * 0.45, -h - g * 0.4, g * 0.9, h + g * 0.4);
     let dernier = 0;
     L.on("pointerdown", (ev) => {
       ev.stopPropagation();
@@ -2442,18 +2450,13 @@ function lienEcrase(tok, v) {
       dernier = Date.now();
       t.control({ releaseOthers: !ev.shiftKey });
     });
-    L.on("pointerover", () => { L.alpha = 1; game.tooltip?.activate?.(document.body, { text: `${tok.name} — sous le véhicule (clic : sélectionner, double-clic : fiche)` }); });
-    L.on("pointerout", () => { L.alpha = 0.92; game.tooltip?.deactivate?.(); });
-    L.alpha = 0.92;
+    L.on("pointerover", () => game.tooltip?.activate?.(document.body, { text: `${tok.name} est dessous ! (clic : sélectionner, double-clic : fiche)` }));
+    L.on("pointerout", () => game.tooltip?.deactivate?.());
     canvas.controls.addChild(L); tok._teLien = L;
   }
-  L.position.set(pt.x, pt.y);
-  L.hitArea = new PIXI.Circle(0, 0, g * 0.3 + 4);
-  const f = L._fil; f.clear();
-  const dx = c.x - pt.x, dy = c.y - pt.y;
-  if (typeof f.stroke === "function") { f.moveTo(0, 0).lineTo(dx, dy).stroke({ width: 6, color: 0x3a2a00, alpha: 0.6 }); f.moveTo(0, 0).lineTo(dx, dy).stroke({ width: 3, color: 0xffd23f }); }
-  else { f.lineStyle(6, 0x3a2a00, 0.6).moveTo(0, 0).lineTo(dx, dy); f.lineStyle(3, 0xffd23f, 1).moveTo(0, 0).lineTo(dx, dy); }
-  L._rond.zIndex = 2;
+  L.position.set(sortie.x, sortie.y);
+  L.rotation = sortie.rot;
+  if (L._rond) L._rond.rotation = -sortie.rot;   // le portrait reste droit
 }
 Hooks.on("destroyToken", (tok) => { if (tok._teLien) { tok._teLien.destroy({ children: true }); tok._teLien = null; } });
 Hooks.on("canvasTearDown", () => { for (const t of canvas.tokens?.placeables ?? []) if (t._teLien) { t._teLien.destroy({ children: true }); t._teLien = null; } });
