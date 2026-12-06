@@ -849,7 +849,7 @@ Hooks.once("ready", () => {
    À chaque démarrage (MJ) : ajoute les véhicules manquants au compendium des véhicules, range les bêtes dans
    « <cosm> – Montures », pose image + taille de jeton sur les fiches encore à l'image par défaut. Rien n'est écrasé à la main. */
 const VEH_DEFAUT = /systems\/torgeternity\/images\/characters\/vehicle|mystery-man|icons\/svg/i;
-const slugVeh = (n) => String(n ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const slugVeh = (n) => String(n ?? "").replace(/œ/g, "oe").replace(/Œ/g, "OE").replace(/æ/g, "ae").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 const LIB_CAT = { air: "Véhicules aériens", land: "Véhicules terrestres", water: "Véhicules aquatiques" };
 
 async function imagesVehicules() {
