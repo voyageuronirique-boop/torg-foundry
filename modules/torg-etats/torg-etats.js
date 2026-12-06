@@ -2287,7 +2287,26 @@ const COULEURS_SANG = {
 };
 const estMJActif = () => game.user.isGM && (!game.users.activeGM || game.users.activeGM.isSelf);
 const auHasard = (a, b) => a + Math.random() * (b - a);
-const texture = (t) => `${TRACES_DIR}/${t}-${1 + Math.floor(Math.random() * TRACES_VAR[t])}.webp`;
+/* Images perso : tout fichier « sang-….png/webp » (etc.) déposé dans Data/torg-donnees/traces remplace les images du module */
+const TRACES_PERSO = {};
+const texture = (t) => {
+  const perso = TRACES_PERSO[t];
+  if (perso?.length) return perso[Math.floor(Math.random() * perso.length)];
+  return `${TRACES_DIR}/${t}-${1 + Math.floor(Math.random() * TRACES_VAR[t])}.webp`;
+};
+Hooks.once("ready", async () => {
+  if (!game.user.isGM) return;
+  try {
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    const r = await FP.browse("data", "torg-donnees/traces");
+    for (const f of r.files ?? []) {
+      const nom = decodeURIComponent(f.split("/").pop()).toLowerCase();
+      const m = nom.match(/^(sang|flaque|impact|brulure|foudre|givre|arcane|debris)[-_ ].*\.(png|webp)$/);
+      if (m) (TRACES_PERSO[m[1]] ??= []).push(f);
+    }
+    if (Object.keys(TRACES_PERSO).length) console.log("Torg-MJ | traces perso :", Object.fromEntries(Object.entries(TRACES_PERSO).map(([k, v]) => [k, v.length])));
+  } catch (e) { /* dossier absent : images du module */ }
+});
 
 Hooks.once("init", () => {
   game.settings.register(MOD, "tracesMode", {
