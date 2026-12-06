@@ -83,3 +83,22 @@ body.te-theme-journal article.journal-entry-page table tr:nth-child(even) td { b
 #te-barre-mj .tbm-fl:hover { opacity: 1; text-shadow: 0 0 4px #ffd76a; }
 #te-barre-mj .tbm-num { font-size: 10px; font-weight: bold; margin: 1px 0; }
 #te-barre-mj .tbm-case { border-width: 1px; border-style: solid; }
+
+/* ===== Lisibilité : tout texte posé sur le fond sombre est très clair ===== */
+body.te-theme-journal .monks-enhanced-journal .content .journal-entry-content,
+body.te-theme-journal .monks-enhanced-journal .content .journal-entry-content :is(p, li, span, div, td, th, label, small, em, strong, h1, h2, h3, h4, h5, h6),
+body.te-theme-journal .monks-enhanced-journal .journal-sidebar,
+body.te-theme-journal .monks-enhanced-journal .journal-sidebar :is(a, span, li, div, h1, h2, h3, h4),
+body.te-theme-journal .monks-enhanced-journal .directory-sidebar :is(a, span, li, div, h3, h4, label) {
+  color: #f6eedb !important;
+}
+body.te-theme-journal .monks-enhanced-journal .journal-sidebar .toc li.page.active :is(a, span, div) { color: #fff7dd !important; }
+body.te-theme-journal .monks-enhanced-journal .content .journal-entry-content a { color: #ffd76a !important; }
+body.te-theme-journal .monks-enhanced-journal input::placeholder { color: rgba(246,238,219,.6) !important; }
+/* … sauf dans la page en parchemin : texte foncé */
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page,
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page :is(p, li, span, div, td, label, small, em, strong) { color: #2a2118 !important; }
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page :is(h1, h2) { color: #1c2236 !important; }
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page h3 { color: #5a4416 !important; }
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page th { color: #ffd76a !important; }
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page a { color: #7a3d00 !important; }
