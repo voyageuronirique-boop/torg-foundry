@@ -2451,8 +2451,18 @@ function centreJeton(td) {
   const g = td.parent.grid.size;
   return { x: td.x + (td.width * g) / 2, y: td.y + (td.height * g) / 2, r: (Math.max(td.width, td.height) * g) / 2 };
 }
+const EXPLOSIF = /\bRPG\b|roquette|rocket|bazooka|\bLAW\b|grenade|missile|obus|mortier|mortar|explosi|dynamite|plastic|C-?4\b|torpille|canon\b|howitzer|obusier/i;
+function armeDuTest(test) {
+  try { const a = test.actor ? fromUuidSync(test.actor) : null; return a?.items?.get?.(test.itemId) ?? null; } catch (e) { return null; }
+}
 function natureAttaque(test) {
   const tr = new Set(test.attackTraits ?? []);
+  const arme = armeDuTest(test);
+  const munition = arme?.system?.loadedAmmo ? arme.parent?.items?.get(arme.system.loadedAmmo) : null;
+  const texteArme = `${arme?.name ?? ""} ${String(arme?.system?.notes ?? "")} ${String(arme?.system?.description ?? "").slice(0, 300)}`;
+  // Zone d'effet : traits du système, munition chargée, ou nom/notes de l'arme (RPG, grenade, roquette…)
+  const zone = (munition?.system?.blastRadius && munition.system.blastRadius !== "None") || /zone d.effet|blast/i.test(texteArme);
+  if (!([...tr].some(t => /Blast$/.test(t))) && (zone || EXPLOSIF.test(arme?.name ?? ""))) tr.add(/large|étendue|grande/i.test(texteArme) ? "largeBlast" : "mediumBlast");
   const blast = [...tr].some(t => /Blast$/.test(t));
   let n;
   if (tr.has("fireDamage")) n = "feu";
@@ -2548,8 +2558,9 @@ function tracesDuMessage(msg) {
         ajoute("impact", q, auHasard(0.28, 0.4));
       }
       if (blast) explosion(touche ? P(0) : P(auHasard(g * 0.5, g * 1.5), auHasard(-g * 0.7, g * 0.7)), tailleBlast);
+      else if (lourd && touche) ajoute("impactlourd", P(auHasard(-g * 0.2, g * 0.3), auHasard(-g * 0.3, g * 0.3)), auHasard(1, 1.4));
       // douilles à côté du tireur (une fois par attaque)
-      if (armeFeu && ca && !douillesFaites) {
+      if (armeFeu && !blast && ca && !douillesFaites) {
         douillesFaites = true;
         const lat = auHasard(0.3, 0.6) * g * (Math.random() < 0.5 ? -1 : 1);
         ajoute("douilles", { x: ca.x - Math.sin(ang) * lat, y: ca.y + Math.cos(ang) * lat }, 0.4);
