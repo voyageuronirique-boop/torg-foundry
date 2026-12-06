@@ -280,3 +280,9 @@ li.card .te-poser:hover i { color: #000; }
 .te-carte-menace .tcm-vue { color: #ffd76a; cursor: pointer; }
 .te-carte-menace.vue-joueurs { border-color: #3a7bd5; }
 .te-carte-menace.vue-joueurs .tcm-titre { background: linear-gradient(#245a9e, #163a66); }
+/* Diagnostic */
+.te-diag table { width: 100%; border-collapse: collapse; }
+.te-diag td { padding: 4px 6px; border-bottom: 1px solid rgba(0,0,0,.15); vertical-align: top; }
+.te-diag td:first-child { width: 24px; text-align: center; }
+.te-diag tr.ko b { color: #a8342a; } .te-diag tr.at b { color: #b06d00; }
+.te-diag small { opacity: .8; }

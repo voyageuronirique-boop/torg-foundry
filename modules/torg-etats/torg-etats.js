@@ -2138,3 +2138,105 @@ function masquerVs(msg, html) {
   for (const n of noeuds) if (/vs\.?\s*-?\d+/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/(vs\.?\s*)-?\d+/g, "$1?");
 }
 Hooks.on("renderChatMessageHTML", masquerVs);
+
+/* ===== 32. Diagnostic Torg-MJ : rapport vert / orange / rouge en français =====
+   Paramètres → Configurer les paramètres → torg-etats → bouton « Diagnostic Torg-MJ ».
+   Aussi depuis la console : TorgDiagnostic() */
+const DEPOT = "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules";
+const MODULES_DEPOT = ["torg-etats", "torg-menaces", "torg-scenarios", "torg-scene-bulle", "rappel-sauvegarde", "interaction-choix", "torg-cascade", "torg-glisser-attaque"];
+const MODULES_LOCAUX = ["torg-ecrans-mj", "torg-livres", "torg-jour-un"];
+const avertissements = [];
+Hooks.once("init", () => {
+  // Capte les avertissements « fonction obsolète » qui viennent de nos modules
+  try {
+    const u = foundry.utils, orig = u.logCompatibilityWarning;
+    if (typeof orig === "function") u.logCompatibilityWarning = function (msg, opts) {
+      try { const pile = new Error().stack ?? ""; const m = pile.match(/modules\/(torg-[\w-]+|rappel-sauvegarde|interaction-choix)/); if (m) avertissements.push(`${m[1]} : ${String(msg).split("\n")[0]}`); } catch (e) {}
+      return orig.call(this, msg, opts);
+    };
+  } catch (e) {}
+});
+const plusRecent = (a, b) => { const x = String(a).split(".").map(Number), y = String(b).split(".").map(Number); for (let i = 0; i < 3; i++) { if ((x[i] ?? 0) > (y[i] ?? 0)) return true; if ((x[i] ?? 0) < (y[i] ?? 0)) return false; } return false; };
+async function existe(url) { try { const r = await fetch(url, { method: "HEAD", cache: "no-store" }); return r.ok; } catch (e) { return false; } }
+async function diagnostic() {
+  const L = []; const ok = (t, d = "") => L.push(["ok", t, d]), at = (t, d = "") => L.push(["at", t, d]), ko = (t, d = "") => L.push(["ko", t, d]);
+  // Versions
+  ok(`Foundry ${game.version}`, `génération ${game.release?.generation}`);
+  if (game.system.id === "torgeternity") ok(`Système Torg Eternity ${game.system.version}`); else ko(`Système actif : ${game.system.id}`, "Torg Eternity attendu");
+  // Modules publiés sur GitHub
+  for (const id of MODULES_DEPOT) {
+    const m = game.modules.get(id);
+    if (!m) { at(`${id} : non installé`); continue; }
+    let distante = null;
+    try { distante = (await (await fetch(`${DEPOT}/${id}/module.json`, { cache: "no-store" })).json()).version; } catch (e) {}
+    const actif = m.active ? "actif" : "désactivé";
+    if (!distante) at(`${id} ${m.version} (${actif})`, "GitHub injoignable : version non comparée");
+    else if (plusRecent(distante, m.version)) ko(`${id} ${m.version} (${actif})`, `mise à jour disponible : ${distante} → bouton « Mettre à jour » dans Foundry`);
+    else ok(`${id} ${m.version} (${actif})`, "à jour");
+    if (m.active && !m.manifest) at(`${id} installé sans adresse de manifeste`, "réinstalle-le par son adresse GitHub pour les mises à jour en un clic");
+  }
+  // Modules gardés en local
+  for (const id of MODULES_LOCAUX) {
+    const m = game.modules.get(id);
+    if (m) ok(`${id} ${m.version} (${m.active ? "actif" : "désactivé"})`, "local, contient du contenu des livres : garde une copie sur OneDrive");
+  }
+  // Données privées
+  const d1 = await existe("torg-donnees/menaces/equipement.json"), d2 = await existe("torg-donnees/portraits-pied/index.json"), d3 = await existe("torg-donnees/scenarios/jour-un-nil.html");
+  if (d1 && d2 && d3) ok("Dossier torg-donnees", "objets, portraits en pied, scénario : présents");
+  else ko("Dossier torg-donnees incomplet", `${d1 ? "" : "menaces/equipement.json manquant · "}${d2 ? "" : "portraits-pied manquant · "}${d3 ? "" : "scenarios/jour-un-nil.html manquant"} — décompresse torg-donnees.zip dans le dossier Data`);
+  // Canal de communication (socket)
+  if (game.modules.get(MOD)?.socket) ok("Canal joueurs ↔ MJ (socket)", "déclaré ; s'il ne répond pas : relancer le monde depuis l'écran d'accueil");
+  else ko("Canal joueurs ↔ MJ absent", "le « + », l'abandon et les cartes de menace ne marcheront pas pour les joueurs");
+  // Joueurs connectés
+  const joueurs = game.users.filter(u => !u.isGM);
+  ok(`${joueurs.length} compte(s) joueur`, joueurs.map(u => `${u.name}${u.active ? " (connecté)" : ""}${u.character ? " → " + u.character.name : " → sans personnage"}`).join(" · ") || "aucun");
+  // Permissions du rôle Joueur
+  const P = game.settings.get("core", "permissions") ?? {};
+  const role = CONST.USER_ROLES.PLAYER;
+  const perm = (k) => (P[k] ?? []).includes(role);
+  for (const [k, lib] of [["TOKEN_CREATE", "Créer de nouveaux jetons (poser son jeton)"], ["FILES_BROWSE", "Utiliser l'explorateur de fichiers (Mon apparence)"], ["FILES_UPLOAD", "Téléverser des fichiers (Mon apparence)"]]) {
+    perm(k) ? ok(`Joueurs : ${lib}`) : at(`Joueurs : ${lib} — non autorisé`, "Paramètres → Configurer les permissions");
+  }
+  // Mains de cartes
+  const sansProprio = game.cards.filter(c => c.type === "hand" && !game.users.some(u => !u.isGM && c.testUserPermission(u, "OWNER")));
+  const persos = new Set(game.actors.filter(a => a.type === "stormknight").map(a => a.name));
+  const utiles = sansProprio.filter(c => persos.has(c.name) && game.actors.find(a => a.name === c.name && proprietaireJoueur(a)));
+  if (utiles.length) ko("Mains de cartes sans propriétaire joueur", utiles.map(c => c.name).join(", ") + " — le joueur ne pourra pas poser de carte");
+  else ok("Mains de cartes", "chaque personnage joué a sa main accessible à son joueur");
+  // Dossiers
+  if (game.folders.some(f => f.type === "Actor" && RE_MODELES.test(f.name))) ok("Dossier d'archétypes trouvé", "le « + » donne une copie");
+  // Avertissements de fonctions obsolètes
+  if (avertissements.length) ko(`${avertissements.length} avertissement(s) de fonction obsolète dans nos modules`, [...new Set(avertissements)].slice(0, 8).join(" | "));
+  else ok("Aucun avertissement de fonction obsolète venant de nos modules", "depuis le chargement du monde");
+  return L;
+}
+async function afficherDiagnostic() {
+  if (!game.user.isGM) return ui.notifications.warn("Diagnostic réservé au MJ.");
+  ui.notifications.info("Diagnostic en cours…");
+  const L = await diagnostic();
+  const ic = { ok: "🟢", at: "🟠", ko: "🔴" };
+  const texte = L.map(([e, t, d]) => `${ic[e]} ${t}${d ? " — " + d : ""}`).join("\n");
+  const html = `<div class="te-diag"><table>${L.map(([e, t, d]) => `<tr class="${e}"><td>${ic[e]}</td><td><b>${t}</b>${d ? `<br><small>${d}</small>` : ""}</td></tr>`).join("")}</table></div>`;
+  const nbKo = L.filter(l => l[0] === "ko").length, nbAt = L.filter(l => l[0] === "at").length;
+  await foundry.applications.api.DialogV2.wait({
+    window: { title: `Diagnostic Torg-MJ — ${nbKo ? nbKo + " rouge(s)" : "tout est bon"}${nbAt ? `, ${nbAt} orange(s)` : ""}`, icon: "fa-solid fa-stethoscope", resizable: true },
+    position: { width: 640 },
+    content: html,
+    buttons: [
+      { action: "copier", label: "Copier le rapport (pour Claude)", icon: "fa-solid fa-copy", callback: async () => { try { await navigator.clipboard.writeText(texte); ui.notifications.info("Rapport copié : colle-le dans la conversation."); } catch (e) { console.log(texte); ui.notifications.warn("Copie impossible : le rapport est dans la console (F12)."); } } },
+      { action: "fermer", label: "Fermer", default: true }
+    ],
+    rejectClose: false
+  });
+}
+globalThis.TorgDiagnostic = afficherDiagnostic;
+class DiagnosticMenu extends foundry.applications.api.ApplicationV2 {
+  async render() { afficherDiagnostic(); return this; }
+}
+Hooks.once("init", () => {
+  game.settings.registerMenu(MOD, "diagnostic", {
+    name: "Diagnostic Torg-MJ", label: "Lancer le diagnostic", icon: "fa-solid fa-stethoscope",
+    hint: "Versions (comparées à GitHub), dossier torg-donnees, canal joueurs ↔ MJ, permissions des joueurs, mains de cartes, fonctions obsolètes.",
+    type: DiagnosticMenu, restricted: true
+  });
+});
