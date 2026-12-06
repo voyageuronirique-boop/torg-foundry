@@ -965,8 +965,20 @@ async function gererVehicules() {
   } catch (e) { console.warn(`${MOD} | véhicules`, e); }
   finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
 }
+Hooks.once("init", () => {
+  game.settings.register(MOD, "vehiculesAuto", {
+    name: "Véhicules et montures automatiques",
+    hint: "Au démarrage : véhicules du livre de base ajoutés au compendium, montures rangées, images, tailles de jeton et places (Rideable) posées automatiquement.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "munitionsRechange", {
+    name: "Munitions de rechange dans le compendium d'équipement",
+    hint: "Ajoute un dossier « Munitions » (roquettes, chargeurs, obus, flèches) s'il manque.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
 Hooks.once("ready", () => {
-  if (!estResponsable()) return;
+  if (!estResponsable() || !game.settings.get(MOD, "vehiculesAuto")) return;
   setTimeout(() => gererVehicules(), 15000);
 });
 globalThis.TorgVehicules = { mettreAJour: gererVehicules };
@@ -1018,4 +1030,4 @@ async function ajouterMunitions() {
   } catch (e) { console.warn(`${MOD} | munitions`, e); }
   finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
 }
-Hooks.once("ready", () => { if (estResponsable()) setTimeout(() => ajouterMunitions(), 16000); });
+Hooks.once("ready", () => { if (estResponsable() && game.settings.get(MOD, "munitionsRechange")) setTimeout(() => ajouterMunitions(), 16000); });

@@ -3,6 +3,8 @@
 // 2) Affiche les états du jeton sélectionné (ou du combattant actif) en grand, avec une explication.
 
 const MOD = "torg-etats";
+/* Fonctions activables une à une (Paramètres → Torg – États lisibles → « Fonctions Torg-MJ ») */
+const actif = (k) => { try { return game.settings.get(MOD, "fonctions")?.[k] !== false; } catch (e) { return true; } };
 
 import { EXPLICATIONS } from "./explications.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
@@ -1387,6 +1389,7 @@ async function entrerEnCombat(acteur) {
 }
 Hooks.on("renderActorSheetV2", (app) => {
   const acteur = app.document ?? app.actor;
+  if (!actif("enteteJeton")) return;
   if (!acteur || !["stormknight", "threat", "vehicle"].includes(acteur.type) || !acteur.isOwner) return;
   const entete = app.element?.querySelector(".window-header");
   if (!entete || entete.querySelector(".te-jeton-glisser")) return;
@@ -1736,6 +1739,7 @@ async function ouvrirApparence(a) {
 // Clic droit sur le petit jeton de la barre de titre → Mon apparence
 Hooks.on("renderActorSheetV2", (app) => {
   const a = app.document ?? app.actor;
+  if (!actif("apparence")) return;
   const img = app.element?.querySelector(".te-jeton-glisser");
   if (!img || img.dataset.teApp) return;
   img.dataset.teApp = "1";
@@ -1786,7 +1790,7 @@ async function montrerPied(a) {
 }
 Hooks.on("renderActorSheetV2", (app) => {
   const a = app.document ?? app.actor;
-  if (a?.type !== "stormknight") return;
+  if (a?.type !== "stormknight" || !actif("portraitPied")) return;
   const entete = app.element?.querySelector(".window-header");
   if (!entete || entete.querySelector(".te-pied")) return;
   const b = document.createElement("button");
@@ -1924,7 +1928,7 @@ Hooks.once("ready", () => {
 });
 Hooks.on("renderActorSheetV2", (app) => {
   const a = app.document ?? app.actor;
-  if (a?.type !== "threat" || !game.user.isGM) return;
+  if (a?.type !== "threat" || !game.user.isGM || !actif("carteMenace")) return;
   const entete = app.element?.querySelector(".window-header");
   if (!entete || entete.querySelector(".te-carte-ouvrir")) return;
   const fermer = entete.querySelector('[data-action="close"]');
@@ -2119,7 +2123,7 @@ function majCarteOuverte(c) {
 Hooks.once("ready", () => {
   game.socket.on(CANAL, (msg) => { if (msg?.type === "majCarteMenace" && msg.carte && !game.user.isGM) majCarteOuverte(msg.carte); });
 });
-Hooks.on("createChatMessage", (msg) => { if (estResponsable()) apprendreDuMessage(msg, true).catch(e => console.warn(MOD, e)); });
+Hooks.on("createChatMessage", (msg) => { if (estResponsable() && actif("connaissance")) apprendreDuMessage(msg, true).catch(e => console.warn(MOD, e)); });
 Hooks.on("updateChatMessage", (msg, chg) => { if (estResponsable() && chg.system) apprendreDuMessage(msg).catch(e => console.warn(MOD, e)); });
 
 // Masquer les « vs. N » des menaces dans le chat, pour les joueurs
@@ -2281,9 +2285,9 @@ Hooks.once("ready", () => {
     try {
       if (ev.shiftKey) {
         // Jetons non carrés (véhicules…) : quart de tour, l'emprise suit (image tournée + largeur/hauteur échangées)
-        const rect = jetons.filter(t => t.document.width !== t.document.height);
+        const rect = actif("orientation") ? jetons.filter(t => t.document.width !== t.document.height) : [];
         for (const t of rect) await quartDeTour(t.document, sens);
-        const carres = jetons.filter(t => t.document.width === t.document.height);
+        const carres = jetons.filter(t => !rect.includes(t));
         if (!carres.length) return;
         const pas = ev.ctrlKey ? 15 : (canvas.grid.isHexagonal ? 60 : 45);
         await canvas.scene.updateEmbeddedDocuments("Token", carres.map(t => {
@@ -2372,7 +2376,7 @@ function planifierOrient(td) {
   }, 350));
 }
 Hooks.on("updateToken", (td, ch, options, userId) => {
-  if (userId !== game.user.id || options?.teOrient) return;
+  if (userId !== game.user.id || options?.teOrient || !actif("orientation")) return;
   if (!("rotation" in ch || "x" in ch || "y" in ch)) return;
   if (!estRect(td)) return;
   planifierOrient(td);
@@ -2396,7 +2400,7 @@ Hooks.once("canvasReady", async () => {
 });
 function marqueEcrase(tok) {
   if (!tok || tok.destroyed) return;
-  const v = vehiculeDessus(tok);
+  const v = actif("ecrasement") ? vehiculeDessus(tok) : null;
   lienEcrase(tok, v);
   const voulu = v ? (BETES.test(v.document.actor?.name ?? "") ? "sabots" : "roues") : null;
   let sp = tok._teEcrase;
@@ -2753,7 +2757,7 @@ async function viderFile(combat) {
 }
 
 Hooks.on("createChatMessage", async (msg) => {
-  if (!estMJActif()) return;
+  if (!estMJActif() || !actif("traces")) return;
   const mode = game.settings.get(MOD, "tracesMoment");
   if (mode === "off") return;
   let sorties = [];
@@ -2815,7 +2819,7 @@ async function restesDeMort(actor) {
   }
 }
 Hooks.on("createActiveEffect", (effet) => {
-  if (!estMJActif() || game.settings.get(MOD, "tracesMoment") === "off") return;
+  if (!estMJActif() || game.settings.get(MOD, "tracesMoment") === "off" || !actif("restesMort")) return;
   if (!effet.statuses?.has?.("dead")) return;
   const actor = effet.parent;
   if (actor instanceof Actor) restesDeMort(actor);
@@ -2909,7 +2913,7 @@ async function retirerAvecFlaque(tokens) {
   for (const [s, ids] of parSceneJ) await s.deleteEmbeddedDocuments("Token", ids);
 }
 Hooks.on("renderTokenHUD", (hud, html) => {
-  if (!game.user.isGM) return;
+  if (!game.user.isGM || !actif("flaque")) return;
   const el = html instanceof HTMLElement ? html : html?.[0];
   const col = el?.querySelector(".col.right");
   if (!col || col.querySelector('[data-action="te-flaque"]')) return;
@@ -2931,7 +2935,7 @@ Hooks.on("renderTokenHUD", (hud, html) => {
    Le système Torg refuse Maj + clic quand le personnage n'a aucune munition de rechange dans son inventaire.
    Ici, Maj + clic recharge quand même l'arme au maximum (décision du MJ), avec un message dans le chat. */
 document.addEventListener("click", async (ev) => {
-  if (!ev.shiftKey) return;
+  if (!ev.shiftKey || !actif("rechargeForcee")) return;
   const bouton = ev.target.closest?.('[data-action="reloadWeapon"]');
   if (!bouton) return;
   const fiche = bouton.closest(".application, .window-app");
@@ -3019,10 +3023,11 @@ Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   const a = app.document ?? app.actor;
   if (!(a instanceof Actor) || a.type !== "stormknight" || !Array.isArray(controls)) return;
   if (controls.some(c => c.action === "teMini")) return;
+  if (!actif("modeMini")) return;
   controls.push({ action: "teMini", icon: "fa-solid fa-down-left-and-up-right-to-center", label: "Mode mini / grand (combat)", onClick: () => basculerMini(app) });
 });
 Hooks.on("renderActorSheetV2", (app) => {
-  const a = app.document; if (a?.type !== "stormknight") return;
+  const a = app.document; if (a?.type !== "stormknight" || !actif("modeMini")) return;
   appliquerMini(app);
   const el = app.element;
   if (el && !el.querySelector(".te-mini-bouton")) {
@@ -3148,15 +3153,15 @@ const JC = {
   },
   ouvrir() { JC.construire().style.display = ""; JC.remplir(); },
   fermer() { if (JC.el) JC.el.style.display = "none"; },
-  basculer() { (JC.el && JC.el.style.display !== "none") ? JC.fermer() : JC.ouvrir(); }
+  basculer() { if (!actif("journal")) return ui.notifications.info("Journal de combat désactivé (Fonctions Torg-MJ)."); (JC.el && JC.el.style.display !== "none") ? JC.fermer() : JC.ouvrir(); }
 };
 globalThis.TorgJournalCombat = JC;
 Hooks.on("createChatMessage", (m) => setTimeout(() => JC.maj(m), 50));
 Hooks.on("updateChatMessage", (m) => JC.maj(m));
 Hooks.on("deleteChatMessage", (m) => JC.el?.querySelector(`[data-id="${m.id}"]`)?.remove());
 Hooks.on("updateActor", (a, ch) => { if (foundry.utils.hasProperty(ch, `flags.${MOD}.connu`) && JC.el?.style.display !== "none" && JC.el) JC.remplir(); });
-Hooks.on("updateCombat", (c, ch) => { if (ch.round === 1 && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
-Hooks.on("combatStart", () => { if (game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
+Hooks.on("updateCombat", (c, ch) => { if (ch.round === 1 && actif("journal") && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
+Hooks.on("combatStart", () => { if (actif("journal") && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
 
 /* ===== 39. Barre de nettoyage du MJ, accrochée au coin haut-gauche de la carte =====
    💧 taches de sang · 💥 traces de combat · 💀 corps · 🧹 tout. Clic = scène affichée ; Maj + clic = toutes les scènes. */
@@ -3219,7 +3224,7 @@ function placerNettoyage() {
   b.style.left = `${x}px`; b.style.top = `${y}px`;
 }
 function barreNettoyage() {
-  if (!game.user.isGM || document.getElementById("te-nettoyage")) return;
+  if (!game.user.isGM || !actif("nettoyage") || document.getElementById("te-nettoyage")) return;
   const b = document.createElement("div");
   b.id = "te-nettoyage";
   const btn = (quoi, icone) => {
@@ -3284,7 +3289,7 @@ async function monterDans(tokens) {
   await R.Mount(tokens.map(t => t.document), cible.document);
 }
 Hooks.on("renderTokenHUD", (hud, html) => {
-  const R = RIDE(); if (!R) return;
+  const R = RIDE(); if (!R || !actif("monter")) return;
   const tok = hud.object; const td = tok?.document; if (!td?.isOwner) return;
   const el = html instanceof HTMLElement ? html : html?.[0];
   const col = el?.querySelector(".col.left"); if (!col || col.querySelector('[data-action="te-monter"]')) return;
@@ -3304,4 +3309,67 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   } else {
     bouton("te-monter", "fa-horse", "Monter dans un véhicule ou sur une monture proche", () => monterDans(lot));
   }
+});
+
+/* ===== 41. Écran « Fonctions Torg-MJ » : activer / désactiver chaque outil =====
+   Si quelque chose se comporte mal en jeu, on décoche la fonction ici (sans toucher au reste) et on recharge. */
+const FONCTIONS_TORG = [
+  ["Fiches et personnages", [
+    ["enteteJeton", "Jeton à glisser et « entrer dans le combat » dans l'en-tête des fiches"],
+    ["apparence", "« Mon apparence » (clic droit sur le jeton de l'en-tête)"],
+    ["portraitPied", "Bouton portrait en pied"],
+    ["modeMini", "Mode mini de la fiche de PJ"],
+    ["rechargeForcee", "Rechargement forcé (Maj + clic) sans munitions"]]],
+  ["Menaces", [
+    ["carteMenace", "Carte de menace flottante (boutons dans l'en-tête des menaces)"],
+    ["connaissance", "Connaissance progressive des défenses (Observation, Analyse d'indices, attaques)"]]],
+  ["Combat", [
+    ["journal", "Journal de combat (Maj+J)"],
+    ["traces", "Traces de combat (sang, impacts, brûlures, cratères…)"],
+    ["restesMort", "Restes à la mort selon l'arme"],
+    ["flaque", "Bouton « retirer en laissant une flaque » (clic droit sur un jeton)"],
+    ["nettoyage", "Barre de nettoyage du MJ sur la carte"]]],
+  ["Véhicules et montures", [
+    ["orientation", "Gabarit qui pivote avec les véhicules (déplacement, Maj + molette)"],
+    ["ecrasement", "Marque d'écrasement et main qui dépasse"],
+    ["monter", "Boutons Monter / Descendre (Rideable)"]]]
+];
+class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-fonctions", tag: "form",
+    window: { title: "Fonctions Torg-MJ : activer / désactiver", icon: "fa-solid fa-toggle-on" },
+    position: { width: 560, height: "auto" },
+    form: { handler: FonctionsTorgMJ.enregistrer, closeOnSubmit: true }
+  };
+  async _renderHTML() {
+    const etat = game.settings.get(MOD, "fonctions") ?? {};
+    const groupes = FONCTIONS_TORG.map(([titre, liste]) => `<fieldset><legend>${titre}</legend>${liste.map(([k, l]) =>
+      `<label class="te-fct"><input type="checkbox" name="${k}" ${etat[k] !== false ? "checked" : ""}> ${l}</label>`).join("")}</fieldset>`).join("");
+    return `<div class="te-fonctions">
+      <p class="te-note">Décoche ce qui pose problème, enregistre, puis recharge (F5). Les autres réglages (dommages automatiques, molette, moment des traces…) restent dans la liste des paramètres du module.</p>
+      ${groupes}
+      <div class="te-fct-boutons"><button type="button" data-tout="1"><i class="fa-solid fa-check-double"></i> Tout cocher</button>
+      <button type="button" data-tout="0"><i class="fa-solid fa-ban"></i> Tout décocher</button>
+      <button type="submit"><i class="fa-solid fa-floppy-disk"></i> Enregistrer</button></div></div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelectorAll("[data-tout]").forEach(b => b.addEventListener("click", () =>
+      content.querySelectorAll(".te-fct input").forEach(i => { i.checked = b.dataset.tout === "1"; })));
+  }
+  static async enregistrer(event, form, formData) {
+    const etat = {};
+    for (const [, liste] of FONCTIONS_TORG) for (const [k] of liste) etat[k] = !!form.elements[k]?.checked;
+    await game.settings.set(MOD, "fonctions", etat);
+    const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Recharger ?" }, content: "<p>Les changements s'appliquent après rechargement. Recharger maintenant ?</p>" });
+    if (ok) foundry.utils.debouncedReload?.() ?? window.location.reload();
+  }
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "fonctions", { scope: "world", config: false, type: Object, default: {} });
+  game.settings.registerMenu(MOD, "menuFonctions", {
+    name: "Fonctions Torg-MJ", label: "Activer / désactiver les outils", icon: "fa-solid fa-toggle-on",
+    hint: "Une case par outil (journal de combat, traces, véhicules…). Pratique si quelque chose se comporte mal en jeu.",
+    type: FonctionsTorgMJ, restricted: true
+  });
 });

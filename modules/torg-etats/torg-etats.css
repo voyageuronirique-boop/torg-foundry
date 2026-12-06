@@ -340,3 +340,10 @@ li.card .te-poser:hover i { color: #000; }
 #te-nettoyage button { width: 30px; height: 28px; line-height: 1; padding: 0; background: #f6efdd; color: #1f1a14;
   border: 1px solid #b8943c; border-radius: 4px; cursor: pointer; }
 #te-nettoyage button:hover { background: #ffe9a6; }
+
+/* §41 Écran des fonctions */
+.te-fonctions { padding: 6px 10px; }
+.te-fonctions fieldset { margin: 6px 0; padding: 4px 10px; }
+.te-fonctions .te-fct { display: flex; gap: 6px; align-items: center; margin: 3px 0; }
+.te-fct-boutons { display: flex; gap: 6px; margin-top: 8px; }
+.te-fct-boutons button { flex: 1; }
