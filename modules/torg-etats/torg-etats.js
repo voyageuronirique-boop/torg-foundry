@@ -1379,7 +1379,7 @@ async function entrerEnCombat(acteur) {
 }
 Hooks.on("renderActorSheetV2", (app) => {
   const acteur = app.document ?? app.actor;
-  if (!acteur || !["stormknight", "threat"].includes(acteur.type) || !acteur.isOwner) return;
+  if (!acteur || !["stormknight", "threat", "vehicle"].includes(acteur.type) || !acteur.isOwner) return;
   const entete = app.element?.querySelector(".window-header");
   if (!entete || entete.querySelector(".te-jeton-glisser")) return;
   const fermer = entete.querySelector('[data-action="close"]');
@@ -2243,3 +2243,33 @@ Hooks.once("init", () => {
 
 // Pour la barre MJ de la scène (torg-scenarios) : ouvrir la carte de menace d'un acteur
 globalThis.TorgCarteMenace = (a) => { if (a?.type === "threat") afficherCarteMenace(donneesCarte(a)); else a?.sheet?.render(true); };
+
+/* ===== 33. Ctrl + molette : agrandir / réduire les jetons sélectionnés (Maj + molette tourne toujours) =====
+   Change la taille du jeton en cases (largeur et hauteur ensemble, par pas d'une demi-case). */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "ctrlMoletteTaille", {
+    name: "Ctrl + molette : taille des jetons",
+    hint: "Avec un ou plusieurs jetons sélectionnés, Ctrl + molette les agrandit ou les réduit (par demi-case, proportions gardées). Maj + molette les fait toujours tourner.",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", () => {
+  let enCours = false;
+  window.addEventListener("wheel", async (ev) => {
+    if (!ev.ctrlKey || ev.shiftKey || !game.settings.get(MOD, "ctrlMoletteTaille")) return;
+    if (!canvas?.ready || !(ev.target instanceof HTMLCanvasElement)) return;
+    const jetons = canvas.tokens?.controlled?.filter(t => t.document.isOwner) ?? [];
+    if (!jetons.length) return;
+    ev.preventDefault(); ev.stopImmediatePropagation();
+    if (enCours) return;
+    enCours = true;
+    const pas = ev.deltaY < 0 ? 0.5 : -0.5;
+    try {
+      await canvas.scene.updateEmbeddedDocuments("Token", jetons.map(t => {
+        const w = t.document.width, h = t.document.height, r = h / w;
+        const nw = Math.min(20, Math.max(0.5, Math.round((w + pas) * 2) / 2));
+        return { _id: t.id, width: nw, height: Math.max(0.5, Math.round(nw * r * 2) / 2) };
+      }));
+    } finally { setTimeout(() => (enCours = false), 80); }
+  }, { capture: true, passive: false });
+});
