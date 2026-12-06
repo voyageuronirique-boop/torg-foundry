@@ -2272,8 +2272,13 @@ Hooks.once("ready", () => {
     const sens = delta < 0 ? 1 : -1;
     try {
       if (ev.shiftKey) {
+        // Jetons non carrés (véhicules…) : quart de tour, l'emprise suit (image tournée + largeur/hauteur échangées)
+        const rect = jetons.filter(t => t.document.width !== t.document.height);
+        for (const t of rect) await quartDeTour(t.document, sens);
+        const carres = jetons.filter(t => t.document.width === t.document.height);
+        if (!carres.length) return;
         const pas = ev.ctrlKey ? 15 : (canvas.grid.isHexagonal ? 60 : 45);
-        await canvas.scene.updateEmbeddedDocuments("Token", jetons.map(t => {
+        await canvas.scene.updateEmbeddedDocuments("Token", carres.map(t => {
           const r = Math.round((t.document.rotation ?? 0) / pas) * pas;
           return { _id: t.id, rotation: ((r - sens * pas) % 360 + 360) % 360, lockRotation: false };
         }));
@@ -2288,6 +2293,68 @@ Hooks.once("ready", () => {
     } catch (e) { console.warn("Torg-MJ | molette :", e); }
     finally { setTimeout(() => (enCours = false), 80); }
   }, { capture: true, passive: false });
+});
+
+/* ===== 33 bis. Quart de tour des jetons rectangulaires =====
+   Foundry tourne l'image mais pas l'emprise du jeton (un camion 4×2 reste 4×2 au sol).
+   On fabrique une fois l'image tournée (rangée dans Data/torg-donnees/rotations) et on échange largeur/hauteur. */
+function hashTexte(t) { let h = 0; for (const c of t) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); }
+async function imageTournee(src, angle) {
+  if (!angle) return src;
+  const FP = foundry.applications.apps.FilePicker.implementation;
+  const dossier = "torg-donnees/rotations";
+  const base = decodeURIComponent(src.split("/").pop().split("?")[0]).replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_").slice(0, 40);
+  const nom = `${base}-${hashTexte(src)}-r${angle}.webp`;
+  try {
+    const r = await FP.browse("data", dossier);
+    if ((r.files ?? []).some(f => decodeURIComponent(f).endsWith("/" + nom))) return `${dossier}/${nom}`;
+  } catch (e) { try { await FP.createDirectory("data", dossier); } catch (e2) {} }
+  const img = new Image();
+  img.src = src; await img.decode();
+  const swap = angle % 180 !== 0;
+  const c = document.createElement("canvas");
+  c.width = swap ? img.naturalHeight : img.naturalWidth; c.height = swap ? img.naturalWidth : img.naturalHeight;
+  const ctx = c.getContext("2d");
+  ctx.translate(c.width / 2, c.height / 2); ctx.rotate(angle * Math.PI / 180);
+  ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+  const blob = await new Promise(res => c.toBlob(res, "image/webp", 0.92));
+  await FP.upload("data", dossier, new File([blob], nom, { type: "image/webp" }), {}, { notify: false });
+  return `${dossier}/${nom}`;
+}
+async function quartDeTour(td, sens) {
+  try {
+    const f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
+    const angle = ((f.angle - sens * 90) % 360 + 360) % 360;
+    const src = await imageTournee(f.src, angle);
+    const g = td.parent.grid.size;
+    const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
+    const w = td.height, h = td.width;
+    const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
+    await td.update({ width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: 0,
+      "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src } }, { animate: false });
+  } catch (e) {
+    console.warn("Torg-MJ | quart de tour :", e);
+    ui.notifications.warn("Impossible de tourner ce jeton (droit d'envoi de fichiers ?). Voir la console F12.");
+  }
+}
+
+/* ===== 33 ter. Jetons recouverts par un véhicule : semi-transparents =====
+   Un personnage sous un véhicule (même hauteur ou plus bas) devient transparent ; ceux montés dessus (plus haut) restent nets. */
+function sousVehicule(tok) {
+  if (!canvas?.ready || tok.document.actor?.type === "vehicle") return false;
+  const c = tok.center, el = tok.document.elevation ?? 0;
+  return canvas.tokens.placeables.some(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden
+    && (v.document.elevation ?? 0) >= el && v.bounds?.contains(c.x, c.y));
+}
+Hooks.on("refreshToken", (tok, flags) => {
+  try {
+    if (tok.document.actor?.type === "vehicle") {
+      if (flags?.refreshPosition || flags?.refreshSize || flags?.refreshState)
+        for (const o of canvas.tokens.placeables) if (o !== tok && o.document.actor?.type !== "vehicle") o.renderFlags.set({ refreshState: true });
+      return;
+    }
+    if (sousVehicule(tok) && tok.mesh) tok.mesh.alpha = Math.min(tok.mesh.alpha, 0.35);
+  } catch (e) {}
 });
 
 /* ===== 34. Traces de combat : sang, impacts, brûlures, givre, magie, débris — et flaque au retrait d'un jeton =====
