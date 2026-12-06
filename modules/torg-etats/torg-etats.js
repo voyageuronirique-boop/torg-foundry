@@ -2473,7 +2473,8 @@ function natureAttaque(test) {
   else if (["firearm", "heavyweapon", "missileweapon"].some(x => tr.has(x)) || ["fireCombat", "heavyWeapons", "missileWeapons"].includes(test.skillName)) n = "tir";
   else n = "melee";
   const lourd = tr.has("heavyweapon") || test.skillName === "heavyWeapons";
-  const tailleBlast = tr.has("hugeBlast") ? 6 : tr.has("veryLargeBlast") ? 5 : tr.has("largeBlast") ? 4 : tr.has("mediumBlast") ? 3 : 2;
+  // Rayon en mètres d'après la taille de la zone d'effet (Règles p.123-124 : petite 1 cible, moyenne 3, étendue 5, très étendue 10, très vaste 15)
+  const tailleBlast = tr.has("hugeBlast") ? 15 : tr.has("veryLargeBlast") ? 10 : tr.has("largeBlast") ? 5 : tr.has("smallBlast") ? 1 : 3;
   const armeFeu = tr.has("firearm") || tr.has("heavyweapon") || test.skillName === "fireCombat";
   return { n, blast, lourd, armeFeu, tailleBlast, rafale: Number(test.burstModifier) || 0 };
 }
@@ -2510,7 +2511,9 @@ function tracesDuMessage(msg) {
       return true;
     };
     const machine = cible === "vehicle" || /robot|droïde|droide|android|cyborg|drone|golem m[ée]canique|automate/i.test(td.actor?.name ?? "");
-    const explosion = (p, taille) => {
+    const explosion = (p, rayonM) => {
+      const m = Number(scene.grid.distance) || 1;
+      const taille = Math.min(14, Math.max(1.5, (2 * rayonM) / m));
       if (!ajoute("cratere", p, taille)) { ajoute("brulure", p, taille); ajoute("debris", p, taille * 0.9); }
       if (Math.random() < 0.5) ajoute(Math.random() < 0.5 ? "briques" : "beton", P(auHasard(-g * 0.6, g * 0.6), auHasard(-g * 0.6, g * 0.6)), taille * 0.5);
       ajoute("fumee", p, taille * 1.1, undefined, null, 0.7, { cycle: "fumee" });
