@@ -291,3 +291,22 @@ li.card .te-poser:hover i { color: #000; }
 .te-flaque-dialogue .form-footer { flex-wrap: wrap; gap: 4px; }
 .te-flaque-dialogue .form-footer button { flex: 1 1 30%; min-width: 120px; }
 .te-flaque-dialogue .te-note { font-size: 0.85em; opacity: 0.8; }
+
+/* §37 Mode mini de la fiche de PJ */
+.te-mini nav.tabs, .te-mini nav.sheet-tabs, .te-mini .actor-type.left-tab { display: none !important; }
+.te-mini .tab:not([data-tab="stats"]) { display: none !important; }
+.te-mini .tab[data-tab="stats"] { display: block !important; }
+.te-mini .tab[data-tab="stats"] .tabbody { display: flex !important; flex-direction: column; gap: 6px; }
+.te-mini .tabbody > .attributes, .te-mini .tabbody > .others, .te-mini .tabbody > .xp,
+.te-mini .tabbody > .char_image, .te-mini .tabbody > .eternityshards-list { display: none !important; }
+.te-mini .CRSbox, .te-mini .axiomsboxheadline, .te-mini .axiomsbox { display: none !important; }
+.te-mini .tabbody > .sheet-header { order: 1; }
+.te-mini .tabbody > .defense { order: 2; }
+.te-mini .tabbody > .weapons-list { order: 3; }
+.te-mini .tabbody > .skills { order: 4; }
+.te-mini .tabbody > .perks-list { order: 5; }
+.te-mini .skills > h2 { display: none; }
+.te-mini .skills .skill-list:not(:has([data-action="interactionAttack"])):not(:has([data-action="unarmedAttack"])) { display: none; }
+.te-mini .skills .skill-list li:not(.dark):not(:has([data-action="interactionAttack"])):not(:has([data-action="unarmedAttack"])) { display: none; }
+.te-mini .skills .skillAttr, .te-mini .skills .skillAdd, .te-mini .skills .skillMod, .te-mini .skills .skillFav { display: none; }
+.te-mini-bouton { margin-left: auto; }

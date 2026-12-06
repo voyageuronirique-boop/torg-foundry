@@ -2810,3 +2810,87 @@ document.addEventListener("click", async (ev) => {
     speaker: ChatMessage.implementation.getSpeaker({ actor })
   });
 }, true);
+
+/* ===== 36. Dommages appliqués automatiquement aux menaces et véhicules =====
+   Le système n'enlève les points qu'au clic sur « Appliquer les dommages » dans le chat.
+   Pour les menaces (et véhicules), le MJ peut les appliquer tout de suite : la mort arrive alors seule
+   dès que les Blessures dépassent le maximum (réglage du système « Blessures auto »). Les PJ restent manuels
+   (ils peuvent encaisser avec une Possibilité). */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "degatsAutoMenaces", {
+    name: "Appliquer automatiquement les dommages aux menaces",
+    hint: "Les chocs et Blessures infligés aux menaces et véhicules sont retirés dès le jet (sans cliquer « Appliquer »). Les PJ restent manuels pour pouvoir encaisser.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+let torgDamageFn = null;
+async function fonctionDegats() {
+  if (torgDamageFn) return torgDamageFn;
+  try { torgDamageFn = (await import(foundry.utils.getRoute("systems/torgeternity/module/torgchecks.js"))).torgDamage; } catch (e) { console.warn("Torg-MJ | dommages auto : fonction du système introuvable", e); }
+  return torgDamageFn;
+}
+const degatsFaits = new Set();
+Hooks.on("createChatMessage", async (msg) => {
+  if (!estMJActif() || !game.settings.get(MOD, "degatsAutoMenaces")) return;
+  const test = msg.system;
+  if (!test?.targets?.length || !["attack", "power"].includes(test.testType) || degatsFaits.has(msg.id)) return;
+  if (!test.targets.some(t => t.showApplyDamage && ["threat", "vehicle"].includes(t.type))) return;
+  degatsFaits.add(msg.id);
+  const torgDamage = await fonctionDegats();
+  if (!torgDamage) return;
+  const cibles = foundry.utils.deepClone(test.targets);
+  let fait = false;
+  for (const t of cibles) {
+    if (!t.showApplyDamage || !["threat", "vehicle"].includes(t.type)) continue;
+    let actor = null;
+    try { actor = fromUuidSync(t.uuid)?.actor ?? fromUuidSync(t.actorUuid); } catch (e) {}
+    if (!actor) continue;
+    const d = torgDamage(t.damage, t.adjustedToughness, { attackTraits: test.attackTraits, defenseTraits: t.defenseTraits, soakWounds: t.soakWounds });
+    if (!(d.shocks || d.wounds)) continue;
+    try {
+      await actor.applyDamages(d.shocks, d.wounds, { nonLethal: test.attackTraits?.includes("nonLethal"), wounding: test.attackTraits?.includes("wounding") });
+      t.showApplyDamage = false; t.showBD = false; fait = true;
+    } catch (e) { console.warn("Torg-MJ | dommages auto", e); }
+  }
+  if (fait) try { await msg.update({ "system.targets": cibles }); } catch (e) {}
+});
+
+/* ===== 37. Mode mini de la fiche (combat) =====
+   Bouton dans l'en-tête de la fiche de PJ : ne garde que nom, cartes, Blessures, Choc, Possibilités,
+   défenses, attaques, compétences d'interaction et atouts. Mémorisé par fiche et par joueur. */
+function estMini(actor) { return !!game.user.getFlag(MOD, "fichesMini")?.[actor.id]; }
+async function basculerMini(app) {
+  const a = app.document ?? app.actor; if (!a) return;
+  const etat = { ...(game.user.getFlag(MOD, "fichesMini") ?? {}) };
+  etat[a.id] = !etat[a.id];
+  await game.user.setFlag(MOD, "fichesMini", etat);
+  appliquerMini(app, true);
+}
+function appliquerMini(app, redimensionner = false) {
+  const a = app.document ?? app.actor; const el = app.element;
+  if (!a || !el) return;
+  const mini = estMini(a);
+  el.classList.toggle("te-mini", mini);
+  if (mini) {
+    try { app.changeTab?.("stats", "primary"); } catch (e) {}
+    if (redimensionner) app.setPosition({ width: 430, height: Math.min(780, window.innerHeight - 60) });
+  } else if (redimensionner) app.setPosition({ width: 900, height: Math.min(900, window.innerHeight - 40) });
+}
+Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+  const a = app.document ?? app.actor;
+  if (!(a instanceof Actor) || a.type !== "stormknight" || !Array.isArray(controls)) return;
+  if (controls.some(c => c.action === "teMini")) return;
+  controls.push({ action: "teMini", icon: "fa-solid fa-down-left-and-up-right-to-center", label: "Mode mini / grand (combat)", onClick: () => basculerMini(app) });
+});
+Hooks.on("renderActorSheetV2", (app) => {
+  const a = app.document; if (a?.type !== "stormknight") return;
+  appliquerMini(app);
+  const el = app.element;
+  if (el && !el.querySelector(".te-mini-bouton")) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "header-control icon fa-solid fa-down-left-and-up-right-to-center te-mini-bouton";
+    b.dataset.tooltip = "Mode mini / grand (combat)";
+    b.addEventListener("click", (ev) => { ev.preventDefault(); basculerMini(app); });
+    el.querySelector(".window-header .window-title")?.after(b);
+  }
+});
