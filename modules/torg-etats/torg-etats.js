@@ -2446,11 +2446,33 @@ function lienEcrase(tok, v) {
     L.on("pointerdown", (ev) => {
       ev.stopPropagation();
       const t = canvas.tokens.get(tok.id); if (!t) return;
-      if (Date.now() - dernier < 350) { t.actor?.sheet?.render(true); dernier = 0; return; }
-      dernier = Date.now();
-      t.control({ releaseOthers: !ev.shiftKey });
+      const depart = ev.getLocalPosition(canvas.stage);
+      let glisse = false, fantome = null;
+      const bouger = (e) => {
+        const p = e.getLocalPosition(canvas.stage);
+        if (!glisse && Math.hypot(p.x - depart.x, p.y - depart.y) > canvas.grid.size * 0.3) {
+          if (!t.document.isOwner) return;
+          glisse = true; game.tooltip?.deactivate?.();
+          fantome = new PIXI.Sprite(t.mesh?.texture ?? t.texture); fantome.anchor.set(0.5); fantome.alpha = 0.6;
+          fantome.width = t.w; fantome.height = t.h; canvas.controls.addChild(fantome);
+        }
+        if (fantome) fantome.position.set(p.x, p.y);
+      };
+      const lacher = async (e) => {
+        canvas.stage.off("pointermove", bouger); canvas.stage.off("pointerup", lacher); canvas.stage.off("pointerupoutside", lacher);
+        if (fantome) fantome.destroy();
+        if (!glisse) {   // simple clic / double-clic
+          if (Date.now() - dernier < 350) { t.actor?.sheet?.render(true); dernier = 0; return; }
+          dernier = Date.now(); t.control({ releaseOthers: !ev.shiftKey }); return;
+        }
+        // s'extraire : le jeton va où on a lâché (aligné sur la grille)
+        const p = e.getLocalPosition(canvas.stage), gs = canvas.grid.size, td = t.document;
+        const x = Math.round((p.x - td.width * gs / 2) / gs) * gs, y = Math.round((p.y - td.height * gs / 2) / gs) * gs;
+        try { await td.update({ x, y }); t.control({ releaseOthers: true }); } catch (err) { ui.notifications.warn("Impossible de déplacer ce personnage."); }
+      };
+      canvas.stage.on("pointermove", bouger); canvas.stage.on("pointerup", lacher); canvas.stage.on("pointerupoutside", lacher);
     });
-    L.on("pointerover", () => game.tooltip?.activate?.(document.body, { text: `${tok.name} est dessous ! (clic : sélectionner, double-clic : fiche)` }));
+    L.on("pointerover", () => game.tooltip?.activate?.(document.body, { text: `${tok.name} est dessous ! (glisser : l'extraire · clic : sélectionner · double-clic : fiche)` }));
     L.on("pointerout", () => game.tooltip?.deactivate?.());
     canvas.controls.addChild(L); tok._teLien = L;
   }
