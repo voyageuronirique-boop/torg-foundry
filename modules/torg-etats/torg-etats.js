@@ -2292,8 +2292,10 @@ const TRACES_PERSO = {};
 const texture = (t) => {
   const perso = TRACES_PERSO[t];
   if (perso?.length) return perso[Math.floor(Math.random() * perso.length)];
+  if (!TRACES_VAR[t]) return null;
   return `${TRACES_DIR}/${t}-${1 + Math.floor(Math.random() * TRACES_VAR[t])}.webp`;
 };
+const dispo = (t) => !!(TRACES_PERSO[t]?.length || TRACES_VAR[t]);
 Hooks.once("ready", async () => {
   if (!game.user.isGM) return;
   try {
@@ -2301,7 +2303,7 @@ Hooks.once("ready", async () => {
     const r = await FP.browse("data", "torg-donnees/traces");
     for (const f of r.files ?? []) {
       const nom = decodeURIComponent(f.split("/").pop()).toLowerCase();
-      const m = nom.match(/^(sang|flaque|impact|brulure|foudre|givre|arcane|debris)[-_ ].*\.(png|webp)$/);
+      const m = nom.match(/^([a-z]+)[-_ ].*\.(png|webp)$/);
       if (m) (TRACES_PERSO[m[1]] ??= []).push(f);
     }
     if (Object.keys(TRACES_PERSO).length) console.log("Torg-MJ | traces perso :", Object.fromEntries(Object.entries(TRACES_PERSO).map(([k, v]) => [k, v.length])));
@@ -2327,8 +2329,10 @@ function couleurSangDe(acteur) {
   return COULEURS_SANG[base.getFlag(MOD, "couleurSang")]?.hex ?? COULEURS_SANG.rouge.hex;
 }
 function tuileTrace(scene, type, cx, cy, tailleCases, angleRad = Math.random() * 2 * Math.PI, tint = null, alpha = 0.9) {
+  const src = texture(type);
+  if (!src) return null;
   const g = scene.grid.size, w = Math.round(tailleCases * g);
-  const d = { texture: { src: texture(type) }, x: Math.round(cx - w / 2), y: Math.round(cy - w / 2), width: w, height: w,
+  const d = { texture: { src }, x: Math.round(cx - w / 2), y: Math.round(cy - w / 2), width: w, height: w,
     rotation: Math.round((angleRad * 180) / Math.PI) % 360, alpha, locked: true, flags: { [MOD]: { trace: type, t: Date.now() } } };
   if (tint) d.texture.tint = tint;
   return d;
@@ -2341,19 +2345,22 @@ function natureAttaque(test) {
   const tr = new Set(test.attackTraits ?? []);
   const blast = [...tr].some(t => /Blast$/.test(t));
   let n;
-  if (tr.has("fireDamage")) n = "brulure";
+  if (tr.has("fireDamage")) n = "feu";
   else if (tr.has("lightningDamage")) n = "foudre";
   else if (tr.has("iceDamage")) n = "givre";
   else if (tr.has("energyDamage") || test.skillName === "energyWeapons") n = "laser";
   else if (test.testType === "power" || ["spell", "miracle", "psionicpower", "arcane", "forceDamage", "psychicDamage"].some(x => tr.has(x))) n = "arcane";
   else if (["firearm", "heavyweapon", "missileweapon"].some(x => tr.has(x)) || ["fireCombat", "heavyWeapons", "missileWeapons"].includes(test.skillName)) n = "tir";
   else n = "melee";
-  return { n, blast, rafale: Number(test.burstModifier) || 0 };
+  const lourd = tr.has("heavyweapon") || test.skillName === "heavyWeapons";
+  const armeFeu = tr.has("firearm") || tr.has("heavyweapon") || test.skillName === "fireCombat";
+  return { n, blast, lourd, armeFeu, rafale: Number(test.burstModifier) || 0 };
 }
 function tracesDuMessage(msg) {
   const test = msg?.system;
   if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return [];
-  const { n, blast, rafale } = natureAttaque(test);
+  const { n, blast, lourd, armeFeu, rafale } = natureAttaque(test);
+  let douillesFaites = false;
   let attaquant = null;
   try { attaquant = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
   const sorties = [];
@@ -2372,27 +2379,58 @@ function tracesDuMessage(msg) {
     const blesse = touche && ecart >= -5, blessures = ecart >= 5 ? Math.floor(ecart / 5) : 0;
     const cible = t.type === "vehicle" ? "vehicle" : "chair";
     const P = (dist, lat = 0) => ({ x: c.x + Math.cos(ang) * dist - Math.sin(ang) * lat, y: c.y + Math.sin(ang) * dist + Math.cos(ang) * lat });
-    const ajoute = (type, p, taille, a = Math.random() * 2 * Math.PI, tint = null, alpha = 0.9) => sorties.push({ scene, data: tuileTrace(scene, type, p.x, p.y, taille, a, tint, alpha) });
+    const ajoute = (type, p, taille, a = Math.random() * 2 * Math.PI, tint = null, alpha = 0.9, extra = null) => {
+      const data = tuileTrace(scene, type, p.x, p.y, taille, a, tint, alpha);
+      if (!data) return false;
+      if (extra) Object.assign(data.flags[MOD], extra);
+      sorties.push({ scene, data });
+      return true;
+    };
+    const machine = cible === "vehicle" || /robot|droïde|droide|android|cyborg|drone|golem m[ée]canique|automate/i.test(td.actor?.name ?? "");
+    const explosion = (p, taille) => {
+      if (!ajoute("cratere", p, taille)) { ajoute("brulure", p, taille); ajoute("debris", p, taille * 0.9); }
+      if (Math.random() < 0.5) ajoute(Math.random() < 0.5 ? "briques" : "beton", P(auHasard(-g * 0.6, g * 0.6), auHasard(-g * 0.6, g * 0.6)), taille * 0.5);
+      ajoute("fumee", p, taille * 1.1, undefined, null, 0.7, { cycle: "fumee" });
+    };
     const sang = () => {
       if (!blesse) return;
-      if (cible === "vehicle") { ajoute("debris", P(g * 0.2), 1.1); if (blessures) ajoute("flaque", P(g * 0.3), 0.7 + 0.2 * blessures, undefined, COULEURS_SANG.huile.hex, 0.85); return; }
-      ajoute("sang", P(c.r * 0.5), Math.min(2.2, 0.9 + 0.35 * blessures), ang, couleurSangDe(td.actor));
-      if (blessures >= 2) ajoute("sang", P(c.r * 0.9, auHasard(-g * 0.4, g * 0.4)), 0.7, ang + auHasard(-0.5, 0.5), couleurSangDe(td.actor));
+      if (machine) {
+        if (!ajoute("electronique", P(g * 0.3), 0.8)) ajoute("debris", P(g * 0.2), 1.1);
+        if (blessures) ajoute(dispo("huile") ? "huile" : "flaque", P(g * 0.3), 0.7 + 0.2 * blessures, undefined, dispo("huile") ? null : COULEURS_SANG.huile.hex, 0.85);
+        return;
+      }
+      const coul = couleurSangDe(td.actor);
+      ajoute("sang", P(c.r * 0.5), Math.min(2.2, 0.9 + 0.35 * blessures), ang, coul);
+      if (blessures >= 2) ajoute("sang", P(c.r * 0.9, auHasard(-g * 0.4, g * 0.4)), 0.7, ang + auHasard(-0.5, 0.5), coul);
+      if (blessures >= 3) ajoute("chair", P(c.r * 1.1, auHasard(-g * 0.4, g * 0.4)), 0.6, undefined, coul);
     };
-    const element = { brulure: "brulure", foudre: "foudre", givre: "givre", laser: "brulure", arcane: "arcane" }[n];
+    const element = { feu: "flamme", foudre: "foudre", givre: "givre", laser: "brulure", arcane: "arcane" }[n];
     if (element) {
       const p = touche ? P(0) : P(auHasard(g * 0.6, g * 1.4), auHasard(-g * 0.6, g * 0.6));
       const taille = n === "laser" ? 0.45 : (blast ? 2.4 : 1.3);
-      ajoute(element, p, taille, undefined, null, n === "arcane" ? 0.75 : 0.9);
-      if (blast) ajoute("debris", p, 2);
+      if (n === "feu") {
+        // Feu : flammes -> fumée + brûlure au round suivant -> la fumée se dissipe
+        if (!ajoute("flamme", p, taille, undefined, null, 0.95, { cycle: "flamme" })) ajoute("brulure", p, taille);
+      } else ajoute(element, p, taille, undefined, null, n === "arcane" ? 0.75 : 0.9);
+      if (blast) explosion(p, 2);
       if (n === "laser" && touche) sang();
     } else if (n === "tir") {
       const nb = rafale >= 6 ? 7 : rafale >= 4 ? 5 : rafale >= 2 ? 3 : 1;
       for (let i = 0; i < nb; i++) {
         const rate = !touche || i > 0;
-        if (rate) ajoute("impact", P(auHasard(g * 0.5, g * 1.6), auHasard(-g * 0.8, g * 0.8)), auHasard(0.28, 0.4));
+        if (!rate) continue;
+        const q = P(auHasard(g * 0.5, g * 1.6), auHasard(-g * 0.8, g * 0.8));
+        if (lourd && !blast && ajoute("impactlourd", q, auHasard(0.7, 1))) continue;
+        if (Math.random() < 0.12 && ajoute("verre", q, auHasard(0.5, 0.7))) continue;
+        ajoute("impact", q, auHasard(0.28, 0.4));
       }
-      if (blast) { ajoute("brulure", P(0), 2.2); ajoute("debris", P(0), 2.2); }
+      if (blast) explosion(P(0), 2.2);
+      // douilles à côté du tireur (une fois par attaque)
+      if (armeFeu && ca && !douillesFaites) {
+        douillesFaites = true;
+        const lat = auHasard(0.3, 0.6) * g * (Math.random() < 0.5 ? -1 : 1);
+        ajoute("douilles", { x: ca.x - Math.sin(ang) * lat, y: ca.y + Math.cos(ang) * lat }, 0.4);
+      }
       sang();
     } else {
       sang();
@@ -2410,6 +2448,7 @@ function combatDeScene(scene) {
 async function poserTraces(liste) {
   const parScene = new Map();
   for (const { sceneId, data } of liste) {
+    if (!data) continue;
     if (!parScene.has(sceneId)) parScene.set(sceneId, []);
     parScene.get(sceneId).push(data);
   }
@@ -2427,6 +2466,21 @@ async function poserTraces(liste) {
 function memoriser(combat) {
   clearTimeout(tracesSauvegarde);
   tracesSauvegarde = setTimeout(() => { try { combat.setFlag(MOD, "traces", tracesEnAttente.get(combat.id) ?? []); } catch (e) {} }, 600);
+}
+async function cycleFeu(scene) {
+  if (!scene) return;
+  const flammes = scene.tiles.filter(t => t.getFlag(MOD, "cycle") === "flamme");
+  const fumees = scene.tiles.filter(t => t.getFlag(MOD, "cycle") === "fumee");
+  if (!flammes.length && !fumees.length) return;
+  const nouvelles = [];
+  for (const t of flammes) {
+    const cx = t.x + t.width / 2, cy = t.y + t.height / 2, cases = t.width / scene.grid.size;
+    nouvelles.push({ sceneId: scene.id, data: tuileTrace(scene, "brulure", cx, cy, cases) });
+    const f = tuileTrace(scene, "fumee", cx, cy, cases * 1.2, undefined, null, 0.7);
+    if (f) { f.flags[MOD].cycle = "fumee"; nouvelles.push({ sceneId: scene.id, data: f }); }
+  }
+  try { await scene.deleteEmbeddedDocuments("Tile", [...flammes, ...fumees].map(t => t.id)); } catch (e) {}
+  if (nouvelles.length) await poserTraces(nouvelles);
 }
 async function viderFile(combat) {
   const liste = tracesEnAttente.get(combat.id) ?? combat.getFlag(MOD, "traces") ?? [];
@@ -2451,7 +2505,7 @@ Hooks.on("createChatMessage", async (msg) => {
 });
 Hooks.on("updateCombat", (combat, changes) => {
   if (!estMJActif() || !("round" in changes)) return;
-  viderFile(combat);
+  (async () => { await cycleFeu(combat.scene ?? canvas?.scene); await viderFile(combat); })();
 });
 Hooks.on("deleteCombat", (combat) => { if (estMJActif()) viderFile(combat); });
 
@@ -2479,7 +2533,15 @@ Hooks.on("getSceneDirectoryEntryContext", optionsScenes);
 globalThis.TorgTraces = { effacer: (scene = canvas?.scene) => effacerTraces(scene), poser: poserTraces };
 
 /* Bouton du HUD du jeton (clic droit) : retirer en laissant une flaque */
+let restesCoches = false;
+function typeEpave(acteur) {
+  const n = (acteur?.name ?? "").toLowerCase();
+  const choix = /tank|char\b|blind[ée]|khepera/.test(n) ? "tank" : /avion|jet|chasseur|planeur|h[ée]lico/.test(n) ? "avion"
+    : /camion|truck|bus|fourgon/.test(n) ? "camion" : /moto|scooter/.test(n) ? "moto" : /voiture|car\b|auto|jeep|berline/.test(n) ? (Math.random() < 0.5 ? "voiture" : "voiturecalcinee") : "ferraille";
+  return dispo(choix) ? choix : (dispo("ferraille") ? "ferraille" : null);
+}
 async function retirerAvecFlaque(tokens) {
+  restesCoches = false;
   tokens = tokens.filter(t => t?.document?.isOwner);
   if (!tokens.length) return;
   const D = foundry.applications.api.DialogV2;
@@ -2492,15 +2554,18 @@ async function retirerAvecFlaque(tokens) {
     window: { title: "Retirer de la carte", icon: "fa-solid fa-droplet" },
     classes: ["te-flaque-dialogue"],
     content: `<p>Retirer <b>${noms}</b> de la carte et laisser à sa place :</p>`
+      + `<label class="te-note"><input type="checkbox" name="restes"> Laisser aussi des restes (chair, membre ; épave pour un véhicule)</label>`
       + `<p class="te-note">La couleur choisie est retenue pour cette créature (et ses futures blessures).</p>`,
     buttons: boutons,
     render: (_ev, dlg) => {
       const el = dlg.element ?? dlg;
+      el.querySelector?.('input[name="restes"]')?.addEventListener("change", (e) => { restesCoches = e.target.checked; });
       for (const [k, v] of Object.entries(COULEURS_SANG)) el.querySelector?.(`[data-action="${k}"] i`)?.style.setProperty("color", v.hex === "#161616" ? "#555" : v.hex);
     },
     rejectClose: false
   }).catch(() => null);
   if (!choix) return;
+  const restes = !!document.querySelector('.te-flaque-dialogue input[name="restes"]')?.checked || restesCoches;
   const parScene = new Map();
   for (const t of tokens) {
     const td = t.document, scene = td.parent;
@@ -2508,7 +2573,15 @@ async function retirerAvecFlaque(tokens) {
       const c = centreJeton(td);
       const taille = Math.max(td.width, td.height) * 1.35;
       if (!parScene.has(scene.id)) parScene.set(scene.id, []);
-      parScene.get(scene.id).push({ sceneId: scene.id, data: tuileTrace(scene, "flaque", c.x, c.y, taille, undefined, COULEURS_SANG[choix].hex, 0.92) });
+      const estVehicule = t.actor?.type === "vehicle";
+      const epave = estVehicule && restes ? typeEpave(t.actor) : null;
+      if (epave) parScene.get(scene.id).push({ sceneId: scene.id, data: tuileTrace(scene, epave, c.x, c.y, Math.max(td.width, td.height) * 1.1, (td.rotation ?? 0) * Math.PI / 180 + Math.PI / 2 * 0) });
+      if (!epave || choix === "huile") parScene.get(scene.id).push({ sceneId: scene.id, data: tuileTrace(scene, "flaque", c.x, c.y, taille, undefined, COULEURS_SANG[choix].hex, 0.92) });
+      if (restes && !estVehicule) {
+        const g = scene.grid.size;
+        parScene.get(scene.id).push({ sceneId: scene.id, data: tuileTrace(scene, "chair", c.x + auHasard(-g * 0.4, g * 0.4), c.y + auHasard(-g * 0.4, g * 0.4), 0.7, undefined, COULEURS_SANG[choix].hex) });
+        parScene.get(scene.id).push({ sceneId: scene.id, data: tuileTrace(scene, "membre", c.x + auHasard(-g * 0.6, g * 0.6), c.y + auHasard(-g * 0.6, g * 0.6), 0.9, undefined, COULEURS_SANG[choix].hex) });
+      }
       const base = t.actor ? (game.actors.get(t.actor.id) ?? t.actor) : null;
       if (base && base.type !== "vehicle" && choix !== "huile") try { await base.setFlag(MOD, "couleurSang", choix); } catch (e) {}
     }
