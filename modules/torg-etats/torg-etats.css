@@ -347,3 +347,13 @@ li.card .te-poser:hover i { color: #000; }
 .te-fonctions .te-fct { display: flex; gap: 6px; align-items: center; margin: 3px 0; }
 .te-fct-boutons { display: flex; gap: 6px; margin-top: 8px; }
 .te-fct-boutons button { flex: 1; }
+
+/* §43 Contradiction : noir et blanc + tremblement */
+#board.te-contradiction { animation: te-contra .6s linear; }
+@keyframes te-contra {
+  0% { filter: grayscale(1) contrast(1.3); transform: translate(0,0); }
+  15% { transform: translate(-6px, 3px); } 30% { transform: translate(5px, -4px); }
+  45% { transform: translate(-4px, -2px); } 60% { transform: translate(3px, 4px); }
+  80% { filter: grayscale(1) contrast(1.3); transform: translate(-1px, 1px); }
+  100% { filter: none; transform: translate(0,0); }
+}

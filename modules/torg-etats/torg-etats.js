@@ -2574,6 +2574,7 @@ function tuileTrace(scene, type, cx, cy, tailleCases, angleRad = Math.random() *
   const d = { texture: { src }, x: Math.round(cx - w / 2), y: Math.round(cy - w / 2), width: w, height: w,
     rotation: Math.round((angleRad * 180) / Math.PI) % 360, alpha, locked: true, flags: { [MOD]: { trace: type, t: Date.now() } } };
   if (tint) d.texture.tint = tint;
+  if (type === "fumee") d.elevation = 1;   // flotte au-dessus des jetons, qu'on voit à travers
   return d;
 }
 function centreJeton(td) {
@@ -2645,7 +2646,7 @@ function tracesDuMessage(msg) {
       const taille = Math.min(14, Math.max(1.5, (2 * rayonM) / m));
       if (!ajoute("cratere", p, taille)) { ajoute("brulure", p, taille); ajoute("debris", p, taille * 0.9); }
       if (Math.random() < 0.5) ajoute(Math.random() < 0.5 ? "briques" : "beton", P(auHasard(-g * 0.6, g * 0.6), auHasard(-g * 0.6, g * 0.6)), taille * 0.5);
-      ajoute("fumee", p, taille * 1.1, undefined, null, 0.7, { cycle: "fumee" });
+      ajoute("fumee", p, taille * 1.1, undefined, null, 0.45, { cycle: "fumee" });
     };
     const sang = () => {
       if (!blesse) return;
@@ -2681,6 +2682,8 @@ function tracesDuMessage(msg) {
       if (n === "laser" && touche) sang();
     } else if (n === "tir") {
       const nb = rafale >= 6 ? 7 : rafale >= 4 ? 5 : rafale >= 2 ? 3 : 1;
+      // bouffée de fumée / poussière autour de la cible, dissipée au round suivant
+      if (Math.random() < (nb > 1 ? 0.9 : 0.5)) ajoute("fumee", P(auHasard(g * 0.2, g * 0.9), auHasard(-g * 0.4, g * 0.4)), auHasard(1, 1.4) + nb * 0.15, undefined, null, 0.35, { cycle: "fumee" });
       for (let i = 0; i < nb; i++) {
         const rate = !touche || i > 0;
         if (!rate) continue;
@@ -2743,7 +2746,7 @@ async function cycleFeu(scene) {
   for (const t of flammes) {
     const cx = t.x + t.width / 2, cy = t.y + t.height / 2, cases = t.width / scene.grid.size;
     nouvelles.push({ sceneId: scene.id, data: tuileTrace(scene, "brulure", cx, cy, cases) });
-    const f = tuileTrace(scene, "fumee", cx, cy, cases * 1.2, undefined, null, 0.7);
+    const f = tuileTrace(scene, "fumee", cx, cy, cases * 1.2, undefined, null, 0.45);
     if (f) { f.flags[MOD].cycle = "fumee"; nouvelles.push({ sceneId: scene.id, data: f }); }
   }
   try { await scene.deleteEmbeddedDocuments("Tile", [...flammes, ...fumees].map(t => t.id)); } catch (e) {}
@@ -3328,7 +3331,9 @@ const FONCTIONS_TORG = [
     ["traces", "Traces de combat (sang, impacts, brûlures, cratères…)"],
     ["restesMort", "Restes à la mort selon l'arme"],
     ["flaque", "Bouton « retirer en laissant une flaque » (clic droit sur un jeton)"],
-    ["nettoyage", "Barre de nettoyage du MJ sur la carte"]]],
+    ["nettoyage", "Barre de nettoyage du MJ sur la carte"],
+    ["auras", "Auras autour des jetons (bonus, malus, concentration, déconnexion)"],
+    ["contradiction", "Effet noir et blanc qui tremble lors d'une déconnexion"]]],
   ["Véhicules et montures", [
     ["orientation", "Gabarit qui pivote avec les véhicules (déplacement, Maj + molette)"],
     ["ecrasement", "Marque d'écrasement et main qui dépasse"],
@@ -3372,4 +3377,71 @@ Hooks.once("init", () => {
     hint: "Une case par outil (journal de combat, traces, véhicules…). Pratique si quelque chose se comporte mal en jeu.",
     type: FonctionsTorgMJ, restricted: true
   });
+});
+
+/* ===== 42. Auras persistantes autour des jetons =====
+   Or = bonus (effet actif sans état négatif) · rouge = malus (Gêné, Vulnérable, Entravé…) ·
+   bleu = concentration (sort ou pouvoir maintenu) · gris vacillant = déconnecté.
+   Dessinées par le module (aucune dépendance), elles pulsent doucement et suivent le jeton. */
+const AURA_MALUS = new Set(["stymied", "veryStymied", "vulnerable", "veryVulnerable", "restrained", "malfunction"]);
+function couleursAura(actor) {
+  if (!actor) return [];
+  const st = actor.statuses ?? new Set(), c = [];
+  if (st.has("dead")) return [];
+  if (st.has("disconnected")) c.push({ col: 0x9a9a9a, flicker: true });
+  if (st.has("concentrating")) c.push({ col: 0x5aa0ff });
+  if ([...st].some(s => AURA_MALUS.has(s))) c.push({ col: 0xc0282d });
+  const bonus = actor.appliedEffects?.some?.(e => !e.statuses?.size && !e.disabled && (e.changes ?? []).some(ch => Number(ch.value) > 0));
+  if (bonus) c.push({ col: 0xffc83d });
+  return c;
+}
+function majAura(tok) {
+  if (!tok || tok.destroyed) return;
+  const cols = actif("auras") ? couleursAura(tok.actor) : [];
+  const cle = cols.map(x => x.col).join(",") + "|" + tok.w;
+  let A = tok._teAura;
+  if (!cols.length) { if (A) { A.destroy({ children: true }); tok._teAura = null; } return; }
+  if (A && !A.destroyed && A._cle === cle) return;
+  if (A) A.destroy({ children: true });
+  A = new PIXI.Container(); A._cle = cle; A.eventMode = "none";
+  const v8 = typeof PIXI.Graphics.prototype.circle === "function";
+  const r0 = Math.max(tok.w, tok.h) / 2, g = canvas.grid.size;
+  cols.forEach((x, i) => {
+    const gr = new PIXI.Graphics(), r = r0 + g * (0.06 + i * 0.09), ep = g * 0.07;
+    if (v8) gr.circle(0, 0, r).stroke({ width: ep, color: x.col, alpha: 0.9 }); else { gr.lineStyle(ep, x.col, 0.9); gr.drawCircle(0, 0, r); }
+    gr.filters = [new PIXI.BlurFilter(g * 0.06)];
+    gr._flicker = !!x.flicker;
+    A.addChild(gr);
+  });
+  A.position.set(tok.w / 2, tok.h / 2);
+  tok.addChildAt(A, 0); tok._teAura = A;
+}
+function majAurasActeur(actor) {
+  if (!canvas?.ready || !actor) return;
+  for (const t of canvas.tokens.placeables) if (t.actor === actor || t.actor?.id === actor.id) majAura(t);
+}
+Hooks.on("refreshToken", (tok, flags) => { if (flags?.refreshSize || flags?.refreshState || !tok._teAura) majAura(tok); });
+for (const h of ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) Hooks.on(h, (e) => majAurasActeur(e.parent instanceof Actor ? e.parent : e.parent?.parent));
+Hooks.on("canvasReady", () => {
+  for (const t of canvas.tokens.placeables) majAura(t);
+  if (canvas.app._teAuraTicker) return;
+  canvas.app._teAuraTicker = true;
+  canvas.app.ticker.add(() => {
+    const ph = performance.now() / 1000;
+    for (const t of canvas.tokens?.placeables ?? []) {
+      const A = t._teAura; if (!A || A.destroyed) continue;
+      const p = 0.55 + 0.35 * Math.sin(ph * 2.2 + t.id.charCodeAt(0));
+      for (const gr of A.children) gr.alpha = gr._flicker ? (Math.random() < 0.12 ? 0.1 : p) : p;
+    }
+  });
+});
+
+/* ===== 43. Contradiction : l'image passe en noir et blanc et tremble un instant (chez tout le monde) =====
+   Déclenché quand un jet provoque une déconnexion (le système l'écrit dans le message). */
+Hooks.on("createChatMessage", (msg) => {
+  if (!actif("contradiction") || !msg.system?.disconnection) return;
+  const board = document.getElementById("board"); if (!board) return;
+  board.classList.remove("te-contradiction"); void board.offsetWidth;
+  board.classList.add("te-contradiction");
+  setTimeout(() => board.classList.remove("te-contradiction"), 650);
 });
