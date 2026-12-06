@@ -2247,7 +2247,8 @@ globalThis.TorgCarteMenace = (a) => { if (a?.type === "threat") afficherCarteMen
 /* ===== 33. Molette sur les jetons sélectionnés =====
    Ctrl + molette : agrandir / réduire (par demi-case, proportions gardées).
    Maj + molette : tourner de 45° (60° sur hexagones) ; Ctrl + Maj + molette : tourner de 15°.
-   Le module gère lui-même la rotation pour qu'elle marche toujours, même si Foundry change ses raccourcis. */
+   Le module gère lui-même la rotation, et déverrouille au passage « Verrouiller la rotation »
+   que le système Torg coche sur tous les jetons (sinon l'image ne tourne jamais). */
 Hooks.once("init", () => {
   game.settings.register(MOD, "ctrlMoletteTaille", {
     name: "Molette : taille et rotation des jetons",
@@ -2274,7 +2275,7 @@ Hooks.once("ready", () => {
         const pas = ev.ctrlKey ? 15 : (canvas.grid.isHexagonal ? 60 : 45);
         await canvas.scene.updateEmbeddedDocuments("Token", jetons.map(t => {
           const r = Math.round((t.document.rotation ?? 0) / pas) * pas;
-          return { _id: t.id, rotation: ((r - sens * pas) % 360 + 360) % 360 };
+          return { _id: t.id, rotation: ((r - sens * pas) % 360 + 360) % 360, lockRotation: false };
         }));
       } else {
         const p = 0.5 * sens;
