@@ -2,7 +2,7 @@
 // Un journal par scénario, une page par grande partie (titres <h2>). Seul le MJ les voit.
 const MOD = "torg-scenarios";
 const SCENARIOS = [
-  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.html", version: 1,
+  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.html", version: 2, module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
     nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios" }
 ];
 
@@ -80,14 +80,20 @@ function acteursDuScenario(nom) {
 async function pagePNJ(s) {
   const j = game.journal.find(x => x.getFlag(MOD, "cle") === s.cle);
   if (!j) return;
-  const acteurs = acteursDuScenario(s.nom);
-  if (!acteurs.length) return;
+  // Seulement les PNJ du scénario : ceux créés par son module, sinon ceux de son dossier
+  let acteurs = s.module ? game.actors.filter(a => a.flags?.[s.module]) : [];
+  if (!acteurs.length) acteurs = acteursDuScenario(s.nom);
+  const pretires = (s.pretires ?? []).length
+    ? game.actors.filter(a => a.type === "stormknight" && !a.getFlag?.("torg-etats", "copiePerso") && s.pretires.some(n => normN(a.name).includes(normN(n))))
+    : [];
+  if (!acteurs.length && !pretires.length) return;
   const groupe = (titre, liste) => liste.length ? `<h2>${titre}</h2><table class="te-pnj-table">${liste.sort((a, b) => a.name.localeCompare(b.name)).map(a =>
     `<tr><td><img src="${a.prototypeToken?.texture?.src || a.img}"></td><td>@UUID[${a.uuid}]{${a.name}}</td></tr>`).join("")}</table>` : "";
   const html = `<p>Les personnages et véhicules du scénario, tenus à jour tout seuls. <b>Clic</b> sur un nom : sa fiche. <b>Glisser</b> un nom sur la carte : son jeton.</p>`
+    + groupe("Pré-tirés", pretires)
     + groupe("Menaces et PNJ", acteurs.filter(a => a.type === "threat"))
     + groupe("Véhicules", acteurs.filter(a => a.type === "vehicle"))
-    + groupe("Autres", acteurs.filter(a => !["threat", "vehicle"].includes(a.type)));
+    + groupe("Autres", acteurs.filter(a => !["threat", "vehicle"].includes(a.type) && !pretires.includes(a)));
   const p = j.pages.find(x => x.getFlag(MOD, "pnj"));
   if (p) { if (p.text?.content !== html) await p.update({ "text.content": html }); }
   else await j.createEmbeddedDocuments("JournalEntryPage", [{ name: "PNJ et véhicules", type: "text", sort: 99999999, text: { content: html, format: 1 }, flags: { [MOD]: { pnj: true } } }]);
