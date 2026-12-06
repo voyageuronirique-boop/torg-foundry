@@ -2329,7 +2329,7 @@ Hooks.once("ready", async () => {
 Hooks.once("init", () => {
   game.settings.register(MOD, "tracesMode", {
     name: "Traces de combat", hint: "Sang, impacts de balles, brûlures, givre, restes de magie et débris laissés sur la carte par les attaques.",
-    scope: "world", config: true, type: String, default: "round",
+    scope: "world", config: true, type: String, default: "direct",
     choices: { round: "À la fin de chaque round", direct: "Tout de suite après l'attaque", off: "Désactivées" }
   });
   game.settings.register(MOD, "tracesMax", {
@@ -2338,11 +2338,23 @@ Hooks.once("init", () => {
   });
 });
 
+/* Couleur de sang devinée d'après le nom et la description (tant que le MJ n'en a pas choisi une) */
+function couleurDevinee(a) {
+  const txt = `${a?.name ?? ""} ${a?.system?.details?.race ?? ""} ${String(a?.system?.details?.description ?? a?.system?.description ?? "").slice(0, 400)}`.toLowerCase();
+  if (/robot|droïde|droide|android|cyborg|drone|automate|golem|machine|tank|véhicule|vehicle/.test(txt)) return "huile";
+  if (/insect|insecte|scarab|araign|spider|scorpion|fourmi|ant\b|mante|guêpe|wasp|cafard|roach/.test(txt)) return "jaune";
+  if (/édinoïde|edeinos|lézard|lizard|reptil|dinosaur|saurien|serpent|snake|gospog|plante|plant|vine|liane|limon|slime|gelée|ooze|crapaud|toad/.test(txt)) return "vert";
+  if (/démon|demon|diable|devil|tharkold|techno-démon|ords|horreur|horror|abomination|nosferatu/.test(txt)) return "violet";
+  if (/zombie|mort-vivant|undead|momie|mummy|squelette|skeleton|goule|ghoul|cadavre|revenant/.test(txt)) return "marron";
+  if (/fantôme|ghost|spectre|wraith|esprit|spirit|élémentaire|elemental|ombre|shadow/.test(txt)) return "informe";
+  return "rouge";
+}
 function couleurSangDe(acteur) {
   if (!acteur) return COULEURS_SANG.rouge.hex;
   if (acteur.type === "vehicle") return COULEURS_SANG.huile.hex;
   const base = acteur.isToken ? (game.actors.get(acteur.id) ?? acteur) : acteur;
-  return COULEURS_SANG[base.getFlag(MOD, "couleurSang")]?.hex ?? COULEURS_SANG.rouge.hex;
+  const choisie = COULEURS_SANG[base.getFlag(MOD, "couleurSang")]?.hex;
+  return choisie ?? COULEURS_SANG[couleurDevinee(base)].hex;
 }
 function tuileTrace(scene, type, cx, cy, tailleCases, angleRad = Math.random() * 2 * Math.PI, tint = null, alpha = 0.9) {
   const src = texture(type);
@@ -2383,7 +2395,7 @@ function tracesDuMessage(msg) {
   for (const t of test.targets) {
     let td = null;
     try { td = t.uuid ? fromUuidSync(t.uuid) : null; } catch (e) {}
-    if (!(td instanceof TokenDocument) || !td.parent) continue;
+    if (td?.documentName !== "Token" || !td.parent) continue;
     const scene = td.parent, g = scene.grid.size, c = centreJeton(td);
     const tokA = attaquant ? (attaquant.isToken ? attaquant.token : scene.tokens.find(x => x.actorId === attaquant.id)) : null;
     const ca = tokA && tokA.parent === scene ? centreJeton(tokA) : null;
@@ -2473,6 +2485,7 @@ async function poserTraces(liste) {
     if (!scene || !datas.length) continue;
     try {
       await scene.createEmbeddedDocuments("Tile", datas);
+      console.log(`Torg-MJ | traces de combat : ${datas.length} posée(s) sur ${scene.name}`);
       const max = game.settings.get(MOD, "tracesMax");
       const traces = scene.tiles.filter(t => t.getFlag(MOD, "trace")).sort((a, b) => (a.getFlag(MOD, "t") ?? 0) - (b.getFlag(MOD, "t") ?? 0));
       if (traces.length > max) await scene.deleteEmbeddedDocuments("Tile", traces.slice(0, traces.length - max).map(t => t.id));
@@ -2511,6 +2524,7 @@ Hooks.on("createChatMessage", async (msg) => {
   if (mode === "off") return;
   let sorties = [];
   try { sorties = tracesDuMessage(msg); } catch (e) { console.warn("Torg-MJ | traces de combat :", e); }
+  if (msg?.system?.targets?.length) console.log(`Torg-MJ | traces de combat : jet ${msg.system.testType} → ${sorties.length} trace(s) prévue(s)`);
   if (!sorties.length) return;
   const liste = sorties.map(s => ({ sceneId: s.scene.id, data: s.data }));
   const combat = mode === "round" ? combatDeScene(sorties[0].scene) : null;
@@ -2562,7 +2576,7 @@ async function retirerAvecFlaque(tokens) {
   if (!tokens.length) return;
   const D = foundry.applications.api.DialogV2;
   const premier = tokens[0].actor;
-  const parDefaut = premier?.type === "vehicle" ? "huile" : (premier && (game.actors.get(premier.id) ?? premier).getFlag(MOD, "couleurSang")) || "rouge";
+  const parDefaut = premier?.type === "vehicle" ? "huile" : (premier && (game.actors.get(premier.id) ?? premier).getFlag(MOD, "couleurSang")) || couleurDevinee(premier ? (game.actors.get(premier.id) ?? premier) : null);
   const boutons = Object.entries(COULEURS_SANG).map(([k, v]) => ({ action: k, label: v.label, icon: "fa-solid fa-droplet", default: k === parDefaut }));
   boutons.push({ action: "aucune", label: "Sans trace", icon: "fa-solid fa-ban" });
   const noms = tokens.map(t => t.name).join(", ");
