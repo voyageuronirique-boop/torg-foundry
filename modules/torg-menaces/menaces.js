@@ -870,8 +870,14 @@ function majImageVehicule(a, data, imgs) {
     Object.assign(maj, { img: src, "prototypeToken.texture.src": src, [`flags.${MOD}.imgAuto`]: src });
   }
   if (vol && a.getFlag(MOD, "imgVol") !== vol) maj[`flags.${MOD}.imgVol`] = vol;
-  if (taille && !a.getFlag(MOD, "tailleFaite") && a.prototypeToken?.width === 1 && a.prototypeToken?.height === 1) {
-    Object.assign(maj, { "prototypeToken.width": taille[0], "prototypeToken.height": taille[1], "prototypeToken.lockRotation": false, [`flags.${MOD}.tailleFaite`]: true });
+  const pw = a.prototypeToken?.width, ph = a.prototypeToken?.height;
+  const tAuto = a.getFlag(MOD, "tailleAuto"), ancienne = data.anciennes?.[a.name];
+  const encoreAuto = (pw === 1 && ph === 1 && !a.getFlag(MOD, "tailleFaite"))
+    || (tAuto && tAuto[0] === pw && tAuto[1] === ph)
+    || (!tAuto && a.getFlag(MOD, "tailleFaite") && ancienne && ancienne[0] === pw && ancienne[1] === ph);
+  if (taille && encoreAuto && (pw !== taille[0] || ph !== taille[1] || !tAuto)) {
+    Object.assign(maj, { "prototypeToken.width": taille[0], "prototypeToken.height": taille[1], "prototypeToken.lockRotation": false,
+      "prototypeToken.texture.fit": "contain", [`flags.${MOD}.tailleFaite`]: true, [`flags.${MOD}.tailleAuto`]: taille });
   }
   return Object.keys(maj).length ? maj : null;
 }
@@ -885,6 +891,16 @@ async function gererVehicules() {
   for (const a of game.actors.filter(x => x.type === "vehicle")) {
     const maj = majImageVehicule(a, data, imgs);
     if (maj) try { await a.update(maj); } catch (e) {}
+  }
+  for (const sc of game.scenes) {
+    const majs = [];
+    for (const td of sc.tokens) {
+      const a = td.actor; if (a?.type !== "vehicle") continue;
+      const t = data.tailles?.[a.name], anc = data.anciennes?.[a.name]; if (!t || !anc) continue;
+      if (td.width === anc[0] && td.height === anc[1] && (td.width !== t[0] || td.height !== t[1])) majs.push({ _id: td.id, width: t[0], height: t[1] });
+      else if (td.width === anc[1] && td.height === anc[0] && anc[0] !== anc[1]) majs.push({ _id: td.id, width: t[1], height: t[0] });   // déjà tourné d'un quart
+    }
+    if (majs.length) try { await sc.updateEmbeddedDocuments("Token", majs); } catch (e) {}
   }
   if (!pack) return;
   const verrou = pack.locked;
