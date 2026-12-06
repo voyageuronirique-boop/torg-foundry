@@ -2389,11 +2389,15 @@ function vehiculeDessus(tok) {
 }
 const TEX_ECRASE = {};
 Hooks.once("canvasReady", async () => {
-  for (const k of ["roues", "sabots"]) try { TEX_ECRASE[k] = await foundry.canvas.loadTexture(`modules/${MOD}/icones/ecrase-${k}.svg`); } catch (e) {}
+  for (const k of ["roues", "sabots"]) {
+    try { TEX_ECRASE[k] = await foundry.canvas.loadTexture(`modules/${MOD}/icones/ecrase-${k}.webp`); } catch (e) {}
+    if (!TEX_ECRASE[k]) try { TEX_ECRASE[k] = await foundry.canvas.loadTexture(`modules/${MOD}/icones/ecrase-${k}.svg`); } catch (e) {}
+  }
 });
 function marqueEcrase(tok) {
   if (!tok || tok.destroyed) return;
   const v = vehiculeDessus(tok);
+  lienEcrase(tok, v);
   const voulu = v ? (BETES.test(v.document.actor?.name ?? "") ? "sabots" : "roues") : null;
   let sp = tok._teEcrase;
   if (sp && (sp.destroyed || sp.parent !== tok)) { tok._teEcrase = sp = null; }
@@ -2405,6 +2409,54 @@ function marqueEcrase(tok) {
   sp._teType = voulu; sp.width = tok.w; sp.height = tok.h; sp.alpha = 0.9; sp.eventMode = "none";
   tok.addChild(sp); tok._teEcrase = sp;
 }
+/* Lien jaune : un personnage caché sous un véhicule garde une « poignée » visible au bord du véhicule,
+   reliée à son jeton par un fil jaune. Clic = le sélectionner (puis flèches/WASD pour le sortir), double-clic = sa fiche. */
+function lienEcrase(tok, v) {
+  let L = tok._teLien;
+  const voir = v && (game.user.isGM || tok.document.isOwner || tok.document.disposition === CONST.TOKEN_DISPOSITIONS.FRIENDLY) && tok.visible !== false;
+  if (!voir) { if (L) { L.destroy({ children: true }); tok._teLien = null; } return; }
+  const g = canvas.grid.size, c = tok.center, b = v.bounds;
+  // bord du véhicule le plus proche du personnage, poignée posée juste à l'extérieur
+  const d = { g: c.x - b.left, dr: b.right - c.x, h: c.y - b.top, ba: b.bottom - c.y };
+  const min = Math.min(d.g, d.dr, d.h, d.ba), m = g * 0.55;
+  const pt = min === d.g ? { x: b.left - m, y: c.y } : min === d.dr ? { x: b.right + m, y: c.y } : min === d.h ? { x: c.x, y: b.top - m } : { x: c.x, y: b.bottom + m };
+  if (!L || L.destroyed) {
+    L = new PIXI.Container(); L.eventMode = "static"; L.cursor = "pointer";
+    L._fil = L.addChild(new PIXI.Graphics());
+    L._rond = L.addChild(new PIXI.Container());
+    const r = g * 0.3;
+    const v8 = typeof PIXI.Graphics.prototype.circle === "function";
+    const disque = (gr, rayon, couleur) => { if (v8) gr.circle(0, 0, rayon).fill({ color: couleur }); else { gr.beginFill(couleur); gr.drawCircle(0, 0, rayon); gr.endFill(); } };
+    disque(L._rond.addChild(new PIXI.Graphics()), r + 3, 0xffd23f);
+    const tex = tok.mesh?.texture ?? tok.texture;
+    if (tex) {
+      const sp = L._rond.addChild(new PIXI.Sprite(tex)); sp.anchor.set(0.5); sp.width = sp.height = r * 2;
+      const masque = L._rond.addChild(new PIXI.Graphics()); disque(masque, r, 0xffffff); sp.mask = masque;
+    }
+    L.hitArea = new PIXI.Circle(0, 0, r + 4);
+    let dernier = 0;
+    L.on("pointerdown", (ev) => {
+      ev.stopPropagation();
+      const t = canvas.tokens.get(tok.id); if (!t) return;
+      if (Date.now() - dernier < 350) { t.actor?.sheet?.render(true); dernier = 0; return; }
+      dernier = Date.now();
+      t.control({ releaseOthers: !ev.shiftKey });
+    });
+    L.on("pointerover", () => { L.alpha = 1; game.tooltip?.activate?.(document.body, { text: `${tok.name} — sous le véhicule (clic : sélectionner, double-clic : fiche)` }); });
+    L.on("pointerout", () => { L.alpha = 0.92; game.tooltip?.deactivate?.(); });
+    L.alpha = 0.92;
+    canvas.controls.addChild(L); tok._teLien = L;
+  }
+  L.position.set(pt.x, pt.y);
+  L.hitArea = new PIXI.Circle(0, 0, g * 0.3 + 4);
+  const f = L._fil; f.clear();
+  const dx = c.x - pt.x, dy = c.y - pt.y;
+  if (typeof f.stroke === "function") { f.moveTo(0, 0).lineTo(dx, dy).stroke({ width: 6, color: 0x3a2a00, alpha: 0.6 }); f.moveTo(0, 0).lineTo(dx, dy).stroke({ width: 3, color: 0xffd23f }); }
+  else { f.lineStyle(6, 0x3a2a00, 0.6).moveTo(0, 0).lineTo(dx, dy); f.lineStyle(3, 0xffd23f, 1).moveTo(0, 0).lineTo(dx, dy); }
+  L._rond.zIndex = 2;
+}
+Hooks.on("destroyToken", (tok) => { if (tok._teLien) { tok._teLien.destroy({ children: true }); tok._teLien = null; } });
+Hooks.on("canvasTearDown", () => { for (const t of canvas.tokens?.placeables ?? []) if (t._teLien) { t._teLien.destroy({ children: true }); t._teLien = null; } });
 function verifierEcrasements() { if (canvas?.ready) for (const o of canvas.tokens.placeables) if (o.document.actor?.type !== "vehicle") marqueEcrase(o); }
 const verifierEcrasementsPlus = foundry.utils.debounce(verifierEcrasements, 120);
 Hooks.on("updateToken", () => verifierEcrasementsPlus());
