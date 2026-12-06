@@ -3065,9 +3065,10 @@ Hooks.on("updateActor", (a, ch) => { if (foundry.utils.hasProperty(ch, `flags.${
 Hooks.on("updateCombat", (c, ch) => { if (ch.round === 1 && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
 Hooks.on("combatStart", () => { if (game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
 
-/* ===== 39. Barre de nettoyage du MJ (en haut à gauche de la carte) =====
-   🧽 taches (traces de combat) · 💀 corps (menaces mortes ou vaincues) · 🧹 tout nettoyer.
-   Clic = scène affichée ; Maj + clic = toutes les scènes. */
+/* ===== 39. Barre de nettoyage du MJ, accrochée au coin haut-gauche de la carte =====
+   💧 taches de sang · 💥 traces de combat · 💀 corps · 🧹 tout. Clic = scène affichée ; Maj + clic = toutes les scènes. */
+const TYPES_SANG = new Set(["sang", "flaque", "chair", "membre", "mucus", "griffe"]);
+const estSang = (t) => TYPES_SANG.has(t.getFlag(MOD, "trace"));
 function corpsDe(scene) {
   return scene.tokens.filter(td => {
     const a = td.actor; if (!a || a.type === "stormknight") return false;
@@ -3075,54 +3076,73 @@ function corpsDe(scene) {
     return a.statuses?.has?.("dead") || vaincu;
   });
 }
+const CHOIX_NETTOYAGE = {
+  sang: { titre: "Effacer les taches de sang", tuiles: (t) => estSang(t), corps: false },
+  traces: { titre: "Effacer les traces de combat (impacts, brûlures, cratères, fumée, débris…)", tuiles: (t) => !estSang(t), corps: false },
+  corps: { titre: "Retirer les corps (menaces mortes ou vaincues)", tuiles: null, corps: true },
+  tout: { titre: "Tout effacer (sang, traces et corps)", tuiles: () => true, corps: true }
+};
 async function nettoyer(quoi, partout) {
+  const C = CHOIX_NETTOYAGE[quoi] ?? CHOIX_NETTOYAGE.tout;
   const scenes = partout ? [...game.scenes] : (canvas?.scene ? [canvas.scene] : []);
+  const tuilesDe = (sc) => C.tuiles ? sc.tiles.filter(t => t.getFlag(MOD, "trace") && C.tuiles(t)) : [];
   let nT = 0, nC = 0;
-  for (const sc of scenes) { if (quoi !== "corps") nT += sc.tiles.filter(t => t.getFlag(MOD, "trace")).length; if (quoi !== "taches") nC += corpsDe(sc).length; }
+  for (const sc of scenes) { nT += tuilesDe(sc).length; if (C.corps) nC += corpsDe(sc).length; }
   if (!nT && !nC) return ui.notifications.info("Rien à nettoyer" + (partout ? " sur aucune scène." : " sur cette scène."));
   const ok = await foundry.applications.api.DialogV2.confirm({
-    window: { title: "Nettoyer la carte ?", icon: "fa-solid fa-broom" },
+    window: { title: C.titre + " ?", icon: "fa-solid fa-broom" },
     content: `<p>${partout ? "<b>Toutes les scènes</b>" : `Scène <b>${foundry.utils.escapeHTML(canvas.scene.name)}</b>`} :</p><ul>
-      ${quoi !== "corps" ? `<li>${nT} tache(s) / trace(s) de combat</li>` : ""}
-      ${quoi !== "taches" ? `<li>${nC} corps (menaces mortes ou vaincues), retirés aussi du combat</li>` : ""}</ul>
-      <p class="te-note">Les PJ ne sont jamais retirés.</p>`,
-    yes: { label: "Nettoyer", icon: "fa-solid fa-broom" }, no: { label: "Annuler", default: true }
+      ${C.tuiles ? `<li>${nT} trace(s) au sol</li>` : ""}${C.corps ? `<li>${nC} corps, retirés aussi du combat</li>` : ""}</ul>
+      <p class="te-note">Les PJ et tes tuiles de décor ne sont jamais touchés.</p>`,
+    yes: { label: "Effacer", icon: "fa-solid fa-broom" }, no: { label: "Annuler", default: true }
   });
   if (!ok) return;
   for (const sc of scenes) {
-    if (quoi !== "corps") { const ids = sc.tiles.filter(t => t.getFlag(MOD, "trace")).map(t => t.id); if (ids.length) await sc.deleteEmbeddedDocuments("Tile", ids); }
-    if (quoi !== "taches") {
+    const ids = tuilesDe(sc).map(t => t.id);
+    if (ids.length) await sc.deleteEmbeddedDocuments("Tile", ids);
+    if (C.corps) {
       const corps = corpsDe(sc); if (!corps.length) continue;
       for (const c of game.combats) {
-        const ids = c.combatants.filter(cb => cb.sceneId === sc.id && corps.some(td => td.id === cb.tokenId)).map(cb => cb.id);
-        if (ids.length) try { await c.deleteEmbeddedDocuments("Combatant", ids); } catch (e) {}
+        const cids = c.combatants.filter(cb => cb.sceneId === sc.id && corps.some(td => td.id === cb.tokenId)).map(cb => cb.id);
+        if (cids.length) try { await c.deleteEmbeddedDocuments("Combatant", cids); } catch (e) {}
       }
       await sc.deleteEmbeddedDocuments("Token", corps.map(td => td.id));
     }
   }
-  ui.notifications.info(`Nettoyé : ${quoi !== "corps" ? `${nT} trace(s)` : ""}${quoi === "tout" ? " et " : ""}${quoi !== "taches" ? `${nC} corps` : ""}.`);
+  ui.notifications.info(`Effacé : ${[nT ? `${nT} trace(s)` : "", nC ? `${nC} corps` : ""].filter(Boolean).join(" et ")}.`);
+}
+function placerNettoyage() {
+  const b = document.getElementById("te-nettoyage");
+  if (!b) return;
+  if (!canvas?.ready || !canvas.scene) { b.style.display = "none"; return; }
+  b.style.display = "";
+  const r = canvas.dimensions.sceneRect;
+  const p = canvas.stage.worldTransform.apply(new PIXI.Point(r.x, r.y));
+  const cv = canvas.app.view.getBoundingClientRect();
+  const gauche = Math.round((document.getElementById("scene-controls")?.getBoundingClientRect().right ?? 50) + 6);
+  const haut = Math.round((document.getElementById("navigation")?.getBoundingClientRect().bottom ?? 40) + 6);
+  const x = Math.min(Math.max(cv.left + p.x + 6, gauche), window.innerWidth - b.offsetWidth - 320);
+  const y = Math.min(Math.max(cv.top + p.y + 6, haut), window.innerHeight - 60);
+  b.style.left = `${x}px`; b.style.top = `${y}px`;
 }
 function barreNettoyage() {
   if (!game.user.isGM || document.getElementById("te-nettoyage")) return;
   const b = document.createElement("div");
   b.id = "te-nettoyage";
-  const btn = (quoi, icone, titre) => {
+  const btn = (quoi, icone) => {
     const e = document.createElement("button"); e.type = "button";
     e.innerHTML = `<i class="fa-solid ${icone}"></i>`;
-    e.dataset.tooltip = `${titre}<br><small>Maj + clic : toutes les scènes</small>`;
+    e.dataset.tooltip = `${CHOIX_NETTOYAGE[quoi].titre}<br><small>Maj + clic : toutes les scènes</small>`;
     e.addEventListener("click", (ev) => nettoyer(quoi, ev.shiftKey));
     return e;
   };
-  b.append(btn("taches", "fa-droplet-slash", "Effacer les taches et traces de combat"),
-           btn("corps", "fa-skull-crossbones", "Retirer les corps (menaces mortes ou vaincues)"),
-           btn("tout", "fa-broom", "Tout nettoyer (taches + corps)"));
+  b.append(btn("sang", "fa-droplet-slash"), btn("traces", "fa-burst"), btn("corps", "fa-skull-crossbones"), btn("tout", "fa-broom"));
   document.body.appendChild(b);
-  const placer = () => {
-    const r = document.getElementById("scene-controls")?.getBoundingClientRect();
-    b.style.left = `${Math.round((r?.right ?? 60) + 8)}px`;
-    b.style.top = `${Math.round((document.getElementById("navigation")?.getBoundingClientRect().bottom ?? 50) + 6)}px`;
-  };
-  placer(); window.addEventListener("resize", placer); Hooks.on("collapseSidebar", placer); Hooks.on("renderSceneNavigation", () => setTimeout(placer, 50));
+  placerNettoyage();
 }
 Hooks.once("ready", () => setTimeout(barreNettoyage, 500));
+Hooks.on("canvasPan", () => placerNettoyage());
+Hooks.on("canvasReady", () => setTimeout(placerNettoyage, 50));
+Hooks.on("collapseSidebar", () => setTimeout(placerNettoyage, 300));
+window.addEventListener("resize", () => placerNettoyage());
 globalThis.TorgNettoyer = nettoyer;
