@@ -2948,7 +2948,7 @@ const JC = {
     const quoi = T.chatTitle || T.skillName || T.testType;
     const heure = new Date(msg.timestamp).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
     const res = Number(T.result ?? 0);
-    const classe = ["mishap", "echec", "echec", "standard", "bon", "specta"][res + 1] ?? "echec";
+    const classe = { 1: "mishap", 2: "echec", 3: "standard", 4: "bon", 5: "specta" }[res] ?? "echec";
     const extras = [];
     if (Number(T.possibilityTotal)) extras.push(`<span class="te-jc-poss" data-tooltip="Possibilité dépensée">◆ Possibilité</span>`);
     if (Number(T.upTotal)) extras.push(`<span data-tooltip="Carte Plus Un !">▲ Up</span>`);
