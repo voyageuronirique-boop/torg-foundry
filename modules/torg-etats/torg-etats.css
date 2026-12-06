@@ -310,3 +310,26 @@ li.card .te-poser:hover i { color: #000; }
 .te-mini .skills .skill-list li:not(.dark):not(:has([data-action="interactionAttack"])):not(:has([data-action="unarmedAttack"])) { display: none; }
 .te-mini .skills .skillAttr, .te-mini .skills .skillAdd, .te-mini .skills .skillMod, .te-mini .skills .skillFav { display: none; }
 .te-mini-bouton { margin-left: auto; }
+
+/* §38 Journal de combat */
+#te-journal-combat { position: fixed; z-index: 70; display: flex; flex-direction: column; min-width: 300px; min-height: 160px;
+  resize: both; overflow: hidden; background: #f6efdd; color: #1f1a14; border: 2px solid #b8943c; border-radius: 8px;
+  box-shadow: 0 6px 22px rgba(0,0,0,.45); font-size: 13px; }
+#te-journal-combat header { cursor: move; user-select: none; background: #1d2a4a; color: #ffe9a6; padding: 5px 8px;
+  font-weight: bold; display: flex; gap: 6px; align-items: center; }
+#te-journal-combat header a { color: #ffe9a6; margin-left: auto; cursor: pointer; }
+#te-journal-combat header a + a { margin-left: 8px; }
+#te-journal-combat .te-jc-liste { flex: 1; overflow-y: auto; padding: 4px 6px; }
+.te-jc-entree { border-bottom: 1px solid #d9c9a3; padding: 4px 2px; }
+.te-jc-tete { line-height: 1.35; }
+.te-jc-heure { color: #7a6a50; font-size: 11px; }
+.te-jc-pj { color: #1d4f9a; } .te-jc-pnj { color: #9a1d1d; }
+.te-jc-res { float: right; padding: 0 6px; border-radius: 9px; font-size: 11px; font-weight: bold; color: #fff; }
+.te-jc-res.echec { background: #7d7468; } .te-jc-res.mishap { background: #3b0d0d; }
+.te-jc-res.standard { background: #3c7a3c; } .te-jc-res.bon { background: #2e6aa8; } .te-jc-res.specta { background: #b8862a; }
+.te-jc-extras { font-size: 11px; color: #5a4a2c; padding-left: 10px; }
+.te-jc-extras span { margin-right: 8px; } .te-jc-poss { color: #8a2c8a; font-weight: bold; } .te-jc-mishap { color: #9a1d1d; font-weight: bold; }
+.te-jc-cible { padding-left: 12px; line-height: 1.4; }
+.te-jc-fleche { color: #a08040; } .te-jc-tot { font-weight: bold; margin: 0 4px; }
+.te-jc-ok { color: #2d7a2d; font-weight: bold; } .te-jc-ko { color: #8a8070; }
+.te-jc-dom { margin-left: 6px; } .te-jc-deg { color: #9a1d1d; font-weight: bold; margin-left: 4px; } .te-jc-rien { color: #8a8070; margin-left: 4px; }

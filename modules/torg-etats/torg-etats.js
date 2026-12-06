@@ -1272,6 +1272,14 @@ function boutonVisite() {
     aide.addEventListener("click", () => lancerVisite());
     barre.append(fiche, aide);
   }
+  if (!barre.querySelector(".te-journal-btn")) {
+    const j = document.createElement("button");
+    j.type = "button"; j.className = "te-bouton-rond te-journal-btn";
+    j.dataset.tooltip = "Journal de combat : jets, dommages, Possibilités (Maj+J)";
+    j.innerHTML = '<i class="fa-solid fa-scroll"></i>';
+    j.addEventListener("click", () => globalThis.TorgJournalCombat?.basculer());
+    barre.append(j);
+  }
   // Dans la liste des joueurs (en bas à gauche, à l'écart des outils du MJ) ; sinon en haut à droite
   const joueurs = document.getElementById("players");
   if (joueurs) { if (barre.parentElement !== joueurs) joueurs.prepend(barre); barre.classList.remove("te-flottant"); }
@@ -2908,3 +2916,127 @@ Hooks.on("renderActorSheetV2", (app) => {
     el.querySelector(".window-header .window-title")?.after(b);
   }
 });
+
+/* ===== 38. Journal de combat (façon Fantasy Grounds) =====
+   Fenêtre flottante, déplaçable et redimensionnable, qui résume chaque jet du chat :
+   qui, quoi, contre qui, total, résultat, relances / Possibilités / cartes, dommages.
+   Les joueurs ne voient pas la défense d'une menace tant qu'ils ne l'ont pas découverte (carte de menace). */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "journalAuto", {
+    name: "Journal de combat : ouvrir au début d'un combat",
+    hint: "La fenêtre du journal de combat s'ouvre toute seule quand un combat commence (Maj+J pour l'ouvrir/fermer).",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "journalPos", { scope: "client", config: false, type: Object, default: {} });
+  game.keybindings.register(MOD, "journalCombat", {
+    name: "Ouvrir / fermer le journal de combat", editable: [{ key: "KeyJ", modifiers: ["Shift"] }],
+    onDown: () => { JC.basculer(); return true; }
+  });
+});
+const JC = {
+  el: null, max: 60,
+  defConnue(t, cle) {
+    if (game.user.isGM || t.type !== "threat" || !game.settings.get(MOD, "cacherDefensesMenaces")) return true;
+    const a = acteurDeBase(t.actorUuid); const k = a?.getFlag(MOD, "connu")?.[cle];
+    return !!k && k.min != null && k.max != null && k.min >= k.max;
+  },
+  esc: (t) => foundry.utils.escapeHTML(String(t ?? "")),
+  ligne(msg) {
+    const T = msg.system; if (!T?.testType || !msg.visible) return null;
+    const esc = JC.esc;
+    const qui = msg.speaker?.alias || msg.alias || game.users.get(msg.author?.id ?? msg.user)?.name || "?";
+    const quoi = T.chatTitle || T.skillName || T.testType;
+    const heure = new Date(msg.timestamp).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    const res = Number(T.result ?? 0);
+    const classe = ["mishap", "echec", "echec", "standard", "bon", "specta"][res + 1] ?? "echec";
+    const extras = [];
+    if (Number(T.possibilityTotal)) extras.push(`<span class="te-jc-poss" data-tooltip="Possibilité dépensée">◆ Possibilité</span>`);
+    if (Number(T.upTotal)) extras.push(`<span data-tooltip="Carte Plus Un !">▲ Up</span>`);
+    if (Number(T.heroTotal) || Number(T.dramaTotal)) extras.push(`<span data-tooltip="Carte Héros / Drame">★ Carte</span>`);
+    const des = Array.isArray(T.diceList) ? T.diceList : null;
+    if (des && des.length > 1) extras.push(`<span data-tooltip="Relances du dé : ${esc(des.join(" + "))}">⟳ ${des.length - 1} relance${des.length > 2 ? "s" : ""}</span>`);
+    if (Number(T.rollTotal) === 1) extras.push(`<span class="te-jc-mishap">Désastre (1)</span>`);
+    const cibles = (T.targets ?? []).filter(t => !t.dummyTarget);
+    const cle = cleDefense(T.DNDescriptor);
+    const lignesCibles = cibles.map(t => {
+      const m = String(t.actionTotalContent ?? T.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+      const tot = m ? m[1] : "", nd = m ? m[2] : "";
+      const touche = m ? Number(tot) >= Number(nd) : null;
+      const ndVu = !cle || JC.defConnue(t, cle) ? nd : "?";
+      const d = String(t.damageSubDescription ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+      const resVu = d ? (JC.defConnue(t, "toughness") ? d[2] : "?") : "";
+      const degats = t.damageDescription ? `<span class="te-jc-deg">${esc(t.damageDescription)}</span>` : (d && touche ? `<span class="te-jc-rien">aucun dommage</span>` : "");
+      const appli = d && t.showApplyDamage === false && touche ? ` <i class="fa-solid fa-check" data-tooltip="Dommages appliqués"></i>` : "";
+      return `<div class="te-jc-cible ${t.type === "threat" ? "menace" : "allie"}">
+        <span class="te-jc-fleche">→</span> <b>${esc(t.targetName ?? "?")}</b>
+        ${m ? `<span class="te-jc-tot">${tot} vs ${ndVu}</span> <span class="te-jc-${touche ? "ok" : "ko"}">${touche ? "touché" : "raté"}</span>` : ""}
+        ${d ? `<span class="te-jc-dom" data-tooltip="Dommages contre Résistance">💥 ${d[1]} vs ${resVu}</span>` : ""} ${degats}${appli}</div>`;
+    }).join("");
+    const sansCible = !cibles.length ? (() => {
+      const m = String(T.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+      return m ? `<span class="te-jc-tot">${m[1]} vs ${m[2]}</span>` : "";
+    })() : "";
+    const camp = msg.speaker?.actor && game.actors.get(msg.speaker.actor)?.type === "stormknight" ? "pj" : "pnj";
+    return `<div class="te-jc-entree" data-id="${msg.id}">
+      <div class="te-jc-tete"><span class="te-jc-heure">${heure}</span> <b class="te-jc-${camp}">${esc(qui)}</b> — ${esc(quoi)} ${sansCible}
+        ${T.resultText ? `<span class="te-jc-res ${classe}">${esc(T.resultText)}</span>` : ""}</div>
+      ${extras.length ? `<div class="te-jc-extras">${extras.join(" ")}</div>` : ""}
+      ${lignesCibles}</div>`;
+  },
+  construire() {
+    if (JC.el) return JC.el;
+    const el = document.createElement("div");
+    el.id = "te-journal-combat";
+    el.innerHTML = `<header><i class="fa-solid fa-scroll"></i> Journal de combat
+      <a class="te-jc-vider" data-tooltip="Vider l'affichage (le chat n'est pas touché)"><i class="fa-solid fa-broom"></i></a>
+      <a class="te-jc-fermer" data-tooltip="Fermer (Maj+J)"><i class="fa-solid fa-xmark"></i></a></header>
+      <div class="te-jc-liste"></div>`;
+    document.body.appendChild(el);
+    const pos = game.settings.get(MOD, "journalPos") ?? {};
+    Object.assign(el.style, { left: `${pos.left ?? 60}px`, top: `${pos.top ?? Math.max(60, window.innerHeight - 560)}px`, width: `${pos.width ?? 470}px`, height: `${pos.height ?? 380}px` });
+    el.querySelector(".te-jc-fermer").addEventListener("click", () => JC.fermer());
+    el.querySelector(".te-jc-vider").addEventListener("click", () => { el.querySelector(".te-jc-liste").innerHTML = ""; JC.videApres = Date.now(); });
+    // déplacer par l'en-tête
+    const tete = el.querySelector("header");
+    tete.addEventListener("pointerdown", (ev) => {
+      if (ev.target.closest("a")) return;
+      const x0 = ev.clientX - el.offsetLeft, y0 = ev.clientY - el.offsetTop;
+      const bouger = (e) => { el.style.left = `${Math.max(0, e.clientX - x0)}px`; el.style.top = `${Math.max(0, e.clientY - y0)}px`; };
+      const lacher = () => { window.removeEventListener("pointermove", bouger); window.removeEventListener("pointerup", lacher); JC.memoriser(); };
+      window.addEventListener("pointermove", bouger); window.addEventListener("pointerup", lacher);
+    });
+    new ResizeObserver(foundry.utils.debounce(() => JC.memoriser(), 400)).observe(el);
+    JC.el = el; return el;
+  },
+  memoriser() {
+    const el = JC.el; if (!el || el.style.display === "none") return;
+    game.settings.set(MOD, "journalPos", { left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
+  },
+  videApres: 0,
+  remplir() {
+    const liste = JC.construire().querySelector(".te-jc-liste");
+    const msgs = game.messages.contents.filter(m => m.system?.testType && m.timestamp > JC.videApres).slice(-JC.max);
+    liste.innerHTML = msgs.map(m => JC.ligne(m)).filter(Boolean).join("");
+    liste.scrollTop = liste.scrollHeight;
+  },
+  maj(msg) {
+    if (!JC.el || JC.el.style.display === "none" || !msg.system?.testType) return;
+    const liste = JC.el.querySelector(".te-jc-liste");
+    const html = JC.ligne(msg); if (!html) return;
+    const ancien = liste.querySelector(`[data-id="${msg.id}"]`);
+    const bas = liste.scrollHeight - liste.scrollTop - liste.clientHeight < 30;
+    if (ancien) ancien.outerHTML = html; else liste.insertAdjacentHTML("beforeend", html);
+    while (liste.children.length > JC.max) liste.firstElementChild.remove();
+    if (bas || !ancien) liste.scrollTop = liste.scrollHeight;
+  },
+  ouvrir() { JC.construire().style.display = ""; JC.remplir(); },
+  fermer() { if (JC.el) JC.el.style.display = "none"; },
+  basculer() { (JC.el && JC.el.style.display !== "none") ? JC.fermer() : JC.ouvrir(); }
+};
+globalThis.TorgJournalCombat = JC;
+Hooks.on("createChatMessage", (m) => setTimeout(() => JC.maj(m), 50));
+Hooks.on("updateChatMessage", (m) => JC.maj(m));
+Hooks.on("deleteChatMessage", (m) => JC.el?.querySelector(`[data-id="${m.id}"]`)?.remove());
+Hooks.on("updateActor", (a, ch) => { if (foundry.utils.hasProperty(ch, `flags.${MOD}.connu`) && JC.el?.style.display !== "none" && JC.el) JC.remplir(); });
+Hooks.on("updateCombat", (c, ch) => { if (ch.round === 1 && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
+Hooks.on("combatStart", () => { if (game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
