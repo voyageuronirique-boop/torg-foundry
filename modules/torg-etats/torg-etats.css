@@ -286,3 +286,8 @@ li.card .te-poser:hover i { color: #000; }
 .te-diag td:first-child { width: 24px; text-align: center; }
 .te-diag tr.ko b { color: #a8342a; } .te-diag tr.at b { color: #b06d00; }
 .te-diag small { opacity: .8; }
+
+/* §34 Traces de combat : dialogue de flaque */
+.te-flaque-dialogue .form-footer { flex-wrap: wrap; gap: 4px; }
+.te-flaque-dialogue .form-footer button { flex: 1 1 30%; min-width: 120px; }
+.te-flaque-dialogue .te-note { font-size: 0.85em; opacity: 0.8; }
