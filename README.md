@@ -10,6 +10,10 @@ Modules Foundry VTT maison pour une campagne **Torg Eternity** (système Torg Et
 | `torg-scene-bulle` | Masquer la carte pour voir le fond, bulle pour la rappeler |
 | `rappel-sauvegarde` | Rappel de sauvegarde à l'ouverture du monde |
 | `interaction-choix` | Choix Déstabilisé / Vulnérable après une attaque d'interaction |
+| `torg-cascade` | Nouvelles fenêtres décalées en cascade |
+| `torg-glisser-attaque` | Glisser une arme sur un pion pour attaquer ; aura « DÉCONNECTÉ » |
+
+Restent hors du dépôt (contenu des livres dans le dossier du module) : `torg-ecrans-mj`, `torg-livres`, `torg-jour-un`.
 
 ## Installation (une seule fois par module)
 

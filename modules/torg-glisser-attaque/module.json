@@ -1,0 +1,30 @@
+{
+  "id": "torg-glisser-attaque",
+  "title": "Torg – Glisser pour attaquer",
+  "description": "Glissez une arme sur un pion pour attaquer (cible, difficulté, dégâts). Affiche aussi une aura « DÉCONNECTÉ » sur les pions déconnectés.",
+  "version": "1.4.5",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "relationships": {
+    "systems": [
+      {
+        "id": "torgeternity",
+        "type": "system"
+      }
+    ]
+  },
+  "esmodules": [
+    "glisser.js",
+    "deconnecte.js"
+  ],
+  "authors": [
+    {
+      "name": "Jérémy"
+    }
+  ],
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-glisser-attaque/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/torg-glisser-attaque.zip"
+}

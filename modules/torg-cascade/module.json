@@ -1,0 +1,22 @@
+{
+  "id": "torg-cascade",
+  "title": "Torg – Fenêtres en cascade",
+  "description": "Ouvre chaque nouvelle fenêtre (fiche, objet, journal…) décalée de la précédente au lieu de les superposer.",
+  "version": "1.0.1",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14"
+  },
+  "authors": [
+    {
+      "name": "Jérémy"
+    }
+  ],
+  "esmodules": [
+    "scripts/cascade.js"
+  ],
+  "languages": [],
+  "url": "https://github.com/voyageuronirique-boop/torg-foundry",
+  "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-cascade/module.json",
+  "download": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/dist/torg-cascade.zip"
+}
