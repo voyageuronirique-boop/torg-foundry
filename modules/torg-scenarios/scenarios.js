@@ -49,3 +49,17 @@ Hooks.once("ready", async () => {
   if (gms[0]?.id !== game.user.id) return;
   for (const s of SCENARIOS) { try { await installer(s); } catch (e) { console.error(`${MOD} | ${s.nom}`, e); } }
 });
+
+// Réglages : thème des journaux, épingles depuis le texte
+Hooks.once("init", () => {
+  game.settings.register(MOD, "themeJournal", {
+    name: "Thème Torg des journaux", hint: "Fond bleu nuit et or, pages en parchemin, liste de droite assortie (Monk's Enhanced Journal compris).",
+    scope: "client", config: true, type: Boolean, default: true,
+    onChange: (v) => document.body.classList.toggle("te-theme-journal", v)
+  });
+  game.settings.register(MOD, "epingles", {
+    name: "Épingles depuis un texte sélectionné", hint: "MJ : sélectionne un texte dans un journal → bouton « 📌 Épingle » → choisis le type → clique sur la carte.",
+    scope: "client", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", () => document.body.classList.toggle("te-theme-journal", game.settings.get(MOD, "themeJournal")));

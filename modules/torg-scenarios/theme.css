@@ -1,0 +1,60 @@
+/* ===== Thème Torg pour Monk's Enhanced Journal et les journaux (réglage « Thème Torg des journaux ») ===== */
+body.te-theme-journal .monks-enhanced-journal .window-content {
+  background: radial-gradient(ellipse at top, #1d2338 0%, #10131d 70%) !important;
+}
+body.te-theme-journal .monks-enhanced-journal .enhanced-journal-header,
+body.te-theme-journal .monks-enhanced-journal .enhanced-journal-footer {
+  background: linear-gradient(#1a1f31, #121624) !important; color: #e8dcc0;
+  border-color: rgba(212,169,55,.45) !important;
+}
+body.te-theme-journal .monks-enhanced-journal .enhanced-journal-header input,
+body.te-theme-journal .monks-enhanced-journal .enhanced-journal-header button {
+  background: rgba(255,255,255,.06) !important; color: #f3e9d2 !important; border-color: rgba(212,169,55,.35) !important;
+}
+/* Liste de droite (dossiers / entrées) */
+body.te-theme-journal .monks-enhanced-journal .directory-sidebar {
+  background: #10131d !important; border-left: 1px solid rgba(212,169,55,.5) !important; color: #e8dcc0;
+}
+body.te-theme-journal .monks-enhanced-journal .directory li.folder > .folder-header {
+  background: linear-gradient(#232a42, #171c2d) !important; color: #ffd76a !important;
+  border-bottom: 1px solid rgba(212,169,55,.35) !important; text-shadow: none;
+}
+body.te-theme-journal .monks-enhanced-journal .directory li.journalentry {
+  background: transparent !important; color: #e8dcc0 !important; border-bottom: 1px solid rgba(255,255,255,.06) !important;
+}
+body.te-theme-journal .monks-enhanced-journal .directory li.journalentry:hover { background: rgba(212,169,55,.14) !important; }
+/* Fond derrière la page (le gris foncé) */
+body.te-theme-journal .monks-enhanced-journal .content .journal-entry-content {
+  background: radial-gradient(ellipse at 50% 0%, #2a3150 0%, #141826 60%, #0d0f18 100%) !important;
+}
+/* Table des matières de gauche */
+body.te-theme-journal .monks-journal-sheet.sheet.journal-entry .journal-sidebar .toc li.page.active,
+body.te-theme-journal .sheet.journal-entry .toc li.page.active {
+  background: linear-gradient(90deg, rgba(212,169,55,.35), rgba(212,169,55,.05)) !important;
+}
+/* La page elle-même : parchemin, titres dorés, tableaux sombres */
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page,
+body.te-theme-journal .sheet.journal-entry article.journal-entry-page.text {
+  background: #f4ecd8 !important; color: #2a2118;
+  border-radius: 8px; box-shadow: 0 6px 22px rgba(0,0,0,.55); padding: 14px 22px !important; margin: 10px auto;
+}
+body.te-theme-journal article.journal-entry-page h1,
+body.te-theme-journal article.journal-entry-page h2 { color: #6b1d14; border-bottom: 2px solid #c9a24a; }
+body.te-theme-journal article.journal-entry-page h3 { color: #7a5c1e; }
+body.te-theme-journal article.journal-entry-page blockquote {
+  background: rgba(201,162,74,.15); border-left: 4px solid #c9a24a; border-radius: 4px; padding: 6px 12px; font-style: italic;
+}
+body.te-theme-journal article.journal-entry-page table th { background: #1c2236 !important; color: #ffd76a !important; }
+body.te-theme-journal article.journal-entry-page table tr:nth-child(even) td { background: rgba(201,162,74,.10); }
+
+/* Bouton flottant « Épingle » sur le texte sélectionné */
+#te-bouton-epingle {
+  position: fixed; z-index: 10000; display: none; padding: 4px 10px; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(#ffe9a6, #d4a937); color: #1a1a2a; border: 2px solid #1a1a2a; font-weight: bold;
+  box-shadow: 0 2px 8px rgba(0,0,0,.6); font-size: 13px;
+}
+#te-bouton-epingle:hover { box-shadow: 0 0 10px 3px #ffd76a; }
+.te-types-epingle { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0; }
+.te-types-epingle label { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 6px; border: 1px solid rgba(0,0,0,.2); border-radius: 6px; cursor: pointer; }
+.te-types-epingle img { width: 36px; height: 36px; border: none; }
+.te-types-epingle input:checked + img { filter: drop-shadow(0 0 6px #d4a937); }
