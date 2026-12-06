@@ -2356,18 +2356,26 @@ async function quartDeTour(td, sens) {
 /* Rotation automatique de Foundry pendant un déplacement (le jeton « regarde » où il va) :
    pour un jeton rectangulaire, on la convertit en quart de tour pour que l'emprise suive. */
 const enAttenteOrient = new Map();
-Hooks.on("updateToken", (td, ch, options, userId) => {
-  if (userId !== game.user.id || options?.teOrient || !("rotation" in ch)) return;
+function estRect(td) {
   const f = td.getFlag(MOD, "orient");
-  const rect = f ? (f.w0 ?? td.width) !== (f.h0 ?? td.height) : td.width !== td.height;
-  if (!rect || ch.rotation === 0 && !f) return;
+  return f ? (f.w0 ?? td.width) !== (f.h0 ?? td.height) : td.width !== td.height;
+}
+function planifierOrient(td) {
   clearTimeout(enAttenteOrient.get(td.id));
   enAttenteOrient.set(td.id, setTimeout(async () => {
-    try { await td.movement?.finished; } catch (e) {}
+    // attendre que l'animation de déplacement soit finie
+    for (let i = 0; i < 40 && td.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
     const r = td.rotation ?? 0;
+    if (!r) return;   // déjà orienté (rotation remise à 0 par le module)
     // Foundry : rotation 0 = regarde vers le bas ; nos images regardent vers le haut (+180°)
     try { await orienter(td, r - 180); } catch (e) { console.warn("Torg-MJ | orientation", e); }
-  }, 150));
+  }, 350));
+}
+Hooks.on("updateToken", (td, ch, options, userId) => {
+  if (userId !== game.user.id || options?.teOrient) return;
+  if (!("rotation" in ch || "x" in ch || "y" in ch)) return;
+  if (!estRect(td)) return;
+  planifierOrient(td);
 });
 
 /* ===== 33 ter. Jeton écrasé par un véhicule : marque de pneu ou de sabots sur le jeton =====
@@ -2379,20 +2387,28 @@ function vehiculeDessus(tok) {
   return canvas.tokens.placeables.find(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden
     && (v.document.elevation ?? 0) <= el + 0.01 && (v.document.elevation ?? 0) >= el - 0.01 && v.bounds?.contains(c.x, c.y)) ?? null;
 }
-async function marqueEcrase(tok) {
+const TEX_ECRASE = {};
+Hooks.once("canvasReady", async () => {
+  for (const k of ["roues", "sabots"]) try { TEX_ECRASE[k] = await foundry.canvas.loadTexture(`modules/${MOD}/icones/ecrase-${k}.svg`); } catch (e) {}
+});
+function marqueEcrase(tok) {
+  if (!tok || tok.destroyed) return;
   const v = vehiculeDessus(tok);
   const voulu = v ? (BETES.test(v.document.actor?.name ?? "") ? "sabots" : "roues") : null;
   let sp = tok._teEcrase;
+  if (sp && (sp.destroyed || sp.parent !== tok)) { tok._teEcrase = sp = null; }
   if (!voulu) { if (sp) { sp.destroy(); tok._teEcrase = null; } return; }
-  if (sp && sp._teType === voulu && !sp.destroyed) return;
+  if (sp && sp._teType === voulu) { sp.width = tok.w; sp.height = tok.h; return; }
   if (sp) sp.destroy();
-  const tex = await foundry.canvas.loadTexture(`modules/${MOD}/icones/ecrase-${voulu}.svg`);
-  if (!tex || tok.destroyed) return;
+  const tex = TEX_ECRASE[voulu]; if (!tex) return;
   sp = new PIXI.Sprite(tex);
-  sp._teType = voulu;
-  sp.width = tok.w; sp.height = tok.h; sp.alpha = 0.9; sp.eventMode = "none";
+  sp._teType = voulu; sp.width = tok.w; sp.height = tok.h; sp.alpha = 0.9; sp.eventMode = "none";
   tok.addChild(sp); tok._teEcrase = sp;
 }
+function verifierEcrasements() { if (canvas?.ready) for (const o of canvas.tokens.placeables) if (o.document.actor?.type !== "vehicle") marqueEcrase(o); }
+const verifierEcrasementsPlus = foundry.utils.debounce(verifierEcrasements, 120);
+Hooks.on("updateToken", () => verifierEcrasementsPlus());
+Hooks.on("deleteToken", () => verifierEcrasementsPlus());
 Hooks.on("refreshToken", (tok, flags) => {
   try {
     if (tok.document.actor?.type === "vehicle") {
