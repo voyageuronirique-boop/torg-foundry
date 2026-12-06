@@ -2,18 +2,37 @@
 // Glisser dedans : page ou journal, menace/acteur, scène, son de playlist, macro, épingle (via le bouton 📌), image.
 // Clic : ouvrir / montrer / lancer. Clic droit : retirer. MJ seul.
 const MODB = "torg-scenarios";
-const NB = 20;
+const NB = 20, PAGES = 5; // 5 pages de 20 = 100 raccourcis par scène
+const pageCourante = {}; // par scène, propre à ce client
+const CAT = {
+  narration: { label: "Narration", couleur: "#d4a937" }, indice: { label: "Indice", couleur: "#2e9d6b" },
+  menace: { label: "Menace", couleur: "#c0392b" }, carte: { label: "Carte / scène", couleur: "#3fae4a" },
+  son: { label: "Son", couleur: "#3a7bd5" }, image: { label: "Image", couleur: "#9b59b6" },
+  perso: { label: "Personnage / objet", couleur: "#e67e22" }, macro: { label: "Macro", couleur: "#8c8c8c" }
+};
+function categorie(e) {
+  if (e.cat && CAT[e.cat]) return e.cat;
+  if (e.type === "Scene") return "carte";
+  if (e.type === "PlaylistSound" || e.type === "Playlist") return "son";
+  if (e.type === "Image" || e.type === "Tile") return "image";
+  if (e.type === "Macro") return "macro";
+  if (e.type === "Actor") return e.menace ? "menace" : "perso";
+  if (e.type === "Item") return "perso";
+  return "narration";
+}
 const ICONES = { JournalEntryPage: "📖", JournalEntry: "📖", Actor: "💀", Scene: "🗺️", PlaylistSound: "🔊", Playlist: "🎵", Macro: "⚡", Note: "📌", Item: "🎒" };
 
 function cases(scene) { const c = scene?.getFlag(MODB, "barre"); return Array.isArray(c) ? [...c] : []; }
-async function enregistrer(scene, c) { await scene.setFlag(MODB, "barre", c.slice(0, NB)); }
+async function enregistrer(scene, c) { await scene.setFlag(MODB, "barre", c.slice(0, NB * PAGES)); }
 
 export async function ajouterABarre(entree, scene = canvas?.scene) {
   if (!scene) return ui.notifications.warn("Aucune scène affichée.");
   const c = cases(scene);
-  let i = c.findIndex(x => !x);
-  if (i < 0) i = c.length;
-  if (i >= NB) return ui.notifications.warn("La barre MJ de cette scène est pleine (20 cases).");
+  const debut = (pageCourante[scene.id] ?? 0) * NB;
+  let i = -1;
+  for (let k = 0; k < NB * PAGES; k++) { const j = (debut + k) % (NB * PAGES); if (!c[j]) { i = j; break; } }
+  if (i < 0) return ui.notifications.warn("La barre MJ de cette scène est pleine (100 cases).");
+  pageCourante[scene.id] = Math.floor(i / NB);
   c[i] = entree;
   await enregistrer(scene, c);
   dessiner();
@@ -34,35 +53,55 @@ async function actionCase(e) {
       case "Playlist": if (doc) doc.playing ? doc.stopAll() : doc.playAll(); break;
       case "Macro": doc?.execute(); break;
       case "Item": doc?.sheet.render(true); break;
+      case "Image": case "Tile":
       default: if (e.img) new (foundry.applications?.apps?.ImagePopout ?? globalThis.ImagePopout)({ src: e.img, window: { title: e.label } }).render({ force: true });
     }
   } catch (err) { console.warn(MODB, err); ui.notifications.warn("Raccourci introuvable (supprimé ?) : clic droit pour le retirer."); }
 }
+const nomFichier = (p) => p ? decodeURIComponent(String(p).split("/").pop()) : "";
 async function depuisDrop(data) {
   if (!data?.type) return null;
+  // Image glissée depuis l'explorateur de fichiers ou une tuile : on la reconnaît et on l'affiche
+  const src = data.texture?.src ?? data.src ?? data.path ?? null;
+  if (!data.uuid && src && /\.(webp|png|jpe?g|gif|svg|avif)$/i.test(src)) return { type: "Image", label: nomFichier(src), img: src, fichier: nomFichier(src) };
   const doc = data.uuid ? await fromUuid(data.uuid) : null;
-  if (!doc && data.type !== "Image") return null;
-  const img = doc?.img ?? doc?.thumb ?? doc?.texture?.src ?? doc?.src ?? null;
-  return { type: data.type, uuid: data.uuid, label: doc?.name ?? doc?.text ?? data.type, img: (img && !/\.(mp3|ogg|wav|webm)$/i.test(img)) ? img : null };
+  if (!doc) return null;
+  const img = doc.img ?? doc.thumb ?? doc.texture?.src ?? doc.src ?? null;
+  const son = doc.path ?? doc.sounds?.contents?.[0]?.path ?? null;
+  return {
+    type: data.type, uuid: data.uuid, label: doc.name ?? doc.text ?? data.type,
+    img: (img && !/\.(mp3|ogg|wav|webm|flac|m4a)$/i.test(img) && !/icons\/svg\/(sound|book)/.test(img)) ? img : null,
+    fichier: nomFichier(data.type.startsWith("Playlist") ? son : img),
+    menace: doc.documentName === "Actor" && doc.type === "threat"
+  };
 }
 export function dessiner() {
   document.getElementById("te-barre-mj")?.remove();
   if (!game.user.isGM || !game.settings.get(MODB, "barreMJ") || !canvas?.scene) return;
   const scene = canvas.scene, c = cases(scene);
+  const page = pageCourante[scene.id] ?? 0;
   const barre = document.createElement("div");
   barre.id = "te-barre-mj";
-  barre.innerHTML = `<span class="tbm-titre" data-tooltip="Raccourcis MJ de la scène « ${scene.name} » : glisse ici pages, menaces, scènes, sons, macros">MJ</span>`;
-  for (let i = 0; i < NB; i++) {
+  const nav = document.createElement("div");
+  nav.className = "tbm-nav";
+  nav.innerHTML = `<a class="tbm-fl" data-d="-1" data-tooltip="Page précédente">▲</a><span class="tbm-num" data-tooltip="Raccourcis MJ de la scène « ${scene.name} » (page ${page + 1}/${PAGES})">MJ${page + 1}</span><a class="tbm-fl" data-d="1" data-tooltip="Page suivante">▼</a>`;
+  nav.querySelectorAll(".tbm-fl").forEach(f => f.addEventListener("click", () => { pageCourante[scene.id] = (page + Number(f.dataset.d) + PAGES) % PAGES; dessiner(); }));
+  barre.appendChild(nav);
+  for (let n = 0; n < NB; n++) {
+    const i = page * NB + n;
     const e = c[i];
     const d = document.createElement("div");
     d.className = "tbm-case" + (e ? "" : " vide");
     if (e) {
-      if (e.img) d.style.backgroundImage = `url("${e.img}")`; else d.textContent = ICONES[e.type] ?? "•";
-      if (e.img) d.innerHTML = `<span class="tbm-type">${ICONES[e.type] ?? ""}</span>`;
-      d.dataset.tooltip = `${e.label} · clic : ouvrir · clic droit : retirer`;
+      const cat = CAT[categorie(e)];
+      d.style.borderColor = cat.couleur;
+      d.style.boxShadow = `inset 0 0 0 2px ${cat.couleur}`;
+      if (e.img) { d.style.backgroundImage = `url("${e.img}")`; d.innerHTML = `<span class="tbm-type" style="background:${cat.couleur}">${ICONES[e.type] ?? ""}</span>`; }
+      else { d.textContent = String(e.label).match(/^\p{Extended_Pictographic}/u)?.[0] ?? ICONES[e.type] ?? "•"; d.style.background = `${cat.couleur}33`; }
+      d.dataset.tooltip = `<b>${cat.label}</b> — ${e.label}${e.fichier && e.fichier !== e.label ? `<br><small>${e.fichier}</small>` : ""}<br><small>clic : ouvrir · clic droit : retirer</small>`;
       d.addEventListener("click", () => actionCase(e));
       d.addEventListener("contextmenu", async (ev) => { ev.preventDefault(); const cc = cases(scene); cc[i] = null; await enregistrer(scene, cc); dessiner(); });
-    } else d.dataset.tooltip = "Case libre : glisse un journal, une menace, une scène, un son, une macro…";
+    } else d.dataset.tooltip = "Case libre : glisse un journal, une menace, une scène, un son, une image, une macro…";
     d.addEventListener("dragover", (ev) => { ev.preventDefault(); d.classList.add("survol"); });
     d.addEventListener("dragleave", () => d.classList.remove("survol"));
     d.addEventListener("drop", async (ev) => {

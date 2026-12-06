@@ -76,7 +76,7 @@ async function creerEpingle({ entry, page, texte }) {
   if (!res || typeof res !== "object") return;
   if (res.barre) {
     const ico = { narration: "📖", musique: "🔊", menace: "💀", indice: "👁" }[res.type];
-    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null });
+    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, cat: { narration: "narration", musique: "son", menace: "menace", indice: "indice" }[res.type], fichier: `${entry.name}${page ? " › " + page.name : ""}` });
   }
   ui.notifications.info("Clique sur la carte à l'endroit de l'épingle (Échap pour annuler).");
   const pos = await attendreClicCarte();

@@ -78,4 +78,8 @@ body.te-theme-journal article.journal-entry-page table tr:nth-child(even) td { b
 #te-barre-mj .tbm-case.survol { outline: 2px solid #ffd76a; opacity: 1; }
 #te-barre-mj .tbm-case:not(.vide):hover { box-shadow: 0 0 8px 2px #ffd76a; }
 #te-barre-mj .tbm-case .tbm-type { position: absolute; right: -3px; bottom: -3px; font-size: 9px; background: #10131d; border-radius: 50%; padding: 1px 2px; }
-#te-barre-mj .tbm-titre { color: #ffd76a; font-size: 10px; writing-mode: vertical-rl; transform: rotate(180deg); opacity: .8; margin-right: 2px; }
+#te-barre-mj .tbm-nav { display: flex; flex-direction: column; align-items: center; justify-content: center; margin-right: 3px; color: #ffd76a; line-height: 1; }
+#te-barre-mj .tbm-fl { font-size: 8px; cursor: pointer; opacity: .8; padding: 0 3px; }
+#te-barre-mj .tbm-fl:hover { opacity: 1; text-shadow: 0 0 4px #ffd76a; }
+#te-barre-mj .tbm-num { font-size: 10px; font-weight: bold; margin: 1px 0; }
+#te-barre-mj .tbm-case { border-width: 1px; border-style: solid; }
