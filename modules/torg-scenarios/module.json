@@ -2,7 +2,7 @@
   "id": "torg-scenarios",
   "title": "Torg Scénarios – journaux de MJ",
   "description": "Journaux de scénario créés et mis à jour tout seuls, thème Torg pour les journaux (Monk's Enhanced Journal compris), épingles créées depuis un texte sélectionné.",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "authors": [
     {
       "name": "Jérémy"
@@ -13,6 +13,7 @@
     "verified": "14"
   },
   "esmodules": [
+    "lecteur.js",
     "barre-mj.js",
     "epingles.js",
     "scenarios.js"

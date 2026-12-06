@@ -102,3 +102,28 @@ body.te-theme-journal .monks-enhanced-journal article.journal-entry-page :is(h1,
 body.te-theme-journal .monks-enhanced-journal article.journal-entry-page h3 { color: #5a4416 !important; }
 body.te-theme-journal .monks-enhanced-journal article.journal-entry-page th { color: #ffd76a !important; }
 body.te-theme-journal .monks-enhanced-journal article.journal-entry-page a { color: #7a3d00 !important; }
+
+/* Titres sur bandeau sombre du système (h2) : or clair, lisible */
+body.te-theme-journal article.journal-entry-page h2, body.te-theme-journal .tl-corps h2 { color: #ffe9a6 !important; text-shadow: 0 1px 3px #000, 0 0 2px #000 !important; }
+body.te-theme-journal .monks-enhanced-journal article.journal-entry-page :is(h1, h2) { color: #ffe9a6 !important; text-shadow: 0 1px 3px #000 !important; }
+
+/* ===== Lecteur : sommaire, page, extrait ===== */
+.te-lecteur .window-content { background: radial-gradient(ellipse at top, #1d2338, #10131d) !important; color: #f6eedb; }
+.te-lecteur .tl-nav { position: sticky; top: 0; z-index: 2; display: flex; gap: 10px; align-items: center; justify-content: center;
+  background: #161a28; border: 1px solid rgba(212,169,55,.5); border-radius: 6px; padding: 4px 8px; margin-bottom: 6px; color: #ffd76a; font-weight: bold; }
+.te-lecteur .tl-nav a { cursor: pointer; padding: 0 6px; color: #ffd76a; } .te-lecteur .tl-nav a:hover { text-shadow: 0 0 6px #ffd76a; }
+.te-lecteur .tl-titre { color: #ffd76a; border-bottom: 2px solid #c9a24a; margin: 4px 0 8px; font-size: 1.6em; }
+.te-lecteur .tl-corps { background: #f4ecd8; color: #2a2118; border-radius: 8px; padding: 12px 18px; box-shadow: 0 4px 16px rgba(0,0,0,.5); }
+.te-lecteur .tl-corps :is(p, li, td, span) { color: #2a2118; }
+.te-lecteur .tl-corps blockquote { background: rgba(201,162,74,.18); border-left: 4px solid #c9a24a; padding: 6px 12px; font-style: italic; }
+.te-lecteur .tl-corps h2 { background: #1c2236; border-radius: 4px; padding: 2px 8px; }
+.te-lecteur .tl-corps h3 { color: #5a4416; }
+.te-lecteur .tl-corps table th { background: #1c2236; color: #ffd76a; }
+.te-lecteur-sommaire .tl-liste { list-style: none; margin: 0; padding: 0; }
+.te-lecteur-sommaire .tl-liste li { padding: 6px 8px; border-bottom: 1px solid rgba(255,255,255,.08); cursor: pointer; color: #f6eedb; display: flex; gap: 8px; }
+.te-lecteur-sommaire .tl-liste li:hover { background: rgba(212,169,55,.14); }
+.te-lecteur-sommaire .tl-liste li.actif { background: linear-gradient(90deg, rgba(212,169,55,.4), rgba(212,169,55,.05)); color: #fff7dd; }
+.te-lecteur-sommaire .tl-num { color: #ffd76a; font-weight: bold; min-width: 1.6em; text-align: right; }
+.te-lecteur-sommaire .tl-pied { font-size: .8em; opacity: .7; text-align: center; }
+.te-lecteur-extrait .tl-actions { display: flex; gap: 6px; margin-top: 8px; }
+.te-narration-chat { background: #f4ecd8; color: #2a2118; border-left: 4px solid #c9a24a; padding: 6px 10px; font-style: italic; border-radius: 4px; }

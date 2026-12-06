@@ -1,6 +1,7 @@
 // Torg Scénarios — épingles de scénario : sélectionner un texte dans un journal → « 📌 Épingle » → clic sur la carte.
 // L'épingle (note de carte native de Foundry) ouvre la page du journal. Type stocké dans un flag : icône et couleur automatiques.
 import { ajouterABarre } from "./barre-mj.js";
+import { ouvrirExtrait } from "./lecteur.js";
 const MODE = "torg-scenarios";
 export const TYPES_EPINGLE = {
   narration: { label: "Narration", icon: "icons/svg/book.svg", tint: "#d4a937" },
@@ -46,7 +47,8 @@ document.addEventListener("mouseup", (ev) => {
     if (!noeud?.closest?.(".journal-entry-page, .journal-entry-content, .monks-enhanced-journal, .sheet.journal-entry")) { b.style.display = "none"; return; }
     const cible = pageDepuis(noeud);
     if (!cible) { b.style.display = "none"; return; }
-    selection = { ...cible, texte: texte.replace(/\s+/g, " ").slice(0, 80) };
+    const frag = document.createElement("div"); frag.appendChild(sel.getRangeAt(0).cloneContents());
+    selection = { ...cible, texte: texte.replace(/\s+/g, " ").slice(0, 80), html: frag.innerHTML };
     const r = sel.getRangeAt(0).getBoundingClientRect();
     b.style.left = `${Math.min(window.innerWidth - 120, r.right + 6)}px`;
     b.style.top = `${Math.max(4, r.top - 34)}px`;
@@ -54,7 +56,7 @@ document.addEventListener("mouseup", (ev) => {
   }, 10);
 });
 
-async function creerEpingle({ entry, page, texte }) {
+async function creerEpingle({ entry, page, texte, html }) {
   if (!canvas?.scene) return ui.notifications.warn("Ouvre d'abord la scène où placer l'épingle.");
   const D = foundry.applications.api.DialogV2;
   const choixTypes = Object.entries(TYPES_EPINGLE).map(([k, t], i) =>
@@ -76,7 +78,7 @@ async function creerEpingle({ entry, page, texte }) {
   if (!res || typeof res !== "object") return;
   if (res.barre) {
     const ico = { narration: "📖", musique: "🔊", menace: "💀", indice: "👁" }[res.type];
-    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, cat: { narration: "narration", musique: "son", menace: "menace", indice: "indice" }[res.type], fichier: `${entry.name}${page ? " › " + page.name : ""}` });
+    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, extrait: html, cat: { narration: "narration", musique: "son", menace: "menace", indice: "indice" }[res.type], fichier: `${entry.name}${page ? " › " + page.name : ""}` });
   }
   ui.notifications.info("Clique sur la carte à l'endroit de l'épingle (Échap pour annuler).");
   const pos = await attendreClicCarte();
@@ -85,7 +87,7 @@ async function creerEpingle({ entry, page, texte }) {
   const [note] = await canvas.scene.createEmbeddedDocuments("Note", [{
     entryId: entry.id, pageId: page?.id ?? null, x: Math.round(pos.x), y: Math.round(pos.y),
     text: res.texte, texture: { src: t.icon, tint: t.tint }, iconSize: 40, fontSize: 24,
-    global: false, flags: { [MODE]: { type: res.type } }
+    global: false, flags: { [MODE]: { type: res.type, extrait: html } }
   }]);
   try { canvas.notes?.activate(); } catch (e) {}
   ui.notifications.info(`Épingle « ${res.texte} » placée (${t.label}).`);

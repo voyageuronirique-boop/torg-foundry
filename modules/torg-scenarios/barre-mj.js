@@ -39,11 +39,12 @@ export async function ajouterABarre(entree, scene = canvas?.scene) {
 }
 async function actionCase(e) {
   try {
+    if (e.extrait && globalThis.TorgLecteur) return globalThis.TorgLecteur.ouvrirExtrait({ titre: e.label, html: e.extrait, uuid: e.uuid });
     const doc = e.uuid ? await fromUuid(e.uuid) : null;
     switch (e.type) {
       case "Note": { const n = doc; if (n?.entry) n.entry.sheet.render(true, { pageId: n.pageId }); if (n) canvas.animatePan({ x: n.x, y: n.y }); break; }
-      case "JournalEntryPage": doc?.parent?.sheet.render(true, { pageId: doc.id }); break;
-      case "JournalEntry": doc?.sheet.render(true); break;
+      case "JournalEntryPage": globalThis.TorgLecteur ? globalThis.TorgLecteur.ouvrirLecteur(doc.parent, doc) : doc?.parent?.sheet.render(true, { pageId: doc.id }); break;
+      case "JournalEntry": globalThis.TorgLecteur ? globalThis.TorgLecteur.ouvrirLecteur(doc) : doc?.sheet.render(true); break;
       case "Actor":
         if (doc?.type === "threat" && globalThis.TorgCarteMenace) globalThis.TorgCarteMenace(doc);
         else doc?.sheet.render(true);
