@@ -2244,33 +2244,48 @@ Hooks.once("init", () => {
 // Pour la barre MJ de la scène (torg-scenarios) : ouvrir la carte de menace d'un acteur
 globalThis.TorgCarteMenace = (a) => { if (a?.type === "threat") afficherCarteMenace(donneesCarte(a)); else a?.sheet?.render(true); };
 
-/* ===== 33. Ctrl + molette : agrandir / réduire les jetons sélectionnés (Maj + molette tourne toujours) =====
-   Change la taille du jeton en cases (largeur et hauteur ensemble, par pas d'une demi-case). */
+/* ===== 33. Molette sur les jetons sélectionnés =====
+   Ctrl + molette : agrandir / réduire (par demi-case, proportions gardées).
+   Maj + molette : tourner de 45° (60° sur hexagones) ; Ctrl + Maj + molette : tourner de 15°.
+   Le module gère lui-même la rotation pour qu'elle marche toujours, même si Foundry change ses raccourcis. */
 Hooks.once("init", () => {
   game.settings.register(MOD, "ctrlMoletteTaille", {
-    name: "Ctrl + molette : taille des jetons",
-    hint: "Avec un ou plusieurs jetons sélectionnés, Ctrl + molette les agrandit ou les réduit (par demi-case, proportions gardées). Maj + molette les fait toujours tourner.",
+    name: "Molette : taille et rotation des jetons",
+    hint: "Jetons sélectionnés : Ctrl + molette = agrandir/réduire ; Maj + molette = tourner (45°) ; Ctrl + Maj + molette = tourner finement (15°).",
     scope: "client", config: true, type: Boolean, default: true
   });
 });
 Hooks.once("ready", () => {
   let enCours = false;
   window.addEventListener("wheel", async (ev) => {
-    if (!ev.ctrlKey || ev.shiftKey || !game.settings.get(MOD, "ctrlMoletteTaille")) return;
+    if (!(ev.ctrlKey || ev.shiftKey) || !game.settings.get(MOD, "ctrlMoletteTaille")) return;
     if (!canvas?.ready || !(ev.target instanceof HTMLCanvasElement)) return;
+    if (canvas.activeLayer !== canvas.tokens) return;
     const jetons = canvas.tokens?.controlled?.filter(t => t.document.isOwner) ?? [];
     if (!jetons.length) return;
+    const delta = ev.deltaY || ev.deltaX;   // Maj + molette = défilement horizontal sous Windows
+    if (!delta) return;
     ev.preventDefault(); ev.stopImmediatePropagation();
     if (enCours) return;
     enCours = true;
-    const pas = ev.deltaY < 0 ? 0.5 : -0.5;
+    const sens = delta < 0 ? 1 : -1;
     try {
-      await canvas.scene.updateEmbeddedDocuments("Token", jetons.map(t => {
-        const w = t.document.width, h = t.document.height, r = h / w;
-        const nw = Math.min(20, Math.max(0.5, Math.round((w + pas) * 2) / 2));
-        return { _id: t.id, width: nw, height: Math.max(0.5, Math.round(nw * r * 2) / 2) };
-      }));
-    } finally { setTimeout(() => (enCours = false), 80); }
+      if (ev.shiftKey) {
+        const pas = ev.ctrlKey ? 15 : (canvas.grid.isHexagonal ? 60 : 45);
+        await canvas.scene.updateEmbeddedDocuments("Token", jetons.map(t => {
+          const r = Math.round((t.document.rotation ?? 0) / pas) * pas;
+          return { _id: t.id, rotation: ((r - sens * pas) % 360 + 360) % 360 };
+        }));
+      } else {
+        const p = 0.5 * sens;
+        await canvas.scene.updateEmbeddedDocuments("Token", jetons.map(t => {
+          const w = t.document.width, h = t.document.height, r = h / w;
+          const nw = Math.min(20, Math.max(0.5, Math.round((w + p) * 2) / 2));
+          return { _id: t.id, width: nw, height: Math.max(0.5, Math.round(nw * r * 2) / 2) };
+        }));
+      }
+    } catch (e) { console.warn("Torg-MJ | molette :", e); }
+    finally { setTimeout(() => (enCours = false), 80); }
   }, { capture: true, passive: false });
 });
 
