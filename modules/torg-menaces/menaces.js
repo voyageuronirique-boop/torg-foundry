@@ -841,3 +841,122 @@ Hooks.once("ready", () => {
   if (!estResponsable()) return;
   setTimeout(() => completerCompendiums(), 12000);
 });
+
+
+/* ---------------- Véhicules et montures ----------------
+   Données privées : torg-donnees/vehicules/vehicules.json (véhicules du livre de base, tailles de jeton, montures).
+   Images : déposer « <nom-du-vehicule>.webp » (et « <nom>-vol.webp » pour une version en vol) dans torg-donnees/vehicules.
+   À chaque démarrage (MJ) : ajoute les véhicules manquants au compendium des véhicules, range les bêtes dans
+   « <cosm> – Montures », pose image + taille de jeton sur les fiches encore à l'image par défaut. Rien n'est écrasé à la main. */
+const VEH_DEFAUT = /systems\/torgeternity\/images\/characters\/vehicle|mystery-man|icons\/svg/i;
+const slugVeh = (n) => String(n ?? "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+const LIB_CAT = { air: "Véhicules aériens", land: "Véhicules terrestres", water: "Véhicules aquatiques" };
+
+async function imagesVehicules() {
+  const map = new Map();
+  try {
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    const r = await FP.browse("data", "torg-donnees/vehicules");
+    for (const f of r.files ?? []) if (IMAGE.test(f)) map.set(slugVeh(nomFichier(f)), f);
+  } catch (e) {}
+  return map;
+}
+function majImageVehicule(a, data, imgs) {
+  const slug = slugVeh(a.name), src = imgs.get(slug), vol = imgs.get(`${slug}-vol`);
+  const taille = data.tailles?.[a.name];
+  const auto = a.getFlag(MOD, "imgAuto");
+  const maj = {};
+  if (src && (VEH_DEFAUT.test(a.img ?? "") || auto === a.img) && a.img !== src) {
+    Object.assign(maj, { img: src, "prototypeToken.texture.src": src, [`flags.${MOD}.imgAuto`]: src });
+  }
+  if (vol && a.getFlag(MOD, "imgVol") !== vol) maj[`flags.${MOD}.imgVol`] = vol;
+  if (taille && !a.getFlag(MOD, "tailleFaite") && a.prototypeToken?.width === 1 && a.prototypeToken?.height === 1) {
+    Object.assign(maj, { "prototypeToken.width": taille[0], "prototypeToken.height": taille[1], "prototypeToken.lockRotation": false, [`flags.${MOD}.tailleFaite`]: true });
+  }
+  return Object.keys(maj).length ? maj : null;
+}
+async function gererVehicules() {
+  let data;
+  try { data = await chargerDonnee(["torg-donnees/vehicules/vehicules.json"]); } catch (e) { return; }
+  const imgs = await imagesVehicules();
+  const pack = game.packs.find(p => p.documentName === "Actor" && p.metadata?.name === "torg-vehicules-fr")
+    ?? game.packs.find(p => p.documentName === "Actor" && p.metadata?.packageType === "world" && /v[ée]hicule/i.test(p.title));
+  // Acteurs du monde
+  for (const a of game.actors.filter(x => x.type === "vehicle")) {
+    const maj = majImageVehicule(a, data, imgs);
+    if (maj) try { await a.update(maj); } catch (e) {}
+  }
+  if (!pack) return;
+  const verrou = pack.locked;
+  let crees = 0, ranges = 0, images = 0;
+  try {
+    if (verrou) await pack.configure({ locked: false });
+    const dossiers = new Map(pack.folders.map(f => [f.name, f]));
+    const dossier = async (nom) => {
+      if (dossiers.has(nom)) return dossiers.get(nom);
+      const f = await Folder.create({ name: nom, type: "Actor", sorting: "a" }, { pack: pack.collection });
+      dossiers.set(nom, f); return f;
+    };
+    let docs = await pack.getDocuments();
+    const noms = new Set(docs.map(d => d.name));
+    // 1) véhicules manquants
+    const aCreer = [];
+    for (const t of data.nouveaux ?? []) {
+      if (noms.has(t.nom)) continue;
+      const f = await dossier(`${t.cosm} – ${LIB_CAT[t.cat] ?? "Véhicules"}`);
+      aCreer.push({
+        name: t.nom, type: "vehicle", folder: f.id,
+        system: { type: t.cat, axioms: { magic: 0, social: 0, spirit: 0, tech: t.tech }, topSpeed: { kph: t.kph }, passengers: t.passagers,
+          maneuver: t.ma, wounds: { value: 0, max: t.bles }, toughness: t.res, armor: t.armure, price: { dollars: String(t.prix) },
+          details: { sizeBonus: t.taille }, description: `<p><strong>${t.cosm}</strong> — Tech ${t.tech}.</p><p><em>Source : ${t.source}.</em></p>` },
+        flags: { [MOD]: { vehicule: true } }
+      });
+    }
+    if (aCreer.length) { await Actor.createDocuments(aCreer, { pack: pack.collection }); crees = aCreer.length; docs = await pack.getDocuments(); }
+    // 2) bêtes -> « <cosm> – Montures »
+    const montures = new Set(data.montures ?? []);
+    for (const d of docs) {
+      if (!montures.has(d.name)) continue;
+      const actuel = d.folder?.name ?? "";
+      if (/Montures/.test(actuel)) continue;
+      const cosm = actuel.split(" – ")[0] || "Divers";
+      const f = await dossier(`${cosm} – Montures`);
+      try { await d.update({ folder: f.id }); ranges++; } catch (e) {}
+    }
+    // 3) images et tailles de jeton
+    for (const d of docs) {
+      const maj = majImageVehicule(d, data, imgs);
+      if (maj) try { await d.update(maj); images++; } catch (e) {}
+    }
+    if (crees || ranges || images) console.log(`${MOD} | véhicules : ${crees} ajouté(s), ${ranges} monture(s) rangée(s), ${images} fiche(s) mise(s) à jour`);
+    if (crees) ui.notifications.info(`Compendium des véhicules : ${crees} véhicule(s) du livre de base ajouté(s).`);
+  } catch (e) { console.warn(`${MOD} | véhicules`, e); }
+  finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+}
+Hooks.once("ready", () => {
+  if (!estResponsable()) return;
+  setTimeout(() => gererVehicules(), 15000);
+});
+globalThis.TorgVehicules = { mettreAJour: gererVehicules };
+
+/* Bouton du HUD : « Envol / Au sol » pour les montures et véhicules qui ont une image « -vol » (drake…) */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  const td = hud.object?.document; const a = td?.actor;
+  const vol = a?.getFlag(MOD, "imgVol") ?? game.actors.get(a?.id)?.getFlag(MOD, "imgVol");
+  if (!vol || !td.isOwner) return;
+  const el = html instanceof HTMLElement ? html : html?.[0];
+  const col = el?.querySelector(".col.left");
+  if (!col || col.querySelector('[data-action="tm-vol"]')) return;
+  const enVol = td.texture.src === vol;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "control-icon"; b.dataset.action = "tm-vol";
+  b.dataset.tooltip = enVol ? "Atterrir (image au sol)" : "Prendre son envol (image en vol)";
+  b.innerHTML = `<i class="fa-solid ${enVol ? "fa-arrow-down" : "fa-dove"}"></i>`;
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const sol = a.prototypeToken?.texture?.src ?? a.img;
+    await td.update({ "texture.src": enVol ? sol : vol });
+    hud.close?.();
+  });
+  col.appendChild(b);
+});

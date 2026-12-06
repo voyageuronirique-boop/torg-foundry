@@ -2,7 +2,7 @@
   "id": "torg-menaces",
   "title": "Torg Menaces – objets, axiomes et illustrations",
   "description": "Fond des cartes de menace, illustrations des objets, et cosm / indice Tech / traits de rafale des objets complétés d'après le livre de base.",
-  "version": "1.13.0",
+  "version": "1.14.0",
   "compatibility": {
     "minimum": "13",
     "verified": "14"
