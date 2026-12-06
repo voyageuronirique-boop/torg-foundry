@@ -3040,3 +3040,65 @@ Hooks.on("deleteChatMessage", (m) => JC.el?.querySelector(`[data-id="${m.id}"]`)
 Hooks.on("updateActor", (a, ch) => { if (foundry.utils.hasProperty(ch, `flags.${MOD}.connu`) && JC.el?.style.display !== "none" && JC.el) JC.remplir(); });
 Hooks.on("updateCombat", (c, ch) => { if (ch.round === 1 && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
 Hooks.on("combatStart", () => { if (game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
+
+/* ===== 39. Barre de nettoyage du MJ (en haut à gauche de la carte) =====
+   🧽 taches (traces de combat) · 💀 corps (menaces mortes ou vaincues) · 🧹 tout nettoyer.
+   Clic = scène affichée ; Maj + clic = toutes les scènes. */
+function corpsDe(scene) {
+  return scene.tokens.filter(td => {
+    const a = td.actor; if (!a || a.type === "stormknight") return false;
+    const vaincu = game.combats.some(c => c.combatants.some(cb => cb.tokenId === td.id && cb.sceneId === scene.id && cb.defeated));
+    return a.statuses?.has?.("dead") || vaincu;
+  });
+}
+async function nettoyer(quoi, partout) {
+  const scenes = partout ? [...game.scenes] : (canvas?.scene ? [canvas.scene] : []);
+  let nT = 0, nC = 0;
+  for (const sc of scenes) { if (quoi !== "corps") nT += sc.tiles.filter(t => t.getFlag(MOD, "trace")).length; if (quoi !== "taches") nC += corpsDe(sc).length; }
+  if (!nT && !nC) return ui.notifications.info("Rien à nettoyer" + (partout ? " sur aucune scène." : " sur cette scène."));
+  const ok = await foundry.applications.api.DialogV2.confirm({
+    window: { title: "Nettoyer la carte ?", icon: "fa-solid fa-broom" },
+    content: `<p>${partout ? "<b>Toutes les scènes</b>" : `Scène <b>${foundry.utils.escapeHTML(canvas.scene.name)}</b>`} :</p><ul>
+      ${quoi !== "corps" ? `<li>${nT} tache(s) / trace(s) de combat</li>` : ""}
+      ${quoi !== "taches" ? `<li>${nC} corps (menaces mortes ou vaincues), retirés aussi du combat</li>` : ""}</ul>
+      <p class="te-note">Les PJ ne sont jamais retirés.</p>`,
+    yes: { label: "Nettoyer", icon: "fa-solid fa-broom" }, no: { label: "Annuler", default: true }
+  });
+  if (!ok) return;
+  for (const sc of scenes) {
+    if (quoi !== "corps") { const ids = sc.tiles.filter(t => t.getFlag(MOD, "trace")).map(t => t.id); if (ids.length) await sc.deleteEmbeddedDocuments("Tile", ids); }
+    if (quoi !== "taches") {
+      const corps = corpsDe(sc); if (!corps.length) continue;
+      for (const c of game.combats) {
+        const ids = c.combatants.filter(cb => cb.sceneId === sc.id && corps.some(td => td.id === cb.tokenId)).map(cb => cb.id);
+        if (ids.length) try { await c.deleteEmbeddedDocuments("Combatant", ids); } catch (e) {}
+      }
+      await sc.deleteEmbeddedDocuments("Token", corps.map(td => td.id));
+    }
+  }
+  ui.notifications.info(`Nettoyé : ${quoi !== "corps" ? `${nT} trace(s)` : ""}${quoi === "tout" ? " et " : ""}${quoi !== "taches" ? `${nC} corps` : ""}.`);
+}
+function barreNettoyage() {
+  if (!game.user.isGM || document.getElementById("te-nettoyage")) return;
+  const b = document.createElement("div");
+  b.id = "te-nettoyage";
+  const btn = (quoi, icone, titre) => {
+    const e = document.createElement("button"); e.type = "button";
+    e.innerHTML = `<i class="fa-solid ${icone}"></i>`;
+    e.dataset.tooltip = `${titre}<br><small>Maj + clic : toutes les scènes</small>`;
+    e.addEventListener("click", (ev) => nettoyer(quoi, ev.shiftKey));
+    return e;
+  };
+  b.append(btn("taches", "fa-droplet-slash", "Effacer les taches et traces de combat"),
+           btn("corps", "fa-skull-crossbones", "Retirer les corps (menaces mortes ou vaincues)"),
+           btn("tout", "fa-broom", "Tout nettoyer (taches + corps)"));
+  document.body.appendChild(b);
+  const placer = () => {
+    const r = document.getElementById("scene-controls")?.getBoundingClientRect();
+    b.style.left = `${Math.round((r?.right ?? 60) + 8)}px`;
+    b.style.top = `${Math.round((document.getElementById("navigation")?.getBoundingClientRect().bottom ?? 50) + 6)}px`;
+  };
+  placer(); window.addEventListener("resize", placer); Hooks.on("collapseSidebar", placer); Hooks.on("renderSceneNavigation", () => setTimeout(placer, 50));
+}
+Hooks.once("ready", () => setTimeout(barreNettoyage, 500));
+globalThis.TorgNettoyer = nettoyer;

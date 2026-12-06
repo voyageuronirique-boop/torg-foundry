@@ -333,3 +333,10 @@ li.card .te-poser:hover i { color: #000; }
 .te-jc-fleche { color: #a08040; } .te-jc-tot { font-weight: bold; margin: 0 4px; }
 .te-jc-ok { color: #2d7a2d; font-weight: bold; } .te-jc-ko { color: #8a8070; }
 .te-jc-dom { margin-left: 6px; } .te-jc-deg { color: #9a1d1d; font-weight: bold; margin-left: 4px; } .te-jc-rien { color: #8a8070; margin-left: 4px; }
+
+/* §39 Barre de nettoyage du MJ */
+#te-nettoyage { position: fixed; z-index: 60; display: flex; gap: 4px; padding: 3px; background: rgba(20,28,48,.85);
+  border: 1px solid #b8943c; border-radius: 6px; }
+#te-nettoyage button { width: 30px; height: 28px; line-height: 1; padding: 0; background: #f6efdd; color: #1f1a14;
+  border: 1px solid #b8943c; border-radius: 4px; cursor: pointer; }
+#te-nettoyage button:hover { background: #ffe9a6; }
