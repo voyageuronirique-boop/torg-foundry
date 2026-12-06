@@ -1179,7 +1179,7 @@ const ETAPES_VISITE = [
   { id: "bienvenue", titre: "Bienvenue dans Torg Eternity !",
     texte: "Cette visite montre l'essentiel en une minute. <b>Suivant</b> pour avancer, la <b>croix</b> pour fermer. Le bouton <b>?</b> doré, au-dessus de la liste des joueurs, la relance quand tu veux." },
   { id: "perso", cibles: ["#te-boutons-joueur .te-ma-fiche", "#players"], titre: "Ton personnage",
-    texte: "Ce bouton (ou la touches <b>Maj+F</b>) ouvre ta fiche. Pas encore de personnage ? Le MJ t'en attribue un. Si c'est un archétype, une <b>copie à ton nom</b> est créée : l'original n'est jamais modifié." },
+    texte: "Ce bouton (ou les touches <b>Maj+F</b>) ouvre ta fiche. Pas encore de personnage ? Le MJ t'en attribue un. Si c'est un archétype, une <b>copie à ton nom</b> est créée : l'original n'est jamais modifié." },
   { id: "joueurs", cibles: ["#players"], titre: "Les joueurs connectés",
     texte: "Ton nom et celui de ton personnage. Le point de couleur indique qui est connecté." },
   { id: "acteurs", cibles: ['#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Ta fiche de personnage",
@@ -1353,7 +1353,7 @@ async function copierPourJoueur(user, modele) {
   await user.update({ character: copie.id });
   ui.notifications.info(`${user.name} reçoit « ${copie.name} », une copie de l'archétype (l'original n'est pas modifié).`);
   ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
-    content: `<p>🎭 <b>${user.name}</b> joue <b>${copie.name}</b> (copie de l'archétype « ${modele.name} »). Ouvre ta fiche avec le bouton <i class="fa-solid fa-id-card"></i> ou la touches <b>Maj+F</b>.</p>` });
+    content: `<p>🎭 <b>${user.name}</b> joue <b>${copie.name}</b> (copie de l'archétype « ${modele.name} »). Ouvre ta fiche avec le bouton <i class="fa-solid fa-id-card"></i> ou les touches <b>Maj+F</b>.</p>` });
 }
 Hooks.on("updateUser", (user, chg) => {
   if (!estResponsable() || user.isGM || !chg.character) return;
@@ -1497,7 +1497,7 @@ Hooks.once("ready", () => {
     try {
       if (msg.type === "prendre") {
         if (persoActuel(user)) { ok = false; texte = `Tu as déjà un personnage : ${user.character.name}.`; }
-        else { await executerPrendre(user, a); texte = user.character ? `Tu as reçu ta propre copie : ${user.character.name} (l'original n'est pas modifié). Ouvre ta fiche avec la touches Maj+F.` : "Le MJ n'a pas pu t'attribuer ce personnage."; ok = !!user.character; }
+        else { await executerPrendre(user, a); texte = user.character ? `Tu as reçu ta propre copie : ${user.character.name} (l'original n'est pas modifié). Ouvre ta fiche avec les touches Maj+F.` : "Le MJ n'a pas pu t'attribuer ce personnage."; ok = !!user.character; }
       } else if (msg.type === "supprimer") { await executerSupprimer(user, a); texte = "Ancien PJ supprimé."; ok = true;
       } else if (msg.type === "abandonner") { await executerAbandonner(user, a); texte = "Personnage abandonné : il est rangé dans « Anciens PJ »."; }
     } catch (e) { ok = false; texte = "Erreur chez le MJ : " + e.message; console.error(e); }
