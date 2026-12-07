@@ -4130,6 +4130,7 @@ async function percuterMur(tok, m, dest = null) {
   const opts = Object.entries(MATERIAUX_MUR).map(([k, v]) => `<option value="${k}" ${k === matDefaut ? "selected" : ""}>${v.nom} — Résistance ${v.res}, ${v.bles} Blessure(s)</option>`).join("");
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${tok.name} : enfoncer le mur ?`, icon: "fa-solid fa-car-burst" },
+    position: { width: 620, left: Math.max(20, Math.round((window.innerWidth - 620) / 2)), top: Math.max(60, Math.round(window.innerHeight * 0.22)) },
     content: `<div class="te-aura-form">
       <label>Matériau du mur <select name="mat">${opts}</select></label>
       ${etat.bles ? `<p><b>Mur déjà fissuré :</b> ${etat.bles} Blessure(s).</p>` : ""}
@@ -4174,10 +4175,10 @@ async function percuterMur(tok, m, dest = null) {
   if (vehiculeLeger(actor) && mat.res >= resV) {
     // moto, charrette, quad… contre un mur au moins aussi solide qu'eux : détruits, irrécupérables
     const max = Number(actor.system?.wounds?.max) || 1, deja = Number(actor.system?.wounds?.value) || 0;
-    try { await actor.applyDamages(0, Math.max(dv.wounds, max - deja + 1), {}); } catch (e) {}
+    try { await actor.update({ "system.wounds.value": deja + Math.max(dv.wounds, max - deja + 1) }); } catch (e) {}
     try { await actor.setFlag(MOD, "irreparable", true); } catch (e) {}
     lignes.push(`→ <b>Véhicule léger pulvérisé</b> : détruit, irrécupérable.`);
-  } else if (dv.wounds) try { await actor.applyDamages(0, dv.wounds, {}); lignes.push(`→ Véhicule : <b>${dv.wounds} Blessure(s)</b>.`); } catch (e) { lignes.push(`→ Véhicule : ${dv.wounds} Blessure(s) (à appliquer à la main).`); }
+  } else if (dv.wounds) try { await actor.update({ "system.wounds.value": (Number(actor.system?.wounds?.value) || 0) + dv.wounds }); lignes.push(`→ Véhicule : <b>${dv.wounds} Blessure(s)</b>.`); } catch (e) { lignes.push(`→ Véhicule : ${dv.wounds} Blessure(s) (à appliquer à la main).`); }
   else lignes.push("→ Véhicule : pas de Blessure.");
   // état du mur
   const total = (etat.bles ?? 0) + blessMur, sc = canvas.scene, g = sc.grid.size;
@@ -4203,7 +4204,7 @@ async function percuterMur(tok, m, dest = null) {
     flags: { [MOD]: { impact: { titre: `percute un mur (${mat.nom})`, issue: issue.txt, classe: issue.classe, details: lignes.map(texteSeul) } } },
     content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute un mur</h3><p>${lignes.join("</p><p>")}</p></div>` });
   // le véhicule termine son déplacement à travers la brèche
-  if (breche && dest && !actor.statuses?.has?.("dead")) try { await td.update({ x: dest.x, y: dest.y }); } catch (e) {}
+  if (breche && dest && !actor.statuses?.has?.("dead")) try { td._tePasseBreche = true; await td.update({ x: dest.x, y: dest.y }); } catch (e) {} finally { td._tePasseBreche = false; }
 }
 /* Bouton dans le menu clic droit des véhicules */
 Hooks.on("renderTokenHUD", (hud, html) => {
@@ -4222,34 +4223,85 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   });
   col.appendChild(b);
 });
-/* Un véhicule qu'on fait passer à travers un mur (le MJ n'est pas bloqué par les murs) : même question */
-Hooks.on("preMoveToken", (td, movement) => {
-  try {
-    if (!game.user.isGM || !actif("percussion") || td.actor?.type !== "vehicle" || !canvas.ready || td.parent !== canvas.scene) return;
-    const g = td.parent.grid.size, cx = (td.width * g) / 2, cy = (td.height * g) / 2;
-    const pts = [{ x: td.x + cx, y: td.y + cy }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].map(p => ({ x: p.x + cx, y: p.y + cy }))];
-    if (movement.destination) pts.push({ x: movement.destination.x + cx, y: movement.destination.y + cy });
-    let hit = null;
-    for (let i = 1; i < pts.length && !hit; i++) {
-      let meilleur = null;
-      for (const w of canvas.walls.placeables) {
-        if (!murBloquant(w)) continue;
+/* Un véhicule qu'on fait passer à travers un mur (le MJ n'est pas bloqué par les murs) : même question.
+   On suit toute l'emprise du véhicule (centre, coins, milieux des bords), pas seulement son centre,
+   et aussi le cas où l'on déplace le conducteur (Rideable déplace alors le véhicule et le bloquait sans rien dire). */
+function pointsEmprise(td) {
+  const g = td.parent.grid.size, W = td.width * g, H = td.height * g, m = g * 0.2;
+  const xs = [m, W / 2, W - m], ys = [m, H / 2, H - m], out = [];
+  for (const x of xs) for (const y of ys) out.push({ dx: x, dy: y });
+  return out;
+}
+function murCoupeRect(c, r) {
+  const [x1, y1, x2, y2] = c;
+  const dedans = (x, y) => x > r.x && x < r.x + r.w && y > r.y && y < r.y + r.h;
+  if (dedans(x1, y1) || dedans(x2, y2)) return true;
+  const P = [[r.x, r.y], [r.x + r.w, r.y], [r.x + r.w, r.y + r.h], [r.x, r.y + r.h]];
+  for (let i = 0; i < 4; i++) {
+    const a = P[i], b = P[(i + 1) % 4];
+    if (foundry.utils.lineSegmentIntersects({ x: a[0], y: a[1] }, { x: b[0], y: b[1] }, { x: x1, y: y1 }, { x: x2, y: y2 })) return true;
+  }
+  return false;
+}
+function murSurTrajet(td, positions) {
+  const g = td.parent.grid.size, m = g * 0.2;
+  // murs déjà sous le véhicule au départ : ignorés (sinon chaque déplacement déclencherait la question)
+  const depart = { x: positions[0].x + m, y: positions[0].y + m, w: td.width * g - 2 * m, h: td.height * g - 2 * m };
+  const murs = canvas.walls.placeables.filter(w => murBloquant(w) && !murCoupeRect(w.document.c, depart));
+  const pts = pointsEmprise(td);
+  for (let i = 1; i < positions.length; i++) {
+    let meilleur = null;
+    for (const p of pts) {
+      const a = { x: positions[i - 1].x + p.dx, y: positions[i - 1].y + p.dy }, b = { x: positions[i].x + p.dx, y: positions[i].y + p.dy };
+      for (const w of murs) {
         const [x1, y1, x2, y2] = w.document.c;
-        const x = foundry.utils.lineSegmentIntersection(pts[i - 1], pts[i], { x: x1, y: y1 }, { x: x2, y: y2 });
+        const x = foundry.utils.lineSegmentIntersection(a, b, { x: x1, y: y1 }, { x: x2, y: y2 });
         if (x && (!meilleur || x.t0 < meilleur.x.t0)) meilleur = { w, x };
       }
-      if (meilleur) hit = meilleur;
     }
-    if (!hit) return;
-    if (td._tePercuEnCours) return false;      // une seule question à la fois (Foundry peut annoncer le même trajet deux fois)
-    td._tePercuEnCours = true;
-    const tok = td.object;
-    const r = distSegment({ x: hit.x.x, y: hit.x.y }, hit.w.document.c);
-    allumerMur(hit.w);
-    td._teCap = undefined; td._teRotVoulue = undefined;
-    const dest = movement.destination ? { x: movement.destination.x, y: movement.destination.y } : null;
-    setTimeout(async () => { try { await percuterMur(tok, { w: hit.w, r }, dest); } finally { setTimeout(() => { td._tePercuEnCours = false; }, 400); } }, 50);
-    return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
+    if (meilleur) {
+      // la brèche se centre là où passe le CENTRE du véhicule (pas le coin qui a touché en premier)
+      const c0 = { x: positions[i - 1].x + td.width * g / 2, y: positions[i - 1].y + td.height * g / 2 }, c1 = { x: positions[i].x + td.width * g / 2, y: positions[i].y + td.height * g / 2 };
+      const [x1, y1, x2, y2] = meilleur.w.document.c;
+      let centre = null; try { centre = foundry.utils.lineLineIntersection(c0, c1, { x: x1, y: y1 }, { x: x2, y: y2 }); } catch (e) {}
+      if (centre && Number.isFinite(centre.x)) meilleur.centre = { x: centre.x, y: centre.y };
+      return meilleur;
+    }
+  }
+  return null;
+}
+function lancerPercussion(vd, hit, dest) {
+  if (vd._tePercuEnCours) return;
+  vd._tePercuEnCours = true;
+  const tok = vd.object;
+  const r = distSegment(hit.centre ?? { x: hit.x.x, y: hit.x.y }, hit.w.document.c);
+  allumerMur(hit.w);
+  vd._teCap = undefined; vd._teRotVoulue = undefined;
+  setTimeout(async () => { try { await percuterMur(tok, { w: hit.w, r }, dest); } finally { setTimeout(() => { vd._tePercuEnCours = false; }, 400); } }, 50);
+}
+const etapes = (td, movement) => [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].map(p => ({ x: p.x, y: p.y })),
+  ...(movement.destination ? [{ x: movement.destination.x, y: movement.destination.y }] : [])];
+Hooks.on("preMoveToken", (td, movement) => {
+  try {
+    if (!game.user.isGM || !actif("percussion") || !canvas.ready || td.parent !== canvas.scene) return;
+    // 1) on déplace le véhicule lui-même
+    if (td.actor?.type === "vehicle") {
+      if (td._tePasseBreche) { td._tePasseBreche = false; return; }   // il termine sa course à travers la brèche
+      if (td._tePercuEnCours) return false;
+      const hit = murSurTrajet(td, etapes(td, movement)); if (!hit) return;
+      lancerPercussion(td, hit, movement.destination ? { x: movement.destination.x, y: movement.destination.y } : null);
+      return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
+    }
+    // 2) on déplace le conducteur et Rideable fait suivre le véhicule
+    let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {}
+    if (mode !== "RiderMovement-moveridden" || !td.object) return;
+    const v = porteurDe(td.object); if (v?.actor?.type !== "vehicle") return;
+    const vd = v.document;
+    if (vd._tePercuEnCours) return false;
+    const pos = etapes(td, movement).map(p => ({ x: vd.x + (p.x - td.x), y: vd.y + (p.y - td.y) }));
+    const hit = murSurTrajet(vd, pos); if (!hit) return;
+    lancerPercussion(vd, hit, pos.at(-1));
+    return false;
   } catch (e) { console.warn("Torg-MJ | percussion", e); }
 });
 
