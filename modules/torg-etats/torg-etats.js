@@ -2484,6 +2484,12 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
   const swap = (f.angle ?? 0) % 180 !== 0;
   foundry.utils.setProperty(changes, `flags.${MOD}.orient`, { ...f, w0: swap ? h : w, h0: swap ? w : h });
 });
+/* mouchard : qui change la taille d'un véhicule orienté, et d'où (pour trouver la cause des tailles qui sautent) */
+Hooks.on("preUpdateToken", (td, changes, options, userId) => {
+  if (!("width" in changes || "height" in changes) || !td.getFlag(MOD, "orient")) return;
+  const pile = (new Error().stack ?? "").split("\n").slice(2, 7).map(l => l.trim().replace(/^at /, "")).join(" ← ");
+  td._teDerniereTaille = `${td.width}×${td.height} → ${changes.width ?? td.width}×${changes.height ?? td.height} par ${game.users.get(userId)?.name ?? userId}${options?.teOrient ? " (Torg-MJ)" : ""} via ${pile}`;
+});
 Hooks.on("updateToken", (td, ch, options, userId) => {
   if (userId !== game.user.id || options?.teOrient || !actif("orientation")) return;
   if (!("x" in ch || "y" in ch) && td._teRotVoulue === undefined && td._teCap === undefined) return;
@@ -3872,7 +3878,7 @@ Hooks.on("destroyToken", (tok) => { try { tok._teOmbre?.destroy(); tok._teSurvol
 
 const TEX_SURVOL = {};
 Hooks.once("canvasReady", async () => {
-  for (const ext of ["webp", "png", "svg"]) {
+  for (const ext of ["svg"]) {
     try { TEX_SURVOL.icone = await foundry.canvas.loadTexture(`modules/${MOD}/icones/survole.${ext}`); } catch (e) {}
     if (TEX_SURVOL.icone) break;
   }
@@ -4119,7 +4125,7 @@ async function lancerDB(n) {
 async function percuterMur(tok, m, dest = null) {
   const td = tok.document, actor = tok.actor, w = m.w, wd = w.document;
   if (actor?.type !== "vehicle") { ui.notifications.warn("Seul un véhicule peut enfoncer un mur. Une monture doit l'attaquer (objet immobile : ND 6, Règles p.125)."); eteindreMur(); return; }
-  const etat = wd.getFlag(MOD, "degatsMur") ?? { bles: 0 };
+  const etat = { bles: wd.getFlag(MOD, "degatsMur")?.bles ?? 0 };
   const matDefaut = wd.getFlag(MOD, "materiau") ?? (wd.door > 0 ? "bois" : "briques");
   const opts = Object.entries(MATERIAUX_MUR).map(([k, v]) => `<option value="${k}" ${k === matDefaut ? "selected" : ""}>${v.nom} — Résistance ${v.res}, ${v.bles} Blessure(s)</option>`).join("");
   const r = await foundry.applications.api.DialogV2.wait({
@@ -4142,6 +4148,8 @@ async function percuterMur(tok, m, dest = null) {
   });
   eteindreMur();
   if (!r || r === "non") return;
+  if (!canvas.scene?.walls.has(wd.id)) return ui.notifications.warn("Ce mur a déjà été modifié entre-temps.");
+  etat.bles = wd.getFlag(MOD, "degatsMur")?.bles ?? 0;
   const mat = MATERIAUX_MUR[r.mat], resV = Number(actor.system?.toughness) || 10, vit = Number(actor.system?.topSpeed?.value) || 10;
   const torgDamage = await fonctionDegats();
   const calc = (dmg, res) => torgDamage ? torgDamage(dmg, res, {}) : { wounds: Math.max(0, Math.floor((dmg - res) / 5)), shocks: 0 };
@@ -4233,12 +4241,14 @@ Hooks.on("preMoveToken", (td, movement) => {
       if (meilleur) hit = meilleur;
     }
     if (!hit) return;
+    if (td._tePercuEnCours) return false;      // une seule question à la fois (Foundry peut annoncer le même trajet deux fois)
+    td._tePercuEnCours = true;
     const tok = td.object;
     const r = distSegment({ x: hit.x.x, y: hit.x.y }, hit.w.document.c);
     allumerMur(hit.w);
     td._teCap = undefined; td._teRotVoulue = undefined;
     const dest = movement.destination ? { x: movement.destination.x, y: movement.destination.y } : null;
-    setTimeout(() => percuterMur(tok, { w: hit.w, r }, dest), 50);
+    setTimeout(async () => { try { await percuterMur(tok, { w: hit.w, r }, dest); } finally { setTimeout(() => { td._tePercuEnCours = false; }, 400); } }, 50);
     return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
   } catch (e) { console.warn("Torg-MJ | percussion", e); }
 });
@@ -4725,12 +4735,12 @@ function orientIncoherente(td) {
 }
 const _teVerifOrient = new Map();
 function verifierOrient(td) {
-  if (!td?.isOwner || !actif("orientation") || !td.getFlag(MOD, "orient")) return;
+  if (!estMJActif() || !actif("orientation") || !td.getFlag(MOD, "orient")) return;
   clearTimeout(_teVerifOrient.get(td.id));
   _teVerifOrient.set(td.id, setTimeout(async () => {
     if (td.object?.animationContexts?.size) return verifierOrient(td);
     const pb = orientIncoherente(td); if (!pb) return;
-    console.warn("Torg-MJ | orientation désynchronisée, correction", td.name, pb);
+    console.warn(`Torg-MJ | orientation désynchronisée, correction : ${td.name} — image ${pb.imageOk ? "ok" : "fausse"}, taille ${pb.w}×${pb.h} au lieu de ${pb.wA}×${pb.hA}. Dernier changement de taille : ${td._teDerniereTaille ?? "inconnu"}`);
     try { await orienter(td, td.getFlag(MOD, "orient").angle ?? 0); } catch (e) { console.warn("Torg-MJ | correction orientation", e); }
   }, 900));
 }
