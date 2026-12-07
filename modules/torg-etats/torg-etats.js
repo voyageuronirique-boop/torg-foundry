@@ -3107,7 +3107,7 @@ Hooks.on("createChatMessage", async (msg) => {
 
 /* ===== 37. Mode mini de la fiche (combat) =====
    Bouton dans l'en-tête de la fiche de PJ : ne garde que nom, cartes, Blessures, Choc, Possibilités,
-   défenses, attaques, compétences d'interaction et atouts. Mémorisé par fiche et par joueur. */
+   défenses, attaques, compétences d'interaction, atouts, et les sorts / miracles / pouvoirs du personnage. Mémorisé par fiche et par joueur. */
 function estMini(actor) { return !!game.user.getFlag(MOD, "fichesMini")?.[actor.id]; }
 async function basculerMini(app) {
   const a = app.document ?? app.actor; if (!a) return;

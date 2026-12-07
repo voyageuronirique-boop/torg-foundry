@@ -294,7 +294,13 @@ li.card .te-poser:hover i { color: #000; }
 
 /* §37 Mode mini de la fiche de PJ */
 .te-mini nav.tabs, .te-mini nav.sheet-tabs, .te-mini .actor-type.left-tab { display: none !important; }
-.te-mini .tab:not([data-tab="stats"]) { display: none !important; }
+.te-mini .tab:not([data-tab="stats"]):not([data-tab="powers"]) { display: none !important; }
+/* sorts, miracles, pouvoirs : sous les attaques, seulement les listes qui contiennent quelque chose */
+.te-mini .tab[data-tab="powers"] { display: block !important; padding-top: 0; }
+.te-mini .tab[data-tab="powers"]:not(:has(li.item)) { display: none !important; }
+.te-mini .tab[data-tab="powers"] > div:not(:has(li.item)) { display: none !important; }
+.te-mini .tab[data-tab="powers"] .item-edit, .te-mini .tab[data-tab="powers"] .item-delete,
+.te-mini .tab[data-tab="powers"] .list-controls { display: none !important; }
 .te-mini .tab[data-tab="stats"] { display: block !important; }
 .te-mini .tab[data-tab="stats"] .tabbody { display: flex !important; flex-direction: column; gap: 6px; }
 .te-mini .tabbody > .attributes, .te-mini .tabbody > .others, .te-mini .tabbody > .xp,
