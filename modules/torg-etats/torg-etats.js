@@ -2343,11 +2343,15 @@ async function imageTournee(src, angle) {
 async function orienter(td, angle) {
   let f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
   // image changée à la main (autre apparence, fiche du jeton) : elle devient la nouvelle image de base
-  const cur = td.texture.src ?? "";
-  if (cur && cur !== f.src && !cur.includes("torg-donnees/rotations/")) {
-    const swap = (f.angle ?? 0) % 180 !== 0;
-    f = { angle: 0, src: cur, w0: swap ? td.height : td.width, h0: swap ? td.width : td.height };
-    if (swap) f = { angle: 0, src: cur, w0: td.width, h0: td.height };
+  const cur = td.texture.src ?? "", dec = (x) => { try { return decodeURIComponent(String(x ?? "")); } catch (e) { return String(x ?? ""); } };
+  if (cur && dec(cur) !== dec(f.src) && !cur.includes("torg-donnees/rotations/")) {
+    // l'image affichée n'est pas tournée : on repart d'elle, avec un gabarit dans le même sens que l'image
+    const tex = td.object?.mesh?.texture;
+    const imgPortrait = tex?.valid ? tex.height >= tex.width : (f.h0 ?? 1) >= (f.w0 ?? 1);
+    const tokPortrait = td.height >= td.width;
+    const [a, b] = [Math.min(td.width, td.height), Math.max(td.width, td.height)];
+    f = { angle: 0, src: cur, w0: imgPortrait ? a : b, h0: imgPortrait ? b : a };
+    if (imgPortrait === tokPortrait) { f.w0 = td.width; f.h0 = td.height; }
   }
   if (f.w0 == null) { const swap = (f.angle ?? 0) % 180 !== 0; f.w0 = swap ? td.height : td.width; f.h0 = swap ? td.width : td.height; }
   angle = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
@@ -3352,6 +3356,12 @@ function barreNettoyage() {
     return e;
   };
   b.append(btn("sang", "fa-droplet-slash"), btn("traces", "fa-burst"), btn("corps", "fa-skull-crossbones"), btn("tout", "fa-broom"));
+  {
+    const u = document.createElement("button"); u.type = "button"; u.id = "te-annuler";
+    u.innerHTML = `<i class="fa-solid fa-rotate-left"></i><span></span>`;
+    u.addEventListener("click", () => annulerDerniere());
+    b.append(u); setTimeout(majBoutonAnnuler, 0);
+  }
   if (game.settings.get(MOD, "desForces")) {
     const d = document.createElement("button"); d.type = "button"; d.id = "te-de-force";
     d.innerHTML = `<i class="fa-solid fa-dice-d20"></i>`;
@@ -3465,7 +3475,8 @@ const FONCTIONS_TORG = [
     ["ombreVol", "Ombre au sol sous les jetons en altitude"],
     ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"]]],
   ["Interface", [
-    ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"]]]
+    ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"],
+    ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"]]]
 ];
 class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -4353,3 +4364,69 @@ Hooks.on("createChatMessage", (msg) => {
     seq.play();
   } catch (e) { console.warn("Torg-MJ | animation", e); }
 });
+
+
+/* ===== 53. Annuler les 3 dernières actions du MJ (bouton ↶ de la barre du MJ) =====
+   Une « action » = toutes les modifications faites d'un coup (moins d'1,5 s d'écart) : déplacement, percussion
+   (mur cassé, gravats, dommages), traces, effets, jetons créés ou supprimés… Sur les jetons, tuiles, murs,
+   effets et acteurs. On revient en arrière action par action, jusqu'à 3. */
+const PILE_ANNUL = [];
+let groupeAnnul = null;
+const DOCS_ANNUL = ["Token", "Tile", "Wall", "ActiveEffect", "Actor", "Note", "Drawing"];
+function noter(op, libelle) {
+  const t = Date.now();
+  if (!groupeAnnul || t - groupeAnnul.t > 1500 || !PILE_ANNUL.includes(groupeAnnul)) {
+    groupeAnnul = { t, ops: [], lib: new Set() };
+    PILE_ANNUL.push(groupeAnnul);
+    while (PILE_ANNUL.length > 3) PILE_ANNUL.shift();
+  }
+  groupeAnnul.t = t; groupeAnnul.ops.push(op); if (libelle) groupeAnnul.lib.add(libelle);
+  majBoutonAnnuler();
+}
+const LIB_DOC = { Token: "jeton", Tile: "tuile", Wall: "mur", ActiveEffect: "effet", Actor: "fiche", Note: "épingle", Drawing: "dessin" };
+const suivre = (opts, userId) => game.user.isGM && userId === game.user.id && !opts?.teAnnuler && actif("annuler");
+for (const D of DOCS_ANNUL) {
+  Hooks.on(`preUpdate${D}`, (doc, changes, opts, userId) => {
+    if (!suivre(opts, userId)) return;
+    const plat = foundry.utils.flattenObject(changes), avant = {};
+    for (const k of Object.keys(plat)) {
+      if (k === "_id" || k.startsWith("_stats") || k.includes("-=")) continue;
+      const v = foundry.utils.getProperty(doc._source, k);
+      avant[k] = v === undefined ? null : foundry.utils.deepClone(v);
+    }
+    if (Object.keys(avant).length) noter({ type: "maj", uuid: doc.uuid, avant }, `${LIB_DOC[D]} modifié`);
+  });
+  Hooks.on(`create${D}`, (doc, opts, userId) => { if (suivre(opts, userId)) noter({ type: "cree", uuid: doc.uuid }, `${LIB_DOC[D]} créé`); });
+  Hooks.on(`preDelete${D}`, (doc, opts, userId) => {
+    if (!suivre(opts, userId)) return;
+    noter({ type: "suppr", parent: doc.parent?.uuid ?? null, doc: D, data: doc.toObject() }, `${LIB_DOC[D]} supprimé`);
+  });
+}
+function majBoutonAnnuler() {
+  const u = document.getElementById("te-annuler"); if (!u) return;
+  u.style.display = actif("annuler") ? "" : "none";
+  u.disabled = !PILE_ANNUL.length;
+  u.querySelector("span").textContent = PILE_ANNUL.length ? ` ${PILE_ANNUL.length}` : "";
+  const dernier = PILE_ANNUL[PILE_ANNUL.length - 1];
+  u.dataset.tooltip = PILE_ANNUL.length ? `Annuler la dernière action (${[...dernier.lib].slice(0, 4).join(", ")})<br><small>${PILE_ANNUL.length} action(s) annulable(s), 3 au plus</small>` : "Rien à annuler";
+}
+async function annulerDerniere() {
+  const g = PILE_ANNUL.pop(); if (!g) return;
+  if (groupeAnnul === g) groupeAnnul = null;
+  const o = { teAnnuler: true, animate: false, diff: true };
+  for (const op of [...g.ops].reverse()) {
+    try {
+      if (op.type === "maj") { const d = await fromUuid(op.uuid); if (d) await d.update(op.avant, o); }
+      else if (op.type === "cree") { const d = await fromUuid(op.uuid); if (d) await d.delete(o); }
+      else if (op.type === "suppr") {
+        const parent = op.parent ? await fromUuid(op.parent) : null;
+        const cls = getDocumentClass(op.doc);
+        if (op.parent && !parent) continue;
+        await cls.create(op.data, { ...o, parent: parent ?? undefined, keepId: true });
+      }
+    } catch (e) { console.warn("Torg-MJ | annuler", op, e); }
+  }
+  majBoutonAnnuler();
+  ui.notifications.info(`Action annulée (${[...g.lib].slice(0, 4).join(", ")}).`);
+}
+Hooks.on("canvasReady", () => setTimeout(majBoutonAnnuler, 600));

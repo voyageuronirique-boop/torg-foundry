@@ -386,3 +386,5 @@ li.card .te-poser:hover i { color: #000; }
 
 /* Dé forcé */
 #te-de-force.te-arme { background: #c9a227; color: #1f1a14; box-shadow: 0 0 8px #ffd34d; }
+#te-annuler:disabled { opacity: .45; }
+#te-annuler span { font-size: 11px; font-weight: bold; }
