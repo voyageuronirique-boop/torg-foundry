@@ -969,6 +969,17 @@ async function gererVehicules() {
       });
     }
     if (aCreer.length) { await Actor.createDocuments(aCreer, { pack: pack.collection }); crees = aCreer.length; docs = await pack.getDocuments(); }
+    // 1 bis) véhicules « dérivés » (ex. motos néo-Tokyo) : copie d'un véhicule du livre, même caractéristiques, autre nom et autre image
+    const copies = [];
+    for (const [nom, base] of Object.entries(data.copies ?? {})) {
+      if (docs.some(d => d.name === nom)) continue;
+      const b = docs.find(d => d.name === base && d.type === "vehicle"); if (!b) continue;
+      const o = b.toObject(); delete o._id; delete o._stats; o.name = nom; o.prototypeToken.name = nom;
+      foundry.utils.setProperty(o, `flags.${MOD}.copieDe`, base);
+      o.system.description = `<p><em>Variante de ${base} (mêmes caractéristiques).</em></p>` + (o.system.description ?? "");
+      copies.push(o);
+    }
+    if (copies.length) { await Actor.createDocuments(copies, { pack: pack.collection }); crees += copies.length; docs = await pack.getDocuments(); }
     // 2) bêtes -> « <cosm> – Montures »
     const montures = new Set(data.montures ?? []);
     for (const d of docs) {
@@ -988,7 +999,7 @@ async function gererVehicules() {
     const armes = await armerVehicules(docs, data);
     await noterReglesVehicules(docs, data.reglesVehicule);
     // 5) montures qui sont aussi des créatures : fiche de menace avec places ; l'ancienne fiche véhicule est mise de côté
-    const betes = await creerMonturesCreatures(pack, docs, data, dossier);
+    const betes = (await creerMonturesCreatures(pack, docs, data, dossier)) + (await creerCreaturesSeules(pack, docs, data, dossier, imgs));
     if (armes) ui.notifications.info(`Véhicules : armes de bord ajoutées à ${armes} fiche(s).`);
     if (betes) ui.notifications.info(`Montures : ${betes} créature(s) chevauchable(s) ajoutée(s) au compendium des véhicules.`);
     if (crees || ranges || images) console.log(`${MOD} | véhicules : ${crees} ajouté(s), ${ranges} monture(s) rangée(s), ${images} fiche(s) mise(s) à jour`);
@@ -1186,6 +1197,42 @@ async function noterReglesVehicules(acteurs, html) {
       await a.update({ "system.description": d.includes("tm-regles-vehicule") ? d : d + html, [`flags.${MOD}.reglesVeh`]: true });
       n++;
     } catch (e) {}
+  }
+  return n;
+}
+
+
+/* ===== Créatures chevauchables sans fiche véhicule dans les livres (T-rex, scarabée géant…) =====
+   Règle : une créature de Force 12+ peut être chevauchée (Dresseur de bêtes, Terre Vivante p.19).
+   Liste dans vehicules.json (creaturesSeules) ; créée seulement quand son image de jeton existe. */
+async function creerCreaturesSeules(pack, docs, data, dossier, imgs) {
+  const liste = data.creaturesSeules ?? {};
+  if (!Object.keys(liste).length) return 0;
+  const menaces = game.packs.find(p => p.documentName === "Actor" && p.metadata?.name === "torg-menaces-fr");
+  if (!menaces) return 0;
+  const idx = await menaces.getIndex();
+  let n = 0;
+  for (const [nom, c] of Object.entries(liste)) {
+    if (docs.some(d => d.type === "threat" && d.getFlag(MOD, "monture")?.vehicule === nom)) continue;
+    const slug = slugVeh(nom), src = imgs.get(slug); if (!src) continue;
+    const e = idx.find(x => x.name === (c.menace ?? nom)); if (!e) continue;
+    const base = (await menaces.getDocument(e._id))?.toObject(); if (!base) continue;
+    delete base._id; delete base._stats; delete base.folder; delete base.ownership;
+    for (const it of base.items ?? []) { delete it._id; delete it._stats; }
+    const f = await dossier(`${c.cosm ?? "Divers"} – Montures`);
+    base.name = nom; base.folder = f.id;
+    const [w, h] = c.taille ?? [2, 3];
+    base.prototypeToken = foundry.utils.mergeObject(base.prototypeToken ?? {}, {
+      name: nom, width: w, height: h, lockRotation: false, texture: { src, fit: "contain" },
+      flags: { Rideable: { MaxRiderFlag: Math.max(1, c.places ?? 1), MountonEnterFlag: false } }
+    }, { inplace: false });
+    if (imgs.get(`${slug}-vol`)) foundry.utils.setProperty(base, `flags.${MOD}.imgVol`, imgs.get(`${slug}-vol`));
+    base.system ??= {}; base.system.details ??= {};
+    base.system.details.description = `<p><b>Monture</b> — places : ${c.places ?? 1}. ${c.note ?? ""}</p>`
+      + `<p>Pas de fiche de monture dans les livres : une créature de Force 12+ peut être chevauchée avec Dresseur de bêtes (Terre Vivante p.19), test d'Équitation contre son Esprit.</p>`
+      + (base.system.details.description ?? "");
+    foundry.utils.setProperty(base, `flags.${MOD}.monture`, { vehicule: nom, passagers: c.places ?? 1 });
+    try { await Actor.create(base, { pack: pack.collection }); n++; } catch (err) { console.warn(`${MOD} | monture ${nom}`, err); }
   }
   return n;
 }
