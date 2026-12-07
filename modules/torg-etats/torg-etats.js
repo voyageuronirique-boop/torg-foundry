@@ -4113,6 +4113,7 @@ async function percuterMur(tok, m) {
     content: `<div class="te-aura-form">
       <label>Matériau du mur <select name="mat">${opts}</select></label>
       ${etat.bles ? `<p><b>Mur déjà fissuré :</b> ${etat.bles} Blessure(s).</p>` : ""}
+      ${vehiculeLeger(actor) ? `<p class="te-alerte"><b>Véhicule léger :</b> contre un mur aussi solide que lui (Résistance ${Number(actor.system?.toughness) || "?"} ou plus), il sera détruit, sans réparation possible.</p>` : ""}
       <p class="te-note">Le conducteur fait un test de <b>Véhicules</b> contre <b>ND 6</b> (objet immobile, Règles p.125) puis indique le résultat. Percussion : Règles p.133.</p>
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : collision, le véhicule s'écrase contre le mur</option>
@@ -4148,30 +4149,25 @@ async function percuterMur(tok, m) {
   }
   // dommages au véhicule (Blessures seulement ; le Choc va aux passagers)
   const dv = calc(dmgVeh, resV);
-  if (dv.wounds) try { await actor.applyDamages(0, dv.wounds, {}); lignes.push(`→ Véhicule : <b>${dv.wounds} Blessure(s)</b>.`); } catch (e) { lignes.push(`→ Véhicule : ${dv.wounds} Blessure(s) (à appliquer à la main).`); }
+  if (vehiculeLeger(actor) && mat.res >= resV) {
+    // moto, charrette, quad… contre un mur au moins aussi solide qu'eux : détruits, irrécupérables
+    const max = Number(actor.system?.wounds?.max) || 1, deja = Number(actor.system?.wounds?.value) || 0;
+    try { await actor.applyDamages(0, Math.max(dv.wounds, max - deja + 1), {}); } catch (e) {}
+    try { await actor.setFlag(MOD, "irreparable", true); } catch (e) {}
+    lignes.push(`→ <b>Véhicule léger pulvérisé</b> : détruit, irrécupérable.`);
+  } else if (dv.wounds) try { await actor.applyDamages(0, dv.wounds, {}); lignes.push(`→ Véhicule : <b>${dv.wounds} Blessure(s)</b>.`); } catch (e) { lignes.push(`→ Véhicule : ${dv.wounds} Blessure(s) (à appliquer à la main).`); }
   else lignes.push("→ Véhicule : pas de Blessure.");
   // état du mur
   const total = (etat.bles ?? 0) + blessMur, sc = canvas.scene, g = sc.grid.size;
-  const tuiles = [], P = m.r;
-  const semer = (n, rayon, taille) => { for (let i = 0; i < n; i++) { const t = mat.debris[Math.random() < 0.6 ? 0 : 1]; const d = tuileTrace(sc, t, P.x + (Math.random() - 0.5) * rayon, P.y + (Math.random() - 0.5) * rayon, taille * (0.6 + Math.random() * 0.6)) ?? tuileTrace(sc, "debris", P.x + (Math.random() - 0.5) * rayon, P.y + (Math.random() - 0.5) * rayon, taille); if (d) tuiles.push(d); } };
+  const larg = Math.min(td.width, td.height) * g + g * 0.3;
+  const aire = Math.max(1, td.width * td.height);           // autant de gravats que la taille du véhicule
+  const tuiles = [];
   if (blessMur > 0 && total >= mat.bles) {
-    // brèche : on coupe le mur sur la largeur du véhicule
-    const [x1, y1, x2, y2] = wd.c, L = Math.hypot(x2 - x1, y2 - y1) || 1;
-    const larg = Math.min(td.width, td.height) * g + g * 0.3, dt = (larg / 2) / L;
-    const t0 = Math.max(0, P.t - dt), t1 = Math.min(1, P.t + dt);
-    const base = wd.toObject(); delete base._id;
-    const morceaux = [];
-    if (t0 > 0.02) morceaux.push({ ...base, c: [x1, y1, Math.round(x1 + (x2 - x1) * t0), Math.round(y1 + (y2 - y1) * t0)] });
-    if (t1 < 0.98) morceaux.push({ ...base, c: [Math.round(x1 + (x2 - x1) * t1), Math.round(y1 + (y2 - y1) * t1), x2, y2] });
-    for (const mo of morceaux) foundry.utils.setProperty(mo, `flags.${MOD}`, { materiau: r.mat, breche: true });
-    try {
-      await sc.deleteEmbeddedDocuments("Wall", [wd.id]);
-      if (morceaux.length) await sc.createEmbeddedDocuments("Wall", morceaux);
-    } catch (e) { console.warn("Torg-MJ | brèche", e); }
-    semer(8, larg * 1.2, 0.9);
-    lignes.push(`<b>Le mur cède !</b> Une brèche s'ouvre, la voie est libre.`);
+    await ouvrirBreche(sc, wd, m.r.t, larg, r.mat);
+    tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, larg, Math.round(4 * aire), r.mat));
+    lignes.push(`<b>Le mur cède !</b> Une brèche de la largeur du véhicule s'ouvre, la voie est libre.`);
   } else {
-    if (blessMur > 0 || r.res !== "echec") semer(blessMur > 0 ? 4 : 2, g * 0.8, 0.6);
+    if (blessMur > 0 || r.res !== "echec") tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, larg, Math.round((blessMur > 0 ? 1.5 : 0.75) * aire), r.mat));
     try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total }, [`flags.${MOD}.materiau`]: r.mat }); } catch (e) {}
     lignes.push(total > 0 ? `<b>Le mur tient, fissuré</b> (${total}/${mat.bles} Blessure(s)). Le véhicule est arrêté net.` : `<b>Le mur tient.</b> Le véhicule est arrêté net.`);
   }
@@ -4475,4 +4471,75 @@ Hooks.on("canvasReady", () => {
       W.visible = t.visible !== false;
     }
   });
+});
+
+
+/* ===== 49 bis. Brèches et gravats (véhicules, explosions) ===== */
+function vehiculeLeger(actor) {
+  if (actor?.type !== "vehicle") return false;
+  const n = actor.name ?? "", t = Number(actor.system?.toughness) || 99;
+  return /moto|bike|side-?car|chopper|kawasaki|scooter|v[ée]lo|quad|quadrunner|charrette|chariot l[ée]ger|balai|hoversled|tra[îi]neau/i.test(n) || t <= 11;
+}
+async function ouvrirBreche(sc, wd, t, largeur, matCle) {
+  const [x1, y1, x2, y2] = wd.c, L = Math.hypot(x2 - x1, y2 - y1) || 1, dt = (largeur / 2) / L;
+  const t0 = Math.max(0, t - dt), t1 = Math.min(1, t + dt);
+  const base = wd.toObject(); delete base._id;
+  const morceaux = [];
+  if (t0 > 0.02) morceaux.push({ ...base, c: [x1, y1, Math.round(x1 + (x2 - x1) * t0), Math.round(y1 + (y2 - y1) * t0)] });
+  if (t1 < 0.98) morceaux.push({ ...base, c: [Math.round(x1 + (x2 - x1) * t1), Math.round(y1 + (y2 - y1) * t1), x2, y2] });
+  for (const mo of morceaux) foundry.utils.setProperty(mo, `flags.${MOD}`, { materiau: matCle, breche: true, degatsMur: null });
+  try {
+    await sc.deleteEmbeddedDocuments("Wall", [wd.id]);
+    if (morceaux.length) await sc.createEmbeddedDocuments("Wall", morceaux);
+  } catch (e) { console.warn("Torg-MJ | brèche", e); }
+}
+/* gravats répartis sur la largeur du trou, des deux côtés du mur */
+function gravatsLeLong(sc, c, t, largeur, n, matCle) {
+  const mat = MATERIAUX_MUR[matCle] ?? MATERIAUX_MUR.briques, g = sc.grid.size, out = [];
+  const [x1, y1, x2, y2] = c, L = Math.hypot(x2 - x1, y2 - y1) || 1, ux = (x2 - x1) / L, uy = (y2 - y1) / L;
+  const px = x1 + (x2 - x1) * t, py = y1 + (y2 - y1) * t;
+  for (let i = 0; i < n; i++) {
+    const le = (Math.random() - 0.5) * largeur * 1.1, tr = (Math.random() - 0.5) * g * 1.6 * (0.5 + Math.random());
+    const x = px + ux * le - uy * tr, y = py + uy * le + ux * tr, taille = 0.35 + Math.random() * 0.55;
+    const type = mat.debris[Math.random() < 0.65 ? 0 : 1];
+    const d = tuileTrace(sc, type, x, y, taille) ?? tuileTrace(sc, "debris", x, y, taille);
+    if (d) out.push(d);
+  }
+  return out;
+}
+/* Une arme explosive près d'un mur l'endommage ; si elle le brise, petit trou (largeur selon la zone d'effet) */
+Hooks.on("createChatMessage", async (msg) => {
+  try {
+    if (!estMJActif() || !actif("percussion")) return;
+    const test = msg.system;
+    if (!test || test.testType !== "attack" || !test.targets?.length) return;
+    const nat = natureAttaque(test); if (!nat.blast) return;
+    const sc = canvas.scene; if (!sc) return;
+    const g = sc.grid.size, rayon = Math.max(g * 0.5, (nat.tailleBlast / (Number(sc.grid.distance) || 1)) * g);
+    const torgDamage = await fonctionDegats();
+    const faits = new Set(), tuiles = [], lignes = [];
+    for (const t of test.targets) {
+      let td = null; try { td = fromUuidSync(t.uuid); } catch (e) {}
+      if (td?.documentName !== "Token" || td.parent !== sc) continue;
+      const c = centreJeton(td);
+      const m = murLePlusProche(c, rayon); if (!m || faits.has(m.w.id)) continue;
+      faits.add(m.w.id);
+      const wd = m.w.document, cle = wd.getFlag(MOD, "materiau") ?? (wd.door > 0 ? "bois" : "briques"), mat = MATERIAUX_MUR[cle];
+      const dmg = Number(t.damage) || 0; if (!dmg) continue;
+      const bl = torgDamage ? torgDamage(dmg, mat.res, {}).wounds : Math.max(0, Math.floor((dmg - mat.res) / 5));
+      const total = (wd.getFlag(MOD, "degatsMur")?.bles ?? 0) + bl;
+      const trou = Math.min(g * 2.5, Math.max(g * 0.8, rayon * 0.8));
+      if (bl > 0 && total >= mat.bles) {
+        await ouvrirBreche(sc, wd, m.r.t, trou, cle);
+        tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, trou, Math.round(4 * trou / g), cle));
+        lignes.push(`L'explosion ouvre un trou dans le mur (${mat.nom}).`);
+      } else if (bl > 0) {
+        try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total }, [`flags.${MOD}.materiau`]: cle }); } catch (e) {}
+        tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, trou, Math.round(2 * trou / g), cle));
+        lignes.push(`L'explosion fissure le mur (${mat.nom}, ${total}/${mat.bles} Blessure(s)).`);
+      }
+    }
+    if (tuiles.length && actif("traces")) try { await sc.createEmbeddedDocuments("Tile", tuiles); } catch (e) {}
+    if (lignes.length) await ChatMessage.create({ content: `<div class="te-percussion"><h3><i class="fa-solid fa-bomb"></i> Mur touché par l'explosion</h3><p>${lignes.join("</p><p>")}</p></div>`, whisper: game.users.filter(u => u.isGM).map(u => u.id) });
+  } catch (e) { console.warn("Torg-MJ | explosion et murs", e); }
 });
