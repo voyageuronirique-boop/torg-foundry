@@ -2699,6 +2699,15 @@ function natureAttaque(test) {
   if (!([...tr].some(t => /Blast$/.test(t))) && (zone || EXPLOSIF.test(arme?.name ?? ""))) tr.add(/large|étendue|grande/i.test(texteArme) ? "largeBlast" : "mediumBlast");
   const blast = [...tr].some(t => /Blast$/.test(t));
   let n;
+  // pouvoirs : seuls ceux qui attaquent laissent des traces ; l'élément se devine aussi au nom (Éclair, Boule de feu…)
+  if (test.testType === "power") {
+    const s = arme?.system ?? {};
+    if (!(s.isAttack || Number(s.damage) > 0 || test.targets?.some(t => t.damage))) return { n: null };
+    const nom = `${arme?.name ?? ""}`;
+    if (/feu|flamm|fire|incend|br[ûu]l/i.test(nom)) tr.add("fireDamage");
+    else if (/[ée]clair|foudre|lightning|[ée]lectr/i.test(nom)) tr.add("lightningDamage");
+    else if (/glace|givre|gel|froid|ice|frost/i.test(nom)) tr.add("iceDamage");
+  }
   if (tr.has("fireDamage")) n = "feu";
   else if (tr.has("lightningDamage")) n = "foudre";
   else if (tr.has("iceDamage")) n = "givre";
@@ -2717,6 +2726,7 @@ function tracesDuMessage(msg) {
   const test = msg?.system;
   if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return [];
   const { n, blast, lourd, armeFeu, tailleBlast, rafale } = natureAttaque(test);
+  if (!n) return [];
   let douillesFaites = false;
   let attaquant = null;
   try { attaquant = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
@@ -3445,6 +3455,7 @@ const FONCTIONS_TORG = [
     ["flaque", "Bouton « retirer en laissant une flaque » (clic droit sur un jeton)"],
     ["nettoyage", "Barre de nettoyage du MJ sur la carte"],
     ["auras", "Auras autour des jetons (bonus, malus, concentration, déconnexion)"],
+    ["animations", "Animations d'attaque et de sort (Sequencer + JB2A)"],
     ["contradiction", "Effet noir et blanc qui tremble lors d'une déconnexion"]]],
   ["Véhicules, montures et vol", [
     ["orientation", "Gabarit qui pivote avec les véhicules (déplacement, Maj + molette)"],
@@ -4290,4 +4301,47 @@ Hooks.on("updateCombat", async (combat, ch) => {
     const fini = a.effects.filter(e => e.getFlag(MOD, "sortCible") && e.duration?.rounds && (e.duration.remaining ?? 1) <= 0).map(e => e.id);
     if (fini.length) try { await a.deleteEmbeddedDocuments("ActiveEffect", fini); } catch (e) {}
   }
+});
+
+/* ===== 52. Animations d'attaque (Sequencer + JB2A gratuit, s'ils sont actifs) =====
+   Un projectile part de l'attaquant vers chaque cible (raté = il passe à côté), puis un impact.
+   Le fichier est choisi dans la base de Sequencer parmi plusieurs candidats : si aucun n'existe, rien ne se passe.
+   Désactivé si Automated Animations est actif (pour ne pas doubler). */
+const ANIM_CANDIDATS = {
+  feu:    { tir: ["jb2a.fire_bolt.orange", "jb2a.fire_bolt", "jb2a.scorching_ray.01.orange", "jb2a.scorching_ray"], impact: ["jb2a.impact.fire.01.orange", "jb2a.explosion.01.orange", "jb2a.impact.008.orange"] },
+  foudre: { tir: ["jb2a.chain_lightning.primary.blue", "jb2a.chain_lightning", "jb2a.lightning_bolt.narrow.blue", "jb2a.lightning_bolt", "jb2a.witch_bolt.blue", "jb2a.witch_bolt"], impact: ["jb2a.static_electricity.01.blue", "jb2a.static_electricity", "jb2a.impact.008.blue"] },
+  givre:  { tir: ["jb2a.ray_of_frost.blue", "jb2a.ray_of_frost", "jb2a.snowball_toss"], impact: ["jb2a.impact_themed.ice_shard.blue", "jb2a.impact.frost", "jb2a.impact.008.blue"] },
+  arcane: { tir: ["jb2a.magic_missile.purple", "jb2a.magic_missile", "jb2a.eldritch_blast.purple", "jb2a.eldritch_blast"], impact: ["jb2a.impact.010.purple", "jb2a.impact.008.purple", "jb2a.impact.004"] },
+  laser:  { tir: ["jb2a.lasershot.red", "jb2a.lasershot", "jb2a.ray_of_frost.green"], impact: ["jb2a.impact.008.red", "jb2a.impact.004"] },
+  tir:    { tir: ["jb2a.bullet.01.orange", "jb2a.bullet.01", "jb2a.bullet"], impact: ["jb2a.impact.004.orange", "jb2a.impact.004"] },
+  melee:  { tir: [], impact: ["jb2a.melee_generic.slash.01.orange", "jb2a.melee_attack.01.trail", "jb2a.impact.004.orange", "jb2a.impact.004"] }
+};
+function entreeSequencer(liste) {
+  const db = globalThis.Sequencer?.Database; if (!db) return null;
+  for (const k of liste) try { if (db.entryExists(k)) return k; } catch (e) {}
+  return null;
+}
+Hooks.on("createChatMessage", (msg) => {
+  try {
+    if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active || game.modules.get("autoanimations")?.active) return;
+    if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;   // une seule fois : chez l'auteur du jet
+    const test = msg.system;
+    if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return;
+    const nat = natureAttaque(test); if (!nat.n) return;
+    const c = ANIM_CANDIDATS[nat.n] ?? ANIM_CANDIDATS.arcane;
+    const tir = entreeSequencer(c.tir), imp = entreeSequencer(c.impact);
+    if (!tir && !imp) return;
+    let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
+    const tokA = att ? (att.isToken ? att.token?.object : canvas.tokens.placeables.find(t => t.actor?.id === att.id)) : null;
+    const seq = new Sequence();
+    for (const t of test.targets) {
+      let tok = null; try { tok = fromUuidSync(t.uuid)?.object; } catch (e) {}
+      if (!tok || tok.document.parent !== canvas.scene) continue;
+      const m = String(t.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+      const touche = m ? Number(m[1]) >= Number(m[2]) : (Number(test.result) || 0) >= 3;
+      if (tir && tokA && tokA !== tok) seq.effect().file(tir).atLocation(tokA).stretchTo(tok).missed(!touche).waitUntilFinished(-500);
+      if (imp && touche) seq.effect().file(imp).atLocation(tok).scaleToObject(1.4);
+    }
+    seq.play();
+  } catch (e) { console.warn("Torg-MJ | animation", e); }
 });
