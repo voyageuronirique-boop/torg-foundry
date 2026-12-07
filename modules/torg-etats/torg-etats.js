@@ -3473,6 +3473,7 @@ const FONCTIONS_TORG = [
     ["monter", "Boutons Monter / Descendre (Rideable)"],
     ["percussion", "Véhicules : enfoncer un mur (bouton et passage à travers un mur)"],
     ["ombreVol", "Ombre au sol sous les jetons en altitude"],
+    ["ailesVol", "Petites ailes animées au-dessus de l'altitude d'un jeton qui vole"],
     ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"]]],
   ["Interface", [
     ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"],
@@ -4430,3 +4431,48 @@ async function annulerDerniere() {
   ui.notifications.info(`Action annulée (${[...g.lib].slice(0, 4).join(", ")}).`);
 }
 Hooks.on("canvasReady", () => setTimeout(majBoutonAnnuler, 600));
+
+
+/* ===== 54. Petites ailes animées au-dessus de l'indicateur d'altitude d'un jeton qui vole ===== */
+function dessinerAile(gr, sens, g) {
+  const e = g * 0.16;   // envergure d'une aile
+  const pts = [0, 0, sens * e * 0.35, -e * 0.55, sens * e, -e * 0.7, sens * e * 0.85, -e * 0.35, sens * e * 0.95, -e * 0.15, sens * e * 0.55, -e * 0.05, sens * e * 0.6, e * 0.12, 0, e * 0.08];
+  if (V8()) gr.poly(pts).fill({ color: 0xffffff, alpha: 0.95 }).stroke({ width: Math.max(1, g * 0.012), color: 0x2a2a2a, alpha: 0.9 });
+  else { gr.lineStyle(Math.max(1, g * 0.012), 0x2a2a2a, 0.9); gr.beginFill(0xffffff, 0.95); gr.drawPolygon(pts); gr.endFill(); }
+}
+function majAiles(tok) {
+  if (!tok || tok.destroyed) return;
+  const vole = actif("ailesVol") && (tok.document.elevation ?? 0) > 0;
+  let W = tok._teAiles;
+  if (W?.destroyed) W = tok._teAiles = null;
+  if (!vole) { if (W) { W.destroy({ children: true }); tok._teAiles = null; } return; }
+  const g = canvas.grid.size;
+  if (!W) {
+    W = new PIXI.Container(); W.eventMode = "none";
+    const gA = new PIXI.Graphics(), dA = new PIXI.Graphics();
+    dessinerAile(gA, -1, g); dessinerAile(dA, 1, g);
+    W.addChild(gA, dA); W._g = gA; W._d = dA;
+    tok.addChild(W); tok._teAiles = W;
+  }
+  // au-dessus du chiffre d'altitude (affiché par Foundry en haut du jeton)
+  W.position.set(tok.w / 2, -g * 0.42);
+}
+Hooks.on("refreshToken", (tok, flags) => { if (flags?.refreshElevation || flags?.refreshSize || flags?.refreshState || flags?.refreshTooltip) majAiles(tok); });
+Hooks.on("updateToken", (td, ch) => { if ("elevation" in ch) majAiles(td.object); });
+Hooks.on("destroyToken", (tok) => { try { tok._teAiles?.destroy({ children: true }); } catch (e) {} });
+Hooks.on("canvasReady", () => {
+  for (const t of canvas.tokens.placeables) majAiles(t);
+  if (canvas.app._teAilesTicker) return;
+  canvas.app._teAilesTicker = true;
+  canvas.app.ticker.add(() => {
+    const ph = performance.now() / 1000;
+    for (const t of canvas.tokens?.placeables ?? []) {
+      const W = t._teAiles; if (!W || W.destroyed) continue;
+      const b = Math.sin(ph * 7 + (t.id?.charCodeAt(1) ?? 0));        // battement
+      W._g.rotation = 0.35 * b; W._d.rotation = -0.35 * b;
+      W._g.scale.y = W._d.scale.y = 0.75 + 0.25 * Math.abs(b);
+      W.position.y = -canvas.grid.size * (0.42 + 0.03 * b);
+      W.visible = t.visible !== false;
+    }
+  });
+});
