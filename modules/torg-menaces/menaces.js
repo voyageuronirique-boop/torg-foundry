@@ -995,6 +995,12 @@ async function gererVehicules() {
       const maj = majImageVehicule(d, data, imgs);
       if (maj) try { await d.update(maj); images++; } catch (e) {}
     }
+    // 3 bis) créatures-montures : image en vol quand elle arrive après coup
+    for (const d of [...docs, ...game.actors]) {
+      const mt = d.type === "threat" && d.getFlag(MOD, "monture"); if (!mt) continue;
+      const vol = imgs.get(`${slugVeh(mt.vehicule ?? d.name)}-vol`);
+      if (vol && d.getFlag(MOD, "imgVol") !== vol) try { await d.setFlag(MOD, "imgVol", vol); images++; } catch (e) {}
+    }
     // 4) armes de bord (d'après les descriptions des livres)
     const armes = await armerVehicules(docs, data);
     await noterReglesVehicules(docs, data.reglesVehicule);
