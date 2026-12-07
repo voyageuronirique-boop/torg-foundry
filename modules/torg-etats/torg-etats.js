@@ -4236,3 +4236,58 @@ Hooks.once("init", () => {
     return orig.apply(this, args);
   };
 });
+
+/* ===== 51. Effet d'un sort / miracle / pouvoir posé sur la cible =====
+   Beaucoup de sorts n'ont pas d'effet actif dans le système : rien n'apparaît sur la cible.
+   Quand un pouvoir réussit (Simple ou mieux) contre des cibles et dure dans le temps, le module pose sur chaque cible
+   un effet à son nom (durée en rounds si elle est en rounds/minutes), avec le texte du résultat obtenu.
+   Son aura : celle réglée sur le sort, sinon malus (sort opposé à une défense de la cible) ou bonus (sort de soutien).
+   L'effet disparaît tout seul à la fin de sa durée en combat ; sinon, on le retire à la main (fiche, onglet effets). */
+function dureeEnRounds(txt) {
+  const t = String(txt ?? "").toLowerCase();
+  if (!t || /instantan/.test(t)) return { saute: true };
+  let m = t.match(/(\d+)\s*rounds?/); if (m) return { rounds: Number(m[1]) };
+  m = t.match(/(\d+)\s*minutes?/); if (m) return { rounds: Number(m[1]) * 6 };
+  return { rounds: null, texte: txt };
+}
+const sortsPoses = new Set();
+Hooks.on("createChatMessage", async (msg) => {
+  try {
+    if (!estMJActif() || !actif("auras")) return;
+    const test = msg.system;
+    if (test?.testType !== "power" || !(Number(test.result) >= 3) || !test.targets?.length || sortsPoses.has(msg.id)) return;
+    const it = armeDuTest(test); if (!it) return;
+    if (it.effects?.size) return;                       // le système (ou l'objet) gère déjà ses effets
+    const d = dureeEnRounds(it.system?.duration); if (d.saute) return;
+    if (it.system?.isAttack && !d.rounds) return;       // sort d'attaque sans durée : rien à poser
+    sortsPoses.add(msg.id);
+    const hostile = /^target|cible/i.test(String(it.system?.dn ?? ""));
+    const aura = it.getFlag(MOD, "aura") ?? auraCat(hostile ? "malus" : "bonus");
+    const niv = Number(test.result) >= 5 ? "outstanding" : Number(test.result) >= 4 ? "good" : "standard";
+    const lib = { standard: "Simple", good: "Supérieur", outstanding: "Spectaculaire" }[niv];
+    const texte = [it.system?.standard, niv !== "standard" ? it.system?.good : "", niv === "outstanding" ? it.system?.outstanding : ""].filter(Boolean).join("");
+    const lanceur = test.actor ? fromUuidSync(test.actor) : null;
+    for (const t of test.targets) {
+      let a = null; try { a = fromUuidSync(t.uuid)?.actor ?? fromUuidSync(t.actorUuid); } catch (e) {}
+      if (!a) continue;
+      const deja = a.effects.find(e => e.origin === it.uuid && e.getFlag(MOD, "sortCible"));
+      if (deja) try { await deja.delete(); } catch (e) {}
+      const eff = {
+        name: `${it.name} (${lib})`, img: it.img, origin: it.uuid, disabled: false,
+        description: `<p><b>${foundry.utils.escapeHTML(lanceur?.name ?? "")}</b> — ${foundry.utils.escapeHTML(it.name)}, succès ${lib}. Durée : ${foundry.utils.escapeHTML(String(it.system?.duration ?? "?"))}.</p>${texte}`,
+        flags: { [MOD]: { sortCible: true, aura } }
+      };
+      if (d.rounds && game.combat?.started) eff.duration = { rounds: d.rounds, startRound: game.combat.round, startTurn: game.combat.turn, combat: game.combat.id };
+      try { await a.createEmbeddedDocuments("ActiveEffect", [eff]); } catch (e) { console.warn("Torg-MJ | effet de sort", e); }
+    }
+  } catch (e) { console.warn("Torg-MJ | effet de sort", e); }
+});
+/* fin de durée : à chaque changement de round, on retire les effets de sort expirés */
+Hooks.on("updateCombat", async (combat, ch) => {
+  if (!estMJActif() || !("round" in ch || "turn" in ch)) return;
+  for (const cb of combat.combatants) {
+    const a = cb.actor; if (!a) continue;
+    const fini = a.effects.filter(e => e.getFlag(MOD, "sortCible") && e.duration?.rounds && (e.duration.remaining ?? 1) <= 0).map(e => e.id);
+    if (fini.length) try { await a.deleteEmbeddedDocuments("ActiveEffect", fini); } catch (e) {}
+  }
+});
