@@ -1003,7 +1003,7 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   const el = html instanceof HTMLElement ? html : html?.[0];
   const col = el?.querySelector(".col.left");
   if (!col || col.querySelector('[data-action="tm-vol"]')) return;
-  const enVol = td.texture.src === vol;
+  const enVol = td.getFlag(MOD, "enVol") ?? (td.texture.src === vol);
   const b = document.createElement("button");
   b.type = "button"; b.className = "control-icon"; b.dataset.action = "tm-vol";
   b.dataset.tooltip = enVol ? "Atterrir (image au sol)" : "Prendre son envol (image en vol)";
@@ -1013,7 +1013,20 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     const sol = a.prototypeToken?.texture?.src ?? a.img;
     // en vol : on lui donne de l'altitude (ombre au sol, ne marche plus sur personne) ; au sol : altitude 0
     const haut = Math.max(td.elevation ?? 0, (td.parent?.grid?.distance || 1) * 3);
-    await td.update({ "texture.src": enVol ? sol : vol, elevation: enVol ? 0 : haut });
+    const cible = enVol ? sol : vol;
+    // en vol, l'image est ajustée à la longueur du corps : la bête garde sa taille et ses ailes dépassent du jeton
+    const or = td.flags?.["torg-etats"]?.orient;
+    const axe = or && (or.angle ?? 0) % 180 ? "width" : "height";
+    const maj = { elevation: enVol ? 0 : haut, "texture.fit": enVol ? "contain" : axe, [`flags.${MOD}.enVol`]: !enVol };
+    if (or && globalThis.TorgOrienter) {
+      // jeton déjà tourné : on change l'image de base puis on refait l'image tournée dans le même sens
+      maj["flags.torg-etats.orient.src"] = cible;
+      await td.update(maj);
+      try { await globalThis.TorgOrienter(td, or.angle ?? 0); } catch (e) { await td.update({ "texture.src": cible }); }
+    } else {
+      maj["texture.src"] = cible;
+      await td.update(maj);
+    }
     hud.close?.();
   });
   col.appendChild(b);

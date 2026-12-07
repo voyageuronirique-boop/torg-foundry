@@ -2345,9 +2345,13 @@ async function orienter(td, angle) {
   const swap = angle % 180 !== 0;
   const w = swap ? f.h0 : f.w0, h = swap ? f.w0 : f.h0;
   const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
-  await td.update({ width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: 0,
-    "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src, w0: f.w0, h0: f.h0 } }, { animate: false, teOrient: true });
+  const maj = { width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: 0,
+    "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src, w0: f.w0, h0: f.h0 } };
+  // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
+  if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swap ? "width" : "height";
+  await td.update(maj, { animate: false, teOrient: true });
 }
+globalThis.TorgOrienter = orienter;
 async function quartDeTour(td, sens) {
   try {
     const a = td.getFlag(MOD, "orient")?.angle ?? 0;
