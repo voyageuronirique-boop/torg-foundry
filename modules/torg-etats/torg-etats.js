@@ -3573,11 +3573,11 @@ function calqueAura(spec, r, g, graine) {
     case "etoiles": {
       const n = 7, bras = [];
       for (let i = 0; i < n; i++) {
-        const st = new PIXI.Graphics(), e = g * (0.07 + 0.03 * (i % 3));
+        const st = new PIXI.Graphics(), e = g * (0.1 + 0.04 * (i % 3));
         poly(st, [0, -e, e * 0.25, -e * 0.25, e, 0, e * 0.25, e * 0.25, 0, e, -e * 0.25, e * 0.25, -e, 0, -e * 0.25, -e * 0.25], clair, 1);
         st.blendMode = ADD(); C.addChild(st); bras.push(st);
       }
-      const halo = new PIXI.Graphics(); anneau(halo, r, g * 0.03, col, 0.35); halo.filters = [new PIXI.BlurFilter(g * 0.04)]; C.addChildAt(halo, 0);
+      const halo = new PIXI.Graphics(); anneau(halo, r, g * 0.06, col, 0.6); halo.filters = [new PIXI.BlurFilter(g * 0.04)]; C.addChildAt(halo, 0);
       C._anim = (t) => bras.forEach((st, i) => {
         const a = t * 0.6 + (i / n) * Math.PI * 2, rr = r + g * 0.06 * Math.sin(t * 1.3 + i);
         st.position.set(Math.cos(a) * rr, Math.sin(a) * rr); st.rotation = t * 2 + i;
@@ -3588,13 +3588,13 @@ function calqueAura(spec, r, g, graine) {
     case "fumee": {
       const n = 12, bouf = [];
       for (let i = 0; i < n; i++) {
-        const b = new PIXI.Graphics(); cercle(b, 0, 0, g * 0.16, col, 1); b.filters = [new PIXI.BlurFilter(g * 0.08)]; C.addChild(b); bouf.push(b);
+        const b = new PIXI.Graphics(); cercle(b, 0, 0, g * 0.2, col, 1); b.filters = [new PIXI.BlurFilter(g * 0.07)]; C.addChild(b); bouf.push(b);
       }
       C._anim = (t) => bouf.forEach((b, i) => {
         const ph = (t * 0.15 + i / n) % 1, a = (i / n) * Math.PI * 2 + t * 0.12;
         const rr = r + g * 0.05 + ph * g * 0.35;
         b.position.set(Math.cos(a) * rr, Math.sin(a) * rr); b.scale.set(0.7 + ph * 1.1);
-        b.alpha = (spec.flicker && Math.random() < 0.08 ? 0.05 : 0.55) * (1 - ph);
+        b.alpha = (spec.flicker && Math.random() < 0.08 ? 0.05 : 0.9) * (1 - ph * 0.8);
       });
       break;
     }
@@ -3612,8 +3612,9 @@ function calqueAura(spec, r, g, graine) {
       break;
     }
     default: {   // halo
-      const gr = new PIXI.Graphics(); anneau(gr, r, g * 0.07, col, 0.9); gr.filters = [new PIXI.BlurFilter(g * 0.06)]; C.addChild(gr);
-      C._anim = (t) => { gr.alpha = (spec.flicker && Math.random() < 0.12) ? 0.1 : 0.55 + 0.35 * Math.sin(t * 2.2 + graine); };
+      const lueur = new PIXI.Graphics(); anneau(lueur, r, g * 0.16, col, 0.8); lueur.filters = [new PIXI.BlurFilter(g * 0.08)]; lueur.blendMode = ADD(); C.addChild(lueur);
+      const gr = new PIXI.Graphics(); anneau(gr, r, g * 0.05, clair, 1); C.addChild(gr);
+      C._anim = (t) => { const a = (spec.flicker && Math.random() < 0.12) ? 0.15 : 0.7 + 0.3 * Math.sin(t * 2.2 + graine); gr.alpha = a; lueur.alpha = a; };
     }
   }
   return C;
@@ -3627,10 +3628,12 @@ function majAura(tok) {
   if (A && !A.destroyed && A._cle === cle) return;
   if (A) A.destroy({ children: true });
   A = new PIXI.Container(); A._cle = cle; A.eventMode = "none";
-  const r0 = Math.max(tok.w, tok.h) / 2, g = canvas.grid.size, graine = (tok.id?.charCodeAt(0) ?? 0) % 10;
+  const g = canvas.grid.size, r0 = Math.max(tok.w, tok.h) / 2 + g * 0.04, graine = (tok.id?.charCodeAt(0) ?? 0) % 10;
   specs.forEach((x, i) => A.addChild(calqueAura(x, r0 + g * (0.06 + i * 0.14), g, graine + i)));
   // posée sur le plateau juste sous l'image du jeton, et recentrée sur lui à chaque image (suit les déplacements)
-  A.elevation = tok.document.elevation ?? 0; A.sortLayer = 700; A.sort = (tok.document.sort ?? 0) - 0.5;
+  // par défaut AU-DESSUS du jeton (surcouche bien visible, même avec le cadre décoratif du jeton)
+  const dessus = game.settings.get(MOD, "auraDessus");
+  A.elevation = tok.document.elevation ?? 0; A.sortLayer = 700; A.sort = (tok.document.sort ?? 0) + (dessus ? 0.5 : -0.5);
   placerAura(tok, A);
   try { canvas.primary.addChild(A); canvas.primary.sortDirty = true; } catch (e) { tok.addChildAt(A, 0); A._dansJeton = true; }
   tok._teAura = A;
@@ -3722,6 +3725,11 @@ Hooks.once("init", () => {
   game.settings.register(MOD, "pasDeRotationAuto", {
     name: "Personnages : pas de rotation automatique", hint: "Les jetons carrés (personnages, créatures) gardent leur orientation quand ils se déplacent. Les véhicules s'orientent quand même dans le sens de la marche.",
     scope: "world", config: true, type: Boolean, default: true
+  });
+  game.settings.register(MOD, "auraDessus", {
+    name: "Auras au-dessus des jetons", hint: "Coché : l'aura passe par-dessus le jeton et son cadre (bien visible). Décoché : elle reste dessous, plus discrète.",
+    scope: "world", config: true, type: Boolean, default: true,
+    onChange: () => { if (canvas?.ready) for (const t of canvas.tokens.placeables) { t._teAura?.destroy({ children: true }); t._teAura = null; majAura(t); } }
   });
   game.settings.register(MOD, "aurasDefaut", { scope: "world", config: false, type: Object, default: {} });
   game.settings.registerMenu(MOD, "menuAuras", {
