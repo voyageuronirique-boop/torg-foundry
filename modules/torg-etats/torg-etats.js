@@ -2368,7 +2368,7 @@ globalThis.TorgOrienter = orienter;
 
 /* Débord : l'image est plus grande que le jeton (queue, cou) ; la tête reste calée sur le bord avant.
    Alt + molette pour régler ; gardé sur le jeton et sur la fiche de base. Valeur par défaut pour les bêtes à queue. */
-const QUEUE = /drake|raptor|saure|tric[ée]ratops|dragon|wyvern/i;
+const QUEUE = /drake|raptor|saure|saurus|tric[ée]ratops|dragon|wyvern/i;
 function debordDe(td) {
   const v = td.getFlag(MOD, "debord") ?? game.actors.get(td.actorId)?.getFlag(MOD, "debord");
   if (v != null) return v;
