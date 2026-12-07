@@ -3488,39 +3488,127 @@ Hooks.once("init", () => {
 });
 
 /* ===== 42. Auras persistantes autour des jetons =====
-   Or = bonus (effet actif sans état négatif) · rouge = malus (Gêné, Vulnérable, Entravé…) ·
-   bleu = concentration (sort ou pouvoir maintenu) · gris vacillant = déconnecté.
-   Dessinées par le module (aucune dépendance), elles pulsent doucement et suivent le jeton. */
+   Catégories par défaut (réglables par le MJ : bouton « Styles d'aura » dans les paramètres du module) :
+   bonus = halo doré · malus = fumée rouge · concentration = étoiles bleues · déconnecté = fumée grise qui vacille.
+   Un sort, miracle ou pouvoir peut avoir SON aura (bouton « Aura » dans l'en-tête de sa fiche) : style + couleur ;
+   elle s'affiche tant qu'un effet venant de lui est actif sur le personnage.
+   Styles : halo, flammes (façon super saiyan), étoiles, fumée, irisé (huile / arc-en-ciel). Dessinés par le module. */
 const AURA_MALUS = new Set(["stymied", "veryStymied", "vulnerable", "veryVulnerable", "restrained", "malfunction"]);
-function couleursAura(actor) {
+const STYLES_AURA = { halo: "Halo lumineux", flammes: "Flammes (super saiyan)", etoiles: "Étoiles qui tournent", fumee: "Fumée", irise: "Irisé (huile, arc-en-ciel)" };
+const AURA_DEFAUT = {
+  bonus: { style: "halo", color: "#ffc83d" }, malus: { style: "fumee", color: "#c0282d" },
+  concentration: { style: "etoiles", color: "#5aa0ff" }, deconnexion: { style: "fumee", color: "#9a9a9a", flicker: true }
+};
+const hexNum = (c) => typeof c === "number" ? c : (parseInt(String(c ?? "#ffffff").replace("#", ""), 16) || 0xffffff);
+function auraCat(cle) {
+  let r = {};
+  try { r = game.settings.get(MOD, "aurasDefaut")?.[cle] ?? {}; } catch (e) {}
+  return { ...AURA_DEFAUT[cle], ...r };
+}
+function itemDeEffet(e) {
+  if (!e?.origin) return null;
+  try { const o = fromUuidSync(e.origin); return o instanceof Item ? o : (o?.parent instanceof Item ? o.parent : null); } catch (err) { return null; }
+}
+function aurasActeur(actor) {
   if (!actor) return [];
-  const st = actor.statuses ?? new Set(), c = [];
+  const st = actor.statuses ?? new Set(), out = [];
   if (st.has("dead")) return [];
-  if (st.has("disconnected")) c.push({ col: 0x9a9a9a, flicker: true });
-  if (st.has("concentrating")) c.push({ col: 0x5aa0ff });
-  if ([...st].some(s => AURA_MALUS.has(s))) c.push({ col: 0xc0282d });
-  const bonus = actor.appliedEffects?.some?.(e => !e.statuses?.size && !e.disabled && (e.changes ?? []).some(ch => Number(ch.value) > 0));
-  if (bonus) c.push({ col: 0xffc83d });
-  return c;
+  const vus = new Set(); let bonus = false, sansConc = false;
+  for (const e of actor.appliedEffects ?? []) {
+    if (e.disabled) continue;
+    const it = itemDeEffet(e), a = it?.getFlag?.(MOD, "aura") ?? e.getFlag?.(MOD, "aura");
+    if (a?.style && a.style !== "aucune") { if (e.statuses?.has?.("concentrating")) sansConc = true; const k = it?.uuid ?? e.id; if (!vus.has(k)) { vus.add(k); out.push({ style: a.style, color: a.color }); } continue; }
+    if (a?.style === "aucune") continue;
+    if (!e.statuses?.size && (e.changes ?? []).some(ch => Number(ch.value) > 0)) bonus = true;
+  }
+  if (st.has("disconnected")) out.push(auraCat("deconnexion"));
+  if (st.has("concentrating") && !sansConc) out.push(auraCat("concentration"));
+  if ([...st].some(x => AURA_MALUS.has(x))) out.push(auraCat("malus"));
+  if (bonus) out.push(auraCat("bonus"));
+  return out.filter(x => x.style && x.style !== "aucune");
+}
+const ADD = () => (typeof PIXI.Graphics.prototype.circle === "function") ? "add" : PIXI.BLEND_MODES.ADD;
+function cercle(gr, x, y, r, col, a) { if (V8()) gr.circle(x, y, r).fill({ color: col, alpha: a }); else { gr.beginFill(col, a); gr.drawCircle(x, y, r); gr.endFill(); } }
+function poly(gr, pts, col, a) { if (V8()) gr.poly(pts).fill({ color: col, alpha: a }); else { gr.beginFill(col, a); gr.drawPolygon(pts); gr.endFill(); } }
+function anneau(gr, r, ep, col, a) { if (V8()) gr.circle(0, 0, r).stroke({ width: ep, color: col, alpha: a }); else { gr.lineStyle(ep, col, a); gr.drawCircle(0, 0, r); } }
+/* Fabrique un calque animé pour un style ; renvoie un conteneur avec _anim(t) */
+function calqueAura(spec, r, g, graine) {
+  const col = hexNum(spec.color), C = new PIXI.Container(); C.eventMode = "none";
+  const clair = (() => { const R = (col >> 16) & 255, G = (col >> 8) & 255, B = col & 255; const m = (v) => Math.min(255, v + (255 - v) * 0.6); return (m(R) << 16) | (m(G) << 8) | m(B); })();
+  switch (spec.style) {
+    case "flammes": {
+      const gr = new PIXI.Graphics(); gr.blendMode = ADD(); gr.filters = [new PIXI.BlurFilter(g * 0.03)]; C.addChild(gr);
+      const n = 22;
+      C._anim = (t) => {
+        gr.clear();
+        for (const [k, coul, al] of [[1, col, 0.55], [0.6, clair, 0.6]]) for (let i = 0; i < n; i++) {
+          const a = (i / n) * Math.PI * 2 + Math.sin(t * 0.7 + i) * 0.05, l = g * (0.22 + 0.18 * Math.abs(Math.sin(t * 6 + i * 2.3 + graine))) * k;
+          const w = (Math.PI * 2 / n) * 0.75, r1 = r - g * 0.04;
+          poly(gr, [Math.cos(a - w / 2) * r1, Math.sin(a - w / 2) * r1, Math.cos(a) * (r1 + l), Math.sin(a) * (r1 + l), Math.cos(a + w / 2) * r1, Math.sin(a + w / 2) * r1], coul, al);
+        }
+        anneau(gr, r, g * 0.05, clair, 0.5);
+      };
+      break;
+    }
+    case "etoiles": {
+      const n = 7, bras = [];
+      for (let i = 0; i < n; i++) {
+        const st = new PIXI.Graphics(), e = g * (0.07 + 0.03 * (i % 3));
+        poly(st, [0, -e, e * 0.25, -e * 0.25, e, 0, e * 0.25, e * 0.25, 0, e, -e * 0.25, e * 0.25, -e, 0, -e * 0.25, -e * 0.25], clair, 1);
+        st.blendMode = ADD(); C.addChild(st); bras.push(st);
+      }
+      const halo = new PIXI.Graphics(); anneau(halo, r, g * 0.03, col, 0.35); halo.filters = [new PIXI.BlurFilter(g * 0.04)]; C.addChildAt(halo, 0);
+      C._anim = (t) => bras.forEach((st, i) => {
+        const a = t * 0.6 + (i / n) * Math.PI * 2, rr = r + g * 0.06 * Math.sin(t * 1.3 + i);
+        st.position.set(Math.cos(a) * rr, Math.sin(a) * rr); st.rotation = t * 2 + i;
+        st.alpha = 0.45 + 0.55 * Math.abs(Math.sin(t * 3 + i * 1.7)); st.tint = col;
+      });
+      break;
+    }
+    case "fumee": {
+      const n = 12, bouf = [];
+      for (let i = 0; i < n; i++) {
+        const b = new PIXI.Graphics(); cercle(b, 0, 0, g * 0.16, col, 1); b.filters = [new PIXI.BlurFilter(g * 0.08)]; C.addChild(b); bouf.push(b);
+      }
+      C._anim = (t) => bouf.forEach((b, i) => {
+        const ph = (t * 0.15 + i / n) % 1, a = (i / n) * Math.PI * 2 + t * 0.12;
+        const rr = r + g * 0.05 + ph * g * 0.35;
+        b.position.set(Math.cos(a) * rr, Math.sin(a) * rr); b.scale.set(0.7 + ph * 1.1);
+        b.alpha = (spec.flicker && Math.random() < 0.08 ? 0.05 : 0.55) * (1 - ph);
+      });
+      break;
+    }
+    case "irise": {
+      const gr = new PIXI.Graphics(); C.addChild(gr); gr.filters = [new PIXI.BlurFilter(g * 0.03)];
+      C._anim = (t) => {
+        gr.clear(); const n = 36;
+        for (let i = 0; i < n; i++) {
+          const h = ((i / n) + t * 0.15) % 1, rgb = PIXI.Color ? new PIXI.Color({ h: h * 360, s: 80, v: 100 }).toNumber() : col;
+          const a0 = (i / n) * Math.PI * 2, a1 = a0 + Math.PI * 2 / n + 0.02, rr = r + g * 0.03 * Math.sin(t * 2 + i * 0.5);
+          if (V8()) gr.arc(0, 0, rr, a0, a1).stroke({ width: g * 0.08, color: rgb, alpha: 0.7 });
+          else { gr.lineStyle(g * 0.08, rgb, 0.7); gr.moveTo(Math.cos(a0) * rr, Math.sin(a0) * rr); gr.arc(0, 0, rr, a0, a1); }
+        }
+      };
+      break;
+    }
+    default: {   // halo
+      const gr = new PIXI.Graphics(); anneau(gr, r, g * 0.07, col, 0.9); gr.filters = [new PIXI.BlurFilter(g * 0.06)]; C.addChild(gr);
+      C._anim = (t) => { gr.alpha = (spec.flicker && Math.random() < 0.12) ? 0.1 : 0.55 + 0.35 * Math.sin(t * 2.2 + graine); };
+    }
+  }
+  return C;
 }
 function majAura(tok) {
   if (!tok || tok.destroyed) return;
-  const cols = actif("auras") ? couleursAura(tok.actor) : [];
-  const cle = cols.map(x => x.col).join(",") + "|" + tok.w;
+  const specs = actif("auras") ? aurasActeur(tok.actor) : [];
+  const cle = specs.map(x => `${x.style}:${x.color}`).join(",") + "|" + tok.w + "|" + tok.h;
   let A = tok._teAura;
-  if (!cols.length) { if (A) { A.destroy({ children: true }); tok._teAura = null; } return; }
+  if (!specs.length) { if (A) { A.destroy({ children: true }); tok._teAura = null; } return; }
   if (A && !A.destroyed && A._cle === cle) return;
   if (A) A.destroy({ children: true });
   A = new PIXI.Container(); A._cle = cle; A.eventMode = "none";
-  const v8 = typeof PIXI.Graphics.prototype.circle === "function";
-  const r0 = Math.max(tok.w, tok.h) / 2, g = canvas.grid.size;
-  cols.forEach((x, i) => {
-    const gr = new PIXI.Graphics(), r = r0 + g * (0.06 + i * 0.09), ep = g * 0.07;
-    if (v8) gr.circle(0, 0, r).stroke({ width: ep, color: x.col, alpha: 0.9 }); else { gr.lineStyle(ep, x.col, 0.9); gr.drawCircle(0, 0, r); }
-    gr.filters = [new PIXI.BlurFilter(g * 0.06)];
-    gr._flicker = !!x.flicker;
-    A.addChild(gr);
-  });
+  const r0 = Math.max(tok.w, tok.h) / 2, g = canvas.grid.size, graine = (tok.id?.charCodeAt(0) ?? 0) % 10;
+  specs.forEach((x, i) => A.addChild(calqueAura(x, r0 + g * (0.06 + i * 0.14), g, graine + i)));
   A.position.set(tok.w / 2, tok.h / 2);
   tok.addChildAt(A, 0); tok._teAura = A;
 }
@@ -3530,6 +3618,8 @@ function majAurasActeur(actor) {
 }
 Hooks.on("refreshToken", (tok, flags) => { if (flags?.refreshSize || flags?.refreshState || !tok._teAura) majAura(tok); });
 for (const h of ["createActiveEffect", "updateActiveEffect", "deleteActiveEffect"]) Hooks.on(h, (e) => majAurasActeur(e.parent instanceof Actor ? e.parent : e.parent?.parent));
+Hooks.on("updateItem", (it) => { if (it.parent instanceof Actor) majAurasActeur(it.parent); else if (canvas?.ready) for (const t of canvas.tokens.placeables) majAura(t); });
+Hooks.on("updateSetting", (st) => { if (st.key === `${MOD}.aurasDefaut` && canvas?.ready) for (const t of canvas.tokens.placeables) { t._teAura?.destroy({ children: true }); t._teAura = null; majAura(t); } });
 Hooks.on("canvasReady", () => {
   for (const t of canvas.tokens.placeables) majAura(t);
   if (canvas.app._teAuraTicker) return;
@@ -3537,10 +3627,71 @@ Hooks.on("canvasReady", () => {
   canvas.app.ticker.add(() => {
     const ph = performance.now() / 1000;
     for (const t of canvas.tokens?.placeables ?? []) {
-      const A = t._teAura; if (!A || A.destroyed) continue;
-      const p = 0.55 + 0.35 * Math.sin(ph * 2.2 + t.id.charCodeAt(0));
-      for (const gr of A.children) gr.alpha = gr._flicker ? (Math.random() < 0.12 ? 0.1 : p) : p;
+      const A = t._teAura; if (!A || A.destroyed || !t.visible) { if (A) A.visible = !!t.visible; continue; }
+      A.visible = true;
+      for (const c of A.children) try { c._anim?.(ph); } catch (e) {}
     }
+  });
+});
+
+/* Choisir l'aura : un formulaire (style + couleur), avec un aperçu du style */
+async function choisirAura(titre, actuel = {}, avecDefaut = true) {
+  const opts = (avecDefaut ? `<option value="">Par défaut (selon le type d'effet)</option>` : "") + `<option value="aucune" ${actuel.style === "aucune" ? "selected" : ""}>Aucune aura</option>`
+    + Object.entries(STYLES_AURA).map(([k, l]) => `<option value="${k}" ${actuel.style === k ? "selected" : ""}>${l}</option>`).join("");
+  return foundry.applications.api.DialogV2.prompt({
+    window: { title: titre, icon: "fa-solid fa-sun" },
+    content: `<div class="te-aura-form"><label>Style <select name="style">${opts}</select></label>
+      <label>Couleur <input type="color" name="color" value="${actuel.color ?? "#ffc83d"}"></label>
+      <p class="te-note">Visible sur le jeton tant que l'effet est actif. Les flammes conviennent aux boosts, les étoiles aux soutiens divins, la fumée aux malédictions, l'irisé à la magie étrange.</p></div>`,
+    ok: { label: "Enregistrer", icon: "fa-solid fa-floppy-disk", callback: (ev, b) => ({ style: b.form.elements.style.value, color: b.form.elements.color.value }) },
+    rejectClose: false
+  });
+}
+/* Bouton « Aura » dans l'en-tête de la fiche d'un sort / miracle / pouvoir / objet */
+Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+  if (!Array.isArray(controls) || controls.some(c => c.action === "teAura")) return;
+  const it = app.document ?? app.item;
+  if (!(it instanceof Item) || !it.isOwner || !actif("auras")) return;
+  controls.push({ action: "teAura", icon: "fa-solid fa-sun", label: "Aura de cet effet", onClick: async () => {
+    const r = await choisirAura(`Aura : ${it.name}`, it.getFlag(MOD, "aura") ?? {});
+    if (!r) return;
+    if (!r.style) await it.unsetFlag(MOD, "aura"); else await it.setFlag(MOD, "aura", r);
+    ui.notifications.info(r.style ? `${it.name} : aura enregistrée.` : `${it.name} : aura par défaut.`);
+  } });
+});
+/* Styles par défaut, réglables par le MJ */
+class StylesAura extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-styles-aura", tag: "form",
+    window: { title: "Styles d'aura par défaut", icon: "fa-solid fa-sun" },
+    position: { width: 520, height: "auto" },
+    form: { handler: StylesAura.enregistrer, closeOnSubmit: true }
+  };
+  async _renderHTML() {
+    const lib = { bonus: "Bonus (effet positif)", malus: "Malus (Gêné, Vulnérable, Entravé…)", concentration: "Concentration", deconnexion: "Déconnecté" };
+    const lignes = Object.keys(AURA_DEFAUT).map(k => {
+      const v = auraCat(k);
+      const opts = `<option value="aucune" ${v.style === "aucune" ? "selected" : ""}>Aucune</option>` + Object.entries(STYLES_AURA).map(([s, l]) => `<option value="${s}" ${v.style === s ? "selected" : ""}>${l}</option>`).join("");
+      return `<div class="te-aura-ligne"><span>${lib[k]}</span><select name="${k}.style">${opts}</select><input type="color" name="${k}.color" value="${v.color}"></div>`;
+    }).join("");
+    return `<div class="te-aura-form">${lignes}<p class="te-note">Un sort ou un pouvoir peut avoir sa propre aura : bouton « Aura » (soleil) en haut de sa fiche.</p>
+      <div class="te-fct-boutons"><button type="button" data-raz><i class="fa-solid fa-rotate-left"></i> Valeurs d'origine</button><button type="submit"><i class="fa-solid fa-floppy-disk"></i> Enregistrer</button></div></div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelector("[data-raz]")?.addEventListener("click", async () => { await game.settings.set(MOD, "aurasDefaut", {}); this.close(); });
+  }
+  static async enregistrer(event, form) {
+    const v = {};
+    for (const k of Object.keys(AURA_DEFAUT)) v[k] = { style: form.elements[`${k}.style`].value, color: form.elements[`${k}.color`].value };
+    await game.settings.set(MOD, "aurasDefaut", v);
+  }
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "aurasDefaut", { scope: "world", config: false, type: Object, default: {} });
+  game.settings.registerMenu(MOD, "menuAuras", {
+    name: "Auras", label: "Styles d'aura par défaut", icon: "fa-solid fa-sun",
+    hint: "Style et couleur des auras de bonus, malus, concentration et déconnexion.", type: StylesAura, restricted: true
   });
 });
 

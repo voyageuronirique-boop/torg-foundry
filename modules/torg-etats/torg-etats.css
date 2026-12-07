@@ -366,3 +366,10 @@ li.card .te-poser:hover i { color: #000; }
 #te-selection span { color: #f6efdd; font-size: 12px; padding: 0 3px; }
 #te-selection button { width: 22px; height: 28px; padding: 0; line-height: 1; background: #f6efdd; color: #1f1a14; border: 0; border-radius: 4px; }
 #te-selection button:hover { background: #ffb3a6; }
+
+/* Auras */
+.te-aura-form { display: flex; flex-direction: column; gap: 8px; }
+.te-aura-form label { display: flex; align-items: center; gap: 8px; }
+.te-aura-form select { flex: 1; }
+.te-aura-ligne { display: grid; grid-template-columns: 1fr 180px 48px; gap: 8px; align-items: center; }
+.te-aura-form input[type="color"] { width: 48px; height: 28px; padding: 0; border: none; background: none; }
