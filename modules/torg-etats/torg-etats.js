@@ -2264,14 +2264,14 @@ globalThis.TorgCarteMenace = (a) => { if (a?.type === "threat") afficherCarteMen
 Hooks.once("init", () => {
   game.settings.register(MOD, "ctrlMoletteTaille", {
     name: "Molette : taille et rotation des jetons",
-    hint: "Jetons sélectionnés : Ctrl + molette = agrandir/réduire ; Maj + molette = tourner (45°) ; Ctrl + Maj + molette = tourner finement (15°).",
+    hint: "Jetons sélectionnés : Ctrl + molette = agrandir/réduire ; Maj + molette = tourner (45°) ; Ctrl + Maj + molette = tourner finement (15°) ; Alt + molette = agrandir l'image seule (la queue dépasse).",
     scope: "client", config: true, type: Boolean, default: true
   });
 });
 Hooks.once("ready", () => {
   let enCours = false;
   window.addEventListener("wheel", async (ev) => {
-    if (!(ev.ctrlKey || ev.shiftKey) || !game.settings.get(MOD, "ctrlMoletteTaille")) return;
+    if (!(ev.ctrlKey || ev.shiftKey || ev.altKey) || !game.settings.get(MOD, "ctrlMoletteTaille")) return;
     if (!canvas?.ready || !(ev.target instanceof HTMLCanvasElement)) return;
     if (canvas.activeLayer !== canvas.tokens) return;
     const jetons = canvas.tokens?.controlled?.filter(t => t.document.isOwner) ?? [];
@@ -2283,6 +2283,11 @@ Hooks.once("ready", () => {
     enCours = true;
     const sens = delta < 0 ? 1 : -1;
     try {
+      if (ev.altKey && !ev.ctrlKey && !ev.shiftKey) {
+        // Alt + molette : agrandir l'image seule (la queue dépasse du jeton, la tête reste au bord avant)
+        for (const t of jetons) await reglerDebord(t.document, Math.round((debordDe(t.document) + 0.05 * sens) * 100) / 100);
+        return;
+      }
       if (ev.shiftKey) {
         // Jetons non carrés (véhicules…) : quart de tour, l'emprise suit (image tournée + largeur/hauteur échangées)
         const rect = actif("orientation") ? jetons.filter(t => t.document.width !== t.document.height) : [];
@@ -2349,9 +2354,49 @@ async function orienter(td, angle) {
     "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src, w0: f.w0, h0: f.h0 } };
   // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
   if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swap ? "width" : "height";
+  appliquerDebord(td, maj, debordDe(td), angle);
   await td.update(maj, { animate: false, teOrient: true });
 }
 globalThis.TorgOrienter = orienter;
+
+/* Débord : l'image est plus grande que le jeton (queue, cou) ; la tête reste calée sur le bord avant.
+   Alt + molette pour régler ; gardé sur le jeton et sur la fiche de base. Valeur par défaut pour les bêtes à queue. */
+const QUEUE = /drake|raptor|saure|tric[ée]ratops|dragon|wyvern/i;
+function debordDe(td) {
+  const v = td.getFlag(MOD, "debord") ?? game.actors.get(td.actorId)?.getFlag(MOD, "debord");
+  if (v != null) return v;
+  return QUEUE.test(td.actor?.name ?? td.name ?? "") ? 1.3 : 1;
+}
+function appliquerDebord(td, maj, s, angle) {
+  s = Math.min(2, Math.max(1, Number(s) || 1));
+  const tete = (((avantDe(td) + (angle ?? 0)) % 360) + 360) % 360, b = 1 / (2 * s);
+  const sx = Math.sign(td.texture.scaleX || 1), sy = Math.sign(td.texture.scaleY || 1);
+  maj["texture.scaleX"] = s * sx; maj["texture.scaleY"] = s * sy;
+  maj["texture.anchorX"] = tete === 90 ? 1 - b : tete === 270 ? b : 0.5;
+  maj["texture.anchorY"] = tete === 0 ? b : tete === 180 ? 1 - b : 0.5;
+  return maj;
+}
+async function reglerDebord(td, s) {
+  s = Math.min(2, Math.max(1, s));
+  const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
+  const maj = appliquerDebord(td, { [`flags.${MOD}.debord`]: s }, s, angle);
+  await td.update(maj, { teOrient: true });
+  const base = game.actors.get(td.actorId);
+  if (base?.isOwner) try {
+    const pm = appliquerDebord(td, {}, s, 0);
+    await base.update({ [`flags.${MOD}.debord`]: s, "prototypeToken.texture.scaleX": pm["texture.scaleX"], "prototypeToken.texture.scaleY": pm["texture.scaleY"],
+      "prototypeToken.texture.anchorX": pm["texture.anchorX"], "prototypeToken.texture.anchorY": pm["texture.anchorY"] });
+  } catch (e) {}
+}
+/* Bêtes à queue posées : débord par défaut appliqué une fois */
+async function debordParDefaut(td) {
+  if (!estMJActif() || td.getFlag(MOD, "debord") != null || !QUEUE.test(td.actor?.name ?? "")) return;
+  if (Math.abs(td.texture.scaleX) !== 1 || Math.abs(td.texture.scaleY) !== 1) return;   // déjà réglé à la main
+  const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
+  try { await td.update(appliquerDebord(td, { [`flags.${MOD}.debord`]: debordDe(td) }, debordDe(td), angle), { teOrient: true }); } catch (e) {}
+}
+Hooks.on("createToken", (td) => { if (actif("orientation")) setTimeout(() => debordParDefaut(td), 400); });
+Hooks.on("canvasReady", () => { if (actif("orientation")) setTimeout(() => { for (const t of canvas.tokens.placeables) debordParDefaut(t.document); }, 1500); });
 async function quartDeTour(td, sens) {
   try {
     const a = td.getFlag(MOD, "orient")?.angle ?? 0;
@@ -3565,22 +3610,35 @@ function majOmbre(tok) {
     return;
   }
   const g = canvas.grid.size, h = elevCases(tok.document);
-  const k = Math.max(0.45, 1 - h * 0.03), a = Math.max(0.18, 0.5 - h * 0.015);
-  const cle = `${tok.w}|${tok.h}|${k.toFixed(2)}|${a.toFixed(2)}`;
+  const k = Math.max(0.5, 1 - h * 0.03), a = Math.max(0.2, 0.5 - h * 0.015);
+  const m = tok.mesh, tex = m?.texture;
+  // ombre = silhouette de l'image du jeton (ailes et queue comprises), noircie et floutée ; à défaut, une ellipse
+  const cle = `${tex?.uid ?? "e"}|${tok.w}|${tok.h}`;
   if (!O || O._cle !== cle) {
     if (O) O.destroy();
-    O = new PIXI.Graphics(); O._cle = cle; O.eventMode = "none";
-    const rx = tok.w * 0.42 * k, ry = tok.h * 0.42 * k;
-    if (V8()) O.ellipse(0, 0, rx, ry).fill({ color: 0x000000, alpha: a }); else { O.beginFill(0x000000, a); O.drawEllipse(0, 0, rx, ry); O.endFill(); }
-    O.filters = [new PIXI.BlurFilter(g * 0.12)];
+    if (tex?.valid) { O = new PIXI.Sprite(tex); O.tint = 0x000000; }
+    else {
+      O = new PIXI.Graphics();
+      const rx = tok.w * 0.42, ry = tok.h * 0.42;
+      if (V8()) O.ellipse(0, 0, rx, ry).fill({ color: 0x000000, alpha: 1 }); else { O.beginFill(0x000000, 1); O.drawEllipse(0, 0, rx, ry); O.endFill(); }
+    }
+    O._cle = cle; O.eventMode = "none";
+    O.filters = [new PIXI.BlurFilter(g * 0.1)];
     // au sol, juste au-dessus des jetons posés et sous tout ce qui est en l'air
     O.elevation = 0; O.sortLayer = 700; O.sort = 1e9;
     try { canvas.primary.addChild(O); canvas.primary.sortDirty = true; }
     catch (e) { console.warn("Torg-MJ | ombre", e); return; }
     tok._teOmbre = O;
   }
+  O.alpha = a;
+  if (O instanceof PIXI.Sprite && m) {
+    O.anchor.set(m.anchor.x, m.anchor.y);
+    O.width = m.width * k; O.height = m.height * k;
+    O.rotation = m.rotation;
+  } else O.scale.set(k);
   const d = Math.min(g * 0.9, g * (0.12 + h * 0.08));
-  O.position.set(tok.x + tok.w / 2 + d * 0.5, tok.y + tok.h / 2 + d);
+  const cx = m ? m.position.x : tok.x + tok.w / 2, cy = m ? m.position.y : tok.y + tok.h / 2;
+  O.position.set(cx + d * 0.5, cy + d);
   O.visible = tok.visible !== false;
 }
 Hooks.on("destroyToken", (tok) => { try { tok._teOmbre?.destroy(); tok._teSurvol?.destroy({ children: true }); } catch (e) {} });
