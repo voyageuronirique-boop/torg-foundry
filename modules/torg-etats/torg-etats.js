@@ -2316,12 +2316,15 @@ Hooks.once("ready", () => {
    Foundry tourne l'image mais pas l'emprise du jeton (un camion 4×2 reste 4×2 au sol).
    On fabrique une fois l'image tournée (rangée dans Data/torg-donnees/rotations) et on échange largeur/hauteur. */
 function hashTexte(t) { let h = 0; for (const c of t) h = (h * 31 + c.charCodeAt(0)) | 0; return (h >>> 0).toString(36); }
+function nomRotation(src, angle) {
+  const base = decodeURIComponent(src.split("/").pop().split("?")[0]).replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_").slice(0, 40);
+  return `${base}-${hashTexte(src)}-r${angle}.webp`;
+}
 async function imageTournee(src, angle) {
   if (!angle) return src;
   const FP = foundry.applications.apps.FilePicker.implementation;
   const dossier = "torg-donnees/rotations";
-  const base = decodeURIComponent(src.split("/").pop().split("?")[0]).replace(/\.[^.]+$/, "").replace(/[^\w-]+/g, "_").slice(0, 40);
-  const nom = `${base}-${hashTexte(src)}-r${angle}.webp`;
+  const nom = nomRotation(src, angle);
   try {
     const r = await FP.browse("data", dossier);
     if ((r.files ?? []).some(f => decodeURIComponent(f).endsWith("/" + nom))) return `${dossier}/${nom}`;
@@ -4574,3 +4577,34 @@ Hooks.on("createChatMessage", async (msg) => {
     if (lignes.length) await ChatMessage.create({ content: `<div class="te-percussion"><h3><i class="fa-solid fa-bomb"></i> Mur touché par l'explosion</h3><p>${lignes.join("</p><p>")}</p></div>`, whisper: game.users.filter(u => u.isGM).map(u => u.id) });
   } catch (e) { console.warn("Torg-MJ | explosion et murs", e); }
 });
+
+
+/* ===== 55. Garde-fou d'orientation : si l'image et le gabarit d'un véhicule ne correspondent plus
+   (image debout dans un gabarit couché, ou l'inverse), on remet tout d'aplomb d'après l'orientation mémorisée. */
+const dec = (x) => { try { return decodeURIComponent(String(x ?? "")); } catch (e) { return String(x ?? ""); } };
+function orientIncoherente(td) {
+  const f = td.getFlag(MOD, "orient"); if (!f?.src || f.w0 == null) return false;
+  const a = ((f.angle ?? 0) % 360 + 360) % 360, swap = a % 180 !== 0;
+  const srcAttendue = a ? `torg-donnees/rotations/${nomRotation(f.src, a)}` : f.src;
+  const wA = swap ? f.h0 : f.w0, hA = swap ? f.w0 : f.h0;
+  const cur = dec(td.texture.src);
+  const imageOk = cur === dec(srcAttendue) || cur.endsWith("/" + dec(srcAttendue).split("/").pop());
+  const tailleOk = Math.abs(td.width - wA) < 0.01 && Math.abs(td.height - hA) < 0.01;
+  return imageOk && tailleOk ? false : { imageOk, tailleOk, cur, srcAttendue, wA, hA, w: td.width, h: td.height };
+}
+const _teVerifOrient = new Map();
+function verifierOrient(td) {
+  if (!td?.isOwner || !actif("orientation") || !td.getFlag(MOD, "orient")) return;
+  clearTimeout(_teVerifOrient.get(td.id));
+  _teVerifOrient.set(td.id, setTimeout(async () => {
+    if (td.object?.animationContexts?.size) return verifierOrient(td);
+    const pb = orientIncoherente(td); if (!pb) return;
+    console.warn("Torg-MJ | orientation désynchronisée, correction", td.name, pb);
+    try { await orienter(td, td.getFlag(MOD, "orient").angle ?? 0); } catch (e) { console.warn("Torg-MJ | correction orientation", e); }
+  }, 900));
+}
+Hooks.on("updateToken", (td, ch, opts, userId) => {
+  if (userId !== game.user.id) return;
+  if ("texture" in ch || "width" in ch || "height" in ch || ch.flags?.[MOD]?.orient || "x" in ch || "y" in ch) verifierOrient(td);
+});
+Hooks.on("canvasReady", () => setTimeout(() => { if (game.user.isGM) for (const t of canvas.tokens.placeables) verifierOrient(t.document); }, 2000));
