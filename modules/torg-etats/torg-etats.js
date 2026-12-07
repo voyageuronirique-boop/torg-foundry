@@ -3818,7 +3818,7 @@ function majOmbre(tok) {
   const el = tok.document.elevation ?? 0;
   let O = tok._teOmbre;
   if (O?.destroyed) O = tok._teOmbre = null;
-  if (!actif("ombreVol") || el <= 0 || tok.document.hidden && !game.user.isGM) {
+  if (!actif("ombreVol") || el <= 0 || tok.document.hidden && !game.user.isGM || estPorte(tok.document)) {
     if (O) { O.destroy(); tok._teOmbre = null; }
     return;
   }
@@ -4436,9 +4436,39 @@ function dessinerAile(gr, sens, g) {
   if (V8()) gr.poly(pts).fill({ color: 0xffffff, alpha: 0.95 }).stroke({ width: Math.max(1, g * 0.012), color: 0x2a2a2a, alpha: 0.9 });
   else { gr.lineStyle(Math.max(1, g * 0.012), 0x2a2a2a, 0.9); gr.beginFill(0xffffff, 0.95); gr.drawPolygon(pts); gr.endFill(); }
 }
+/* Porteur d'un passager : le véhicule ou la monture sous lui */
+function porteurDe(tok) {
+  const c = tok.center, el = tok.document.elevation ?? 0;
+  return canvas.tokens.placeables.find(v => v !== tok && estPorteur(v.actor) && (v.document.elevation ?? 0) < el + 0.01 && v.bounds?.contains(c.x, c.y)) ?? null;
+}
+/* Passager : petite étiquette « En selle » (monture) ou « À bord » (véhicule) au lieu des ailes */
+function majBadgePassager(tok, porteur) {
+  let B = tok._teBadge;
+  if (B?.destroyed) B = tok._teBadge = null;
+  const genre = porteur ? (porteur.actor?.type === "vehicle" ? "bord" : "selle") : null;
+  if (!genre) { if (B) { B.destroy({ children: true }); tok._teBadge = null; } return; }
+  if (B && B._genre === genre) return;
+  if (B) B.destroy({ children: true });
+  const g = canvas.grid.size, fs = Math.max(10, g * 0.15);
+  B = new PIXI.Container(); B.eventMode = "none"; B._genre = genre;
+  const ic = new PIXI.Text(genre === "selle" ? "" : "", { fontFamily: "Font Awesome 6 Pro, Font Awesome 6 Free", fontWeight: "900", fontSize: fs, fill: 0x1f1a14 });
+  const tx = new PIXI.Text(genre === "selle" ? "En selle" : "À bord", { fontFamily: "Signika, sans-serif", fontWeight: "600", fontSize: fs * 0.9, fill: 0x1f1a14 });
+  const pad = fs * 0.35, w = ic.width + tx.width + pad * 3, h = Math.max(ic.height, tx.height) + pad * 0.8;
+  const fond = new PIXI.Graphics();
+  if (V8()) fond.roundRect(-w / 2, -h / 2, w, h, h / 2).fill({ color: 0xf6efdd, alpha: 0.95 }).stroke({ width: 1.5, color: 0xc9a227 });
+  else { fond.lineStyle(1.5, 0xc9a227); fond.beginFill(0xf6efdd, 0.95); fond.drawRoundedRect(-w / 2, -h / 2, w, h, h / 2); fond.endFill(); }
+  ic.anchor?.set?.(0, 0.5); tx.anchor?.set?.(0, 0.5);
+  ic.position.set(-w / 2 + pad, 0); tx.position.set(-w / 2 + pad * 2 + ic.width, 0);
+  B.addChild(fond, ic, tx);
+  tok.addChild(B); tok._teBadge = B;
+  B.position.set(tok.w / 2, -g * 0.42);
+}
 function majAiles(tok) {
   if (!tok || tok.destroyed) return;
-  const vole = actif("ailesVol") && (tok.document.elevation ?? 0) > 0;
+  const passager = estPorte(tok.document) ? (porteurDe(tok) ?? { actor: { type: "vehicle" } }) : null;
+  majBadgePassager(tok, passager);
+  if (tok._teBadge) tok._teBadge.position.set(tok.w / 2, -canvas.grid.size * 0.42);
+  const vole = actif("ailesVol") && (tok.document.elevation ?? 0) > 0 && !passager;
   let W = tok._teAiles;
   if (W?.destroyed) W = tok._teAiles = null;
   if (!vole) { if (W) { W.destroy({ children: true }); tok._teAiles = null; } return; }
@@ -4455,7 +4485,8 @@ function majAiles(tok) {
 }
 Hooks.on("refreshToken", (tok, flags) => { if (flags?.refreshElevation || flags?.refreshSize || flags?.refreshState || flags?.refreshTooltip) majAiles(tok); });
 Hooks.on("updateToken", (td, ch) => { if ("elevation" in ch) majAiles(td.object); });
-Hooks.on("destroyToken", (tok) => { try { tok._teAiles?.destroy({ children: true }); } catch (e) {} });
+Hooks.on("destroyToken", (tok) => { try { tok._teAiles?.destroy({ children: true }); tok._teBadge?.destroy({ children: true }); } catch (e) {} });
+Hooks.on("updateToken", (td, ch) => { if (ch.flags?.Rideable || "x" in ch || "y" in ch) setTimeout(() => { for (const t of canvas.tokens?.placeables ?? []) majAiles(t); }, 400); });
 Hooks.on("canvasReady", () => {
   for (const t of canvas.tokens.placeables) majAiles(t);
   if (canvas.app._teAilesTicker) return;
