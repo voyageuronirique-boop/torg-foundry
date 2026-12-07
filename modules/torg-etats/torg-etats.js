@@ -2401,11 +2401,13 @@ Hooks.on("updateToken", (td, ch, options, userId) => {
 
 /* ===== 33 ter. Jeton écrasé par un véhicule : marque de pneu ou de sabots sur le jeton =====
    Un personnage sous un véhicule (même hauteur ou plus bas) reçoit une marque ; ceux montés dessus (plus haut) n'en ont pas. */
+// « Porteur » : un véhicule, ou une créature-monture (fiche de menace marquée par torg-menaces)
+const estPorteur = (a) => a?.type === "vehicle" || !!a?.flags?.["torg-menaces"]?.monture;
 const BETES = /cheval|chevaux|dromadaire|chameau|b[œo]euf|tigre|raptor|saure|tric[ée]ratops|lakten|drake|dauphin|marsouin|phoque|uvwe|monture/i;
 function vehiculeDessus(tok) {
-  if (!canvas?.ready || tok.document.actor?.type === "vehicle") return null;
+  if (!canvas?.ready || estPorteur(tok.document.actor)) return null;
   const c = tok.center, el = tok.document.elevation ?? 0;
-  return canvas.tokens.placeables.find(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden
+  return canvas.tokens.placeables.find(v => v !== tok && estPorteur(v.document.actor) && !v.document.hidden
     && (v.document.elevation ?? 0) <= el + 0.01 && (v.document.elevation ?? 0) >= el - 0.01 && v.bounds?.contains(c.x, c.y)) ?? null;
 }
 const TEX_ECRASE = {};
@@ -2503,15 +2505,15 @@ function lienEcrase(tok, v) {
 }
 Hooks.on("destroyToken", (tok) => { if (tok._teLien) { tok._teLien.destroy({ children: true }); tok._teLien = null; } });
 Hooks.on("canvasTearDown", () => { for (const t of canvas.tokens?.placeables ?? []) if (t._teLien) { t._teLien.destroy({ children: true }); t._teLien = null; } });
-function verifierEcrasements() { if (canvas?.ready) for (const o of canvas.tokens.placeables) if (o.document.actor?.type !== "vehicle") marqueEcrase(o); }
+function verifierEcrasements() { if (canvas?.ready) for (const o of canvas.tokens.placeables) if (!estPorteur(o.document.actor)) marqueEcrase(o); }
 const verifierEcrasementsPlus = foundry.utils.debounce(verifierEcrasements, 120);
 Hooks.on("updateToken", () => verifierEcrasementsPlus());
 Hooks.on("deleteToken", () => verifierEcrasementsPlus());
 Hooks.on("refreshToken", (tok, flags) => {
   try {
-    if (tok.document.actor?.type === "vehicle") {
+    if (estPorteur(tok.document.actor)) {
       if (flags?.refreshPosition || flags?.refreshSize || flags?.refreshState)
-        for (const o of canvas.tokens.placeables) if (o !== tok && o.document.actor?.type !== "vehicle") marqueEcrase(o);
+        for (const o of canvas.tokens.placeables) if (o !== tok && !estPorteur(o.document.actor)) marqueEcrase(o);
       return;
     }
     if (flags?.refreshPosition || flags?.refreshSize || flags?.refreshState || tok._teEcrase) marqueEcrase(tok);
@@ -3285,7 +3287,7 @@ Hooks.once("ready", async () => {
 });
 function vehiculesProches(tok) {
   const g = canvas.grid.size, c = tok.center;
-  return canvas.tokens.placeables.filter(v => v !== tok && v.document.actor?.type === "vehicle" && !v.document.hidden)
+  return canvas.tokens.placeables.filter(v => v !== tok && estPorteur(v.document.actor) && !v.document.hidden)
     .map(v => { const b = v.bounds; const dx = Math.max(b.left - c.x, 0, c.x - b.right), dy = Math.max(b.top - c.y, 0, c.y - b.bottom); return { v, d: Math.hypot(dx, dy) / g }; })
     .filter(x => x.d <= 3).sort((a, b) => a.d - b.d).map(x => x.v);
 }
@@ -3321,7 +3323,7 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     col.appendChild(b);
   };
   const lot = canvas.tokens.controlled.includes(tok) ? canvas.tokens.controlled : [tok];
-  if (td.actor?.type === "vehicle") {
+  if (estPorteur(td.actor)) {
     const passagers = F?.RiderCount?.(td) ?? 0;
     if (passagers) bouton("te-monter", "fa-person-walking-arrow-right", `Faire descendre tout le monde (${passagers})`, () => R.UnMountallRiders(td));
     // une monture ou un véhicule « monté » sur un autre (ex. un lakten posé sous un dromadaire) : on peut le détacher

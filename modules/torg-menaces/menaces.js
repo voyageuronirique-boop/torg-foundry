@@ -901,6 +901,8 @@ async function gererVehicules() {
     const maj = majImageVehicule(a, data, imgs);
     if (maj) try { await a.update(maj); } catch (e) {}
   }
+  try { await armerVehicules(game.actors.filter(x => x.type === "vehicle"), data); } catch (e) { console.warn(`${MOD} | armes de bord`, e); }
+  try { await noterReglesVehicules(game.actors.filter(x => x.type === "vehicle"), data.reglesVehicule); } catch (e) {}
   for (const sc of game.scenes) {
     const majs = [];
     for (const td of sc.tokens) {
@@ -963,6 +965,13 @@ async function gererVehicules() {
       const maj = majImageVehicule(d, data, imgs);
       if (maj) try { await d.update(maj); images++; } catch (e) {}
     }
+    // 4) armes de bord (d'après les descriptions des livres)
+    const armes = await armerVehicules(docs, data);
+    await noterReglesVehicules(docs, data.reglesVehicule);
+    // 5) montures qui sont aussi des créatures : fiche de menace avec places ; l'ancienne fiche véhicule est mise de côté
+    const betes = await creerMonturesCreatures(pack, docs, data, dossier);
+    if (armes) ui.notifications.info(`Véhicules : armes de bord ajoutées à ${armes} fiche(s).`);
+    if (betes) ui.notifications.info(`Montures : ${betes} créature(s) chevauchable(s) ajoutée(s) au compendium des véhicules.`);
     if (crees || ranges || images) console.log(`${MOD} | véhicules : ${crees} ajouté(s), ${ranges} monture(s) rangée(s), ${images} fiche(s) mise(s) à jour`);
     if (crees) ui.notifications.info(`Compendium des véhicules : ${crees} véhicule(s) du livre de base ajouté(s).`);
   } catch (e) { console.warn(`${MOD} | véhicules`, e); }
@@ -1002,7 +1011,9 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   b.addEventListener("click", async (ev) => {
     ev.preventDefault(); ev.stopPropagation();
     const sol = a.prototypeToken?.texture?.src ?? a.img;
-    await td.update({ "texture.src": enVol ? sol : vol });
+    // en vol : on lui donne de l'altitude (ombre au sol, ne marche plus sur personne) ; au sol : altitude 0
+    const haut = Math.max(td.elevation ?? 0, (td.parent?.grid?.distance || 1) * 3);
+    await td.update({ "texture.src": enVol ? sol : vol, elevation: enVol ? 0 : haut });
     hud.close?.();
   });
   col.appendChild(b);
@@ -1034,3 +1045,115 @@ async function ajouterMunitions() {
   finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
 }
 Hooks.once("ready", () => { if (estResponsable() && game.settings.get(MOD, "munitionsRechange")) setTimeout(() => ajouterMunitions(), 16000); });
+
+/* ===== Armes de bord des véhicules =====
+   Liste (véhicule → armes) dans torg-donnees/vehicules/vehicules.json, armes prises dans le compendium d'équipement.
+   Une seule fois par fiche (étiquette armesBord) : si tu retires une arme, elle ne revient pas. */
+const BATTERIE = (n) => n >= 16 ? 7 : n >= 11 ? 6 : n >= 7 ? 5 : n >= 5 ? 4 : n - 1;
+let _armesCache = null;
+async function armesDuCompendium() {
+  if (_armesCache) return _armesCache;
+  const pack = game.packs.find(p => p.documentName === "Item" && p.metadata?.name === "torg-equipement-fr");
+  const m = new Map();
+  if (pack) for (const it of await pack.getDocuments())
+    if (["heavyweapon", "firearm", "missileweapon"].includes(it.type) && !m.has(it.name)) m.set(it.name, it);
+  return (_armesCache = m);
+}
+async function armerVehicules(acteurs, data) {
+  const table = data.armes ?? {}; if (!Object.keys(table).length) return 0;
+  const cat = await armesDuCompendium(); if (!cat.size) return 0;
+  let n = 0;
+  for (const a of acteurs) {
+    const liste = table[a.name];
+    if (!liste || a.type !== "vehicle" || a.getFlag(MOD, "armesBord")) continue;
+    const items = [];
+    for (const x of liste) {
+      const src = cat.get(x.arme); if (!src) continue;
+      const o = src.toObject(); delete o._id; delete o.folder;
+      if (x.nb > 1) o.name = `${o.name} ×${x.nb}`;
+      if (x.suffixe) o.name += ` (${x.suffixe})`;
+      if (x.degats) o.system.damage = x.degats;
+      if (x.mun != null && o.system.ammo) o.system.ammo = { max: x.mun, value: x.mun };
+      const notes = [];
+      if (x.nb > 1) notes.push(`${x.nb} armes en batterie : +${BATTERIE(x.nb)} à l'attaque (Actions combinées, Règles p.174).`);
+      if (x.mun != null) notes.push(`Munitions à bord : ${x.mun}.`);
+      if (x.note) notes.push(x.note.charAt(0).toUpperCase() + x.note.slice(1) + ".");
+      if (notes.length) o.system.notes = [o.system.notes, ...notes].filter(Boolean).join(" ");
+      foundry.utils.setProperty(o, `flags.${MOD}.armeBord`, true);
+      items.push(o);
+    }
+    try {
+      if (items.length) await a.createEmbeddedDocuments("Item", items);
+      await a.setFlag(MOD, "armesBord", true);
+      if (items.length) n++;
+    } catch (e) { console.warn(`${MOD} | armes de ${a.name}`, e); }
+  }
+  return n;
+}
+
+/* ===== Montures qui sont aussi des créatures =====
+   Pour Lakten, Drake, Tricératops, etc. : on crée dans le compendium des véhicules une fiche de menace (la créature,
+   avec ses attaques et ses défenses) qui porte l'image, la taille et les places de la monture.
+   L'ancienne fiche véhicule est rangée dans « Montures – ancienne fiche véhicule » (rien n'est supprimé). */
+function noteMonture(v) {
+  const s = v.system ?? {};
+  return `<p><b>Monture</b> — vitesse max. ${s.topSpeed?.kph ?? "?"} km/h (valeur ${s.topSpeed?.value ?? "?"}), places : ${s.passengers ?? 1}, Maniabilité : ${s.maneuver ?? "—"}.</p>`
+    + `<p>Première monte : test d'Équitation contre l'Esprit de la bête ; nouveau test à chaque manœuvre difficile. `
+    + `La monture se déplace pendant le tour du cavalier ; au galop, le cavalier subit −2 (course) et ses attaques de mêlée font +2 (Règles p.77-78).</p>`;
+}
+async function creerMonturesCreatures(pack, docs, data, dossier) {
+  const liens = data.creatures ?? {}, livre = data.creaturesLivre ?? {};
+  const noms = [...new Set([...Object.keys(liens), ...Object.keys(livre)])];
+  if (!noms.length) return 0;
+  const menaces = game.packs.find(p => p.documentName === "Actor" && p.metadata?.name === "torg-menaces-fr");
+  const idxM = menaces ? await menaces.getIndex() : null;
+  let n = 0;
+  for (const nom of noms) {
+    if (docs.some(d => d.type === "threat" && d.getFlag(MOD, "monture")?.vehicule === nom)) continue;
+    const veh = docs.find(d => d.type === "vehicle" && d.name === nom); if (!veh) continue;
+    let base = null;
+    if (livre[nom]) base = foundry.utils.deepClone(livre[nom]);
+    else if (idxM) { const e = idxM.find(x => x.name === liens[nom]); if (e) base = (await menaces.getDocument(e._id))?.toObject(); }
+    if (!base) continue;
+    delete base._id; delete base._stats; delete base.folder; delete base.ownership;
+    for (const it of base.items ?? []) { delete it._id; delete it._stats; }
+    const pt = veh.prototypeToken;
+    const ancien = veh.folder?.name ?? "";
+    const cosm = /Montures/.test(ancien) ? ancien.split(" – ")[0] : "Divers";
+    const f = await dossier(`${cosm} – Montures`);
+    base.name = nom; base.folder = f.id;
+    if (!base.img || /mystery-man/.test(base.img)) base.img = veh.img;
+    base.prototypeToken = foundry.utils.mergeObject(base.prototypeToken ?? {}, {
+      name: nom, width: pt.width, height: pt.height, lockRotation: false,
+      texture: { src: pt.texture.src, fit: "contain" },
+      flags: { Rideable: { MaxRiderFlag: Math.max(1, Number(veh.system.passengers) || 1), MountonEnterFlag: false } }
+    }, { inplace: false });
+    base.system ??= {}; base.system.details ??= {};
+    base.system.details.description = noteMonture(veh) + (base.system.details.description ?? "");
+    if (veh.getFlag(MOD, "imgVol")) foundry.utils.setProperty(base, `flags.${MOD}.imgVol`, veh.getFlag(MOD, "imgVol"));
+    foundry.utils.setProperty(base, `flags.${MOD}.monture`, {
+      vehicule: nom, kph: veh.system.topSpeed?.kph, passagers: veh.system.passengers, ma: veh.system.maneuver });
+    try {
+      await Actor.create(base, { pack: pack.collection });
+      const fa = await dossier("Montures – ancienne fiche véhicule");
+      await veh.update({ folder: fa.id });
+      n++;
+    } catch (e) { console.warn(`${MOD} | monture ${nom}`, e); }
+  }
+  return n;
+}
+
+/* ===== Aide-mémoire des règles de conduite (texte dans torg-donnees/vehicules/vehicules.json), ajouté une fois à chaque véhicule ===== */
+async function noterReglesVehicules(acteurs, html) {
+  if (!html) return 0;
+  let n = 0;
+  for (const a of acteurs) {
+    if (a.type !== "vehicle" || a.getFlag(MOD, "reglesVeh")) continue;
+    try {
+      const d = a.system.description ?? "";
+      await a.update({ "system.description": d.includes("tm-regles-vehicule") ? d : d + html, [`flags.${MOD}.reglesVeh`]: true });
+      n++;
+    } catch (e) {}
+  }
+  return n;
+}
