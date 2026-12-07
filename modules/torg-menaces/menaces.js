@@ -884,7 +884,9 @@ function majImageVehicule(a, data, imgs) {
     const pax = Math.max(1, Number(a.system?.passengers) || 1);
     const rf = a.prototypeToken?.flags?.Rideable ?? {};
     if (rf.MaxRiderFlag !== pax) maj["prototypeToken.flags.Rideable.MaxRiderFlag"] = pax;
-    if (rf.MountonEnterFlag !== true) maj["prototypeToken.flags.Rideable.MountonEnterFlag"] = true;
+    // monter en entrant : oui pour les véhicules, non pour les montures (sinon une bête qui en croise une autre « monte » dessus)
+    const monture = (data.montures ?? []).includes(a.name);
+    if (rf.MountonEnterFlag !== !monture) maj["prototypeToken.flags.Rideable.MountonEnterFlag"] = !monture;
   }
   return Object.keys(maj).length ? maj : null;
 }
@@ -910,10 +912,11 @@ async function gererVehicules() {
     if (game.modules.get("Rideable")?.active) for (const td of sc.tokens) {
       const a = td.actor; if (a?.type !== "vehicle") continue;
       const pax = Math.max(1, Number(a.system?.passengers) || 1), rf = td.flags?.Rideable ?? {};
-      if (rf.MaxRiderFlag === undefined || rf.MountonEnterFlag === undefined) {
+      const voulu = !(data.montures ?? []).includes(a.name);
+      if (rf.MaxRiderFlag === undefined || rf.MountonEnterFlag !== voulu) {
         const m = majs.find(x => x._id === td.id) ?? (majs.push({ _id: td.id }), majs[majs.length - 1]);
         if (rf.MaxRiderFlag === undefined) m["flags.Rideable.MaxRiderFlag"] = pax;
-        if (rf.MountonEnterFlag === undefined) m["flags.Rideable.MountonEnterFlag"] = true;
+        if (rf.MountonEnterFlag !== voulu) m["flags.Rideable.MountonEnterFlag"] = voulu;
       }
     }
     if (majs.length) try { await sc.updateEmbeddedDocuments("Token", majs); } catch (e) {}

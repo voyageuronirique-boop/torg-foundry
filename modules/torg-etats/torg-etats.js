@@ -2369,15 +2369,23 @@ function planifierOrient(td) {
   enAttenteOrient.set(td.id, setTimeout(async () => {
     // attendre que l'animation de déplacement soit finie
     for (let i = 0; i < 40 && td.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
-    const r = td.rotation ?? 0;
-    if (!r) return;   // déjà orienté (rotation remise à 0 par le module)
+    const r = td._teRotVoulue;
+    td._teRotVoulue = undefined;
+    if (r === undefined) return;   // aucune rotation demandée par Foundry
     // Foundry : rotation 0 = regarde vers le bas ; nos images regardent vers le haut (+180°)
     try { await orienter(td, r - 180); } catch (e) { console.warn("Torg-MJ | orientation", e); }
   }, 350));
 }
+/* Foundry tourne le jeton vers sa direction pendant le déplacement ; pour un jeton rectangulaire on retire
+   cette rotation (sinon il glisse « tête en bas ») et on l'oriente nous-mêmes, gabarit compris, à l'arrivée. */
+Hooks.on("preUpdateToken", (td, changes, options, userId) => {
+  if (options?.teOrient || !actif("orientation") || !("rotation" in changes) || !estRect(td)) return;
+  td._teRotVoulue = changes.rotation;
+  delete changes.rotation;
+});
 Hooks.on("updateToken", (td, ch, options, userId) => {
   if (userId !== game.user.id || options?.teOrient || !actif("orientation")) return;
-  if (!("rotation" in ch || "x" in ch || "y" in ch)) return;
+  if (!("x" in ch || "y" in ch) && td._teRotVoulue === undefined) return;
   if (!estRect(td)) return;
   planifierOrient(td);
 });
@@ -3307,6 +3315,8 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   if (td.actor?.type === "vehicle") {
     const passagers = F?.RiderCount?.(td) ?? 0;
     if (passagers) bouton("te-monter", "fa-person-walking-arrow-right", `Faire descendre tout le monde (${passagers})`, () => R.UnMountallRiders(td));
+    // une monture ou un véhicule « monté » sur un autre (ex. un lakten posé sous un dromadaire) : on peut le détacher
+    if (F?.isRider?.(td)) bouton("te-descendre", "fa-link-slash", "Détacher de ce qui le porte", () => R.UnMount([td]));
   } else if (F?.isRider?.(td)) {
     bouton("te-monter", "fa-person-walking-arrow-right", "Descendre", () => R.UnMount(lot.map(t => t.document)));
   } else {
@@ -3334,10 +3344,14 @@ const FONCTIONS_TORG = [
     ["nettoyage", "Barre de nettoyage du MJ sur la carte"],
     ["auras", "Auras autour des jetons (bonus, malus, concentration, déconnexion)"],
     ["contradiction", "Effet noir et blanc qui tremble lors d'une déconnexion"]]],
-  ["Véhicules et montures", [
+  ["Véhicules, montures et vol", [
     ["orientation", "Gabarit qui pivote avec les véhicules (déplacement, Maj + molette)"],
     ["ecrasement", "Marque d'écrasement et main qui dépasse"],
-    ["monter", "Boutons Monter / Descendre (Rideable)"]]]
+    ["monter", "Boutons Monter / Descendre (Rideable)"],
+    ["ombreVol", "Ombre au sol sous les jetons en altitude"],
+    ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"]]],
+  ["Interface", [
+    ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"]]]
 ];
 class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -3444,4 +3458,153 @@ Hooks.on("createChatMessage", (msg) => {
   board.classList.remove("te-contradiction"); void board.offsetWidth;
   board.classList.add("te-contradiction");
   setTimeout(() => board.classList.remove("te-contradiction"), 650);
+});
+
+
+/* ===== 44. Vignettes des jetons sélectionnés (à côté de la barre de nettoyage) =====
+   Clic : ne garder que ce jeton. Ctrl + clic (ou clic droit) : le retirer de la sélection. Double-clic : centrer la vue dessus. */
+const IMG_OK = /\.(png|jpe?g|webp|gif|svg|avif)(\?.*)?$/i;
+function majSelection() {
+  let b = document.getElementById("te-selection");
+  const liste = (canvas?.ready && actif("selection")) ? canvas.tokens.controlled.filter(t => !t.destroyed) : [];
+  if (!liste.length) { if (b) b.remove(); return; }
+  if (!b) { b = document.createElement("div"); b.id = "te-selection"; document.body.appendChild(b); }
+  b.replaceChildren();
+  const MAX = 14;
+  for (const t of liste.slice(0, MAX)) {
+    const src = IMG_OK.test(t.document.texture?.src ?? "") ? t.document.texture.src : (t.actor?.img ?? "icons/svg/mystery-man.svg");
+    const v = document.createElement("img");
+    v.src = src; v.alt = ""; v.dataset.tooltip = `${t.name}<br><small>clic : garder celui-ci — Ctrl + clic : le retirer — double-clic : centrer</small>`;
+    v.addEventListener("click", (ev) => {
+      ev.preventDefault();
+      if (ev.ctrlKey || ev.metaKey) t.release(); else t.control({ releaseOthers: true });
+    });
+    v.addEventListener("contextmenu", (ev) => { ev.preventDefault(); t.release(); });
+    v.addEventListener("dblclick", (ev) => { ev.preventDefault(); canvas.animatePan({ x: t.center.x, y: t.center.y, duration: 250 }); });
+    b.appendChild(v);
+  }
+  if (liste.length > MAX) { const n = document.createElement("span"); n.textContent = `+${liste.length - MAX}`; b.appendChild(n); }
+  if (liste.length > 1) {
+    const x = document.createElement("button"); x.type = "button"; x.innerHTML = `<i class="fa-solid fa-xmark"></i>`;
+    x.dataset.tooltip = "Tout désélectionner"; x.addEventListener("click", () => canvas.tokens.releaseAll());
+    b.appendChild(x);
+  }
+  placerSelection();
+}
+function placerSelection() {
+  const b = document.getElementById("te-selection"); if (!b) return;
+  const n = document.getElementById("te-nettoyage");
+  const rn = n && n.style.display !== "none" ? n.getBoundingClientRect() : null;
+  if (rn && rn.width) { b.style.left = `${Math.round(rn.right + 8)}px`; b.style.top = `${Math.round(rn.top)}px`; return; }
+  const gauche = Math.round((document.getElementById("scene-controls")?.getBoundingClientRect().right ?? 50) + 6);
+  const haut = Math.round((document.getElementById("navigation")?.getBoundingClientRect().bottom ?? 40) + 6);
+  b.style.left = `${gauche}px`; b.style.top = `${haut}px`;
+}
+let _teSelPrevu = false;
+const majSelectionPlus = () => { if (_teSelPrevu) return; _teSelPrevu = true; requestAnimationFrame(() => { _teSelPrevu = false; try { majSelection(); } catch (e) { console.warn("Torg-MJ | sélection", e); } }); };
+Hooks.on("controlToken", majSelectionPlus);
+Hooks.on("deleteToken", majSelectionPlus);
+Hooks.on("canvasReady", majSelectionPlus);
+Hooks.on("canvasPan", () => placerSelection());
+window.addEventListener("resize", () => placerSelection());
+
+/* ===== 45. Vol : ombre au sol sous les jetons en altitude, et « survolé » pour ceux qui sont dessous =====
+   L'altitude, c'est le champ « Élévation » natif de Foundry (clic droit sur le jeton). Rien d'autre à régler.
+   Un jeton plus haut n'écrase pas ceux qui sont dessous (l'écrasement exige la même altitude). */
+const V8 = () => typeof PIXI.Graphics.prototype.circle === "function";
+function elevCases(td) { return (td.elevation ?? 0) / (canvas.scene?.grid?.distance || 1); }
+function majOmbre(tok) {
+  if (!tok || tok.destroyed) return;
+  const el = tok.document.elevation ?? 0;
+  let O = tok._teOmbre;
+  if (O?.destroyed) O = tok._teOmbre = null;
+  if (!actif("ombreVol") || el <= 0 || tok.document.hidden && !game.user.isGM) {
+    if (O) { O.destroy(); tok._teOmbre = null; }
+    return;
+  }
+  const g = canvas.grid.size, h = elevCases(tok.document);
+  const k = Math.max(0.45, 1 - h * 0.03), a = Math.max(0.18, 0.5 - h * 0.015);
+  const cle = `${tok.w}|${tok.h}|${k.toFixed(2)}|${a.toFixed(2)}`;
+  if (!O || O._cle !== cle) {
+    if (O) O.destroy();
+    O = new PIXI.Graphics(); O._cle = cle; O.eventMode = "none";
+    const rx = tok.w * 0.42 * k, ry = tok.h * 0.42 * k;
+    if (V8()) O.ellipse(0, 0, rx, ry).fill({ color: 0x000000, alpha: a }); else { O.beginFill(0x000000, a); O.drawEllipse(0, 0, rx, ry); O.endFill(); }
+    O.filters = [new PIXI.BlurFilter(g * 0.12)];
+    // au sol, juste au-dessus des jetons posés et sous tout ce qui est en l'air
+    O.elevation = 0; O.sortLayer = 700; O.sort = 1e9;
+    try { canvas.primary.addChild(O); canvas.primary.sortDirty = true; }
+    catch (e) { console.warn("Torg-MJ | ombre", e); return; }
+    tok._teOmbre = O;
+  }
+  const d = Math.min(g * 0.9, g * (0.12 + h * 0.08));
+  O.position.set(tok.x + tok.w / 2 + d * 0.5, tok.y + tok.h / 2 + d);
+  O.visible = tok.visible !== false;
+}
+Hooks.on("destroyToken", (tok) => { try { tok._teOmbre?.destroy(); tok._teSurvol?.destroy({ children: true }); } catch (e) {} });
+
+const TEX_SURVOL = {};
+Hooks.once("canvasReady", async () => {
+  for (const ext of ["webp", "png", "svg"]) {
+    try { TEX_SURVOL.icone = await foundry.canvas.loadTexture(`modules/${MOD}/icones/survole.${ext}`); } catch (e) {}
+    if (TEX_SURVOL.icone) break;
+  }
+});
+function estPorte(td) { try { return !!RIDE_API()?.isRider?.(td); } catch (e) { return false; } }
+function jetonAuDessus(tok) {
+  const el = tok.document.elevation ?? 0, c = tok.center;
+  return canvas.tokens.placeables.find(u => u !== tok && !u.destroyed && u.visible !== false && (u.document.elevation ?? 0) > el + 0.01
+    && !estPorte(u.document) && u.bounds?.contains(c.x, c.y)) ?? null;
+}
+function majSurvol(tok) {
+  if (!tok || tok.destroyed) return;
+  const u = actif("survol") ? jetonAuDessus(tok) : null;
+  let S = tok._teSurvol;
+  if (S?.destroyed) S = tok._teSurvol = null;
+  if (!u) { if (S) { S.destroy({ children: true }); tok._teSurvol = null; } return; }
+  const cle = `${tok.w}|${tok.h}`;
+  if (S && S._cle === cle) { S._par = u.name; return; }
+  if (S) S.destroy({ children: true });
+  S = new PIXI.Container(); S._cle = cle; S.eventMode = "none";
+  const g = canvas.grid.size, r = Math.max(tok.w, tok.h) / 2 + g * 0.05, ep = Math.max(2, g * 0.045);
+  // anneau en tirets qui tourne
+  const anneau = new PIXI.Graphics(), n = 12, plein = (Math.PI * 2 / n) * 0.6;
+  for (let i = 0; i < n; i++) {
+    const a0 = i * Math.PI * 2 / n;
+    if (V8()) { anneau.arc(0, 0, r, a0, a0 + plein).stroke({ width: ep, color: 0x7fd6ff, alpha: 0.95 }); }
+    else { anneau.lineStyle(ep, 0x7fd6ff, 0.95); anneau.moveTo(r * Math.cos(a0), r * Math.sin(a0)); anneau.arc(0, 0, r, a0, a0 + plein); }
+  }
+  anneau.position.set(tok.w / 2, tok.h / 2); anneau._teTourne = true;
+  S.addChild(anneau);
+  // pastille « survolé » en haut à droite
+  const t = g * 0.34;
+  if (TEX_SURVOL.icone) {
+    const sp = new PIXI.Sprite(TEX_SURVOL.icone); sp.anchor.set(0.5); sp.width = sp.height = t;
+    sp.position.set(tok.w - t * 0.3, t * 0.3); S.addChild(sp);
+  }
+  tok.addChild(S); tok._teSurvol = S;
+}
+function verifierVols() {
+  if (!canvas?.ready) return;
+  for (const t of canvas.tokens.placeables) { majOmbre(t); majSurvol(t); }
+}
+let _teVolPrevu = false;
+const verifierVolsPlus = () => { if (_teVolPrevu) return; _teVolPrevu = true; requestAnimationFrame(() => { _teVolPrevu = false; try { verifierVols(); } catch (e) { console.warn("Torg-MJ | vol", e); } }); };
+Hooks.on("refreshToken", (tok, flags) => {
+  if (!(flags?.refreshPosition || flags?.refreshElevation || flags?.refreshSize || flags?.refreshVisibility || flags?.refreshState)) return;
+  try { majOmbre(tok); } catch (e) {}
+  if ((tok.document.elevation ?? 0) > 0 || tok._teSurvol || flags?.refreshElevation) verifierVolsPlus();
+});
+Hooks.on("updateToken", (td, ch) => { if ("elevation" in ch || "hidden" in ch) verifierVolsPlus(); });
+Hooks.on("deleteToken", () => verifierVolsPlus());
+Hooks.on("canvasReady", () => {
+  setTimeout(verifierVols, 100);
+  if (canvas.app._teVolTicker) return;
+  canvas.app._teVolTicker = true;
+  canvas.app.ticker.add(() => {
+    for (const t of canvas.tokens?.placeables ?? []) {
+      const S = t._teSurvol; if (!S || S.destroyed) continue;
+      for (const c of S.children) if (c._teTourne) c.rotation += 0.02;
+    }
+  });
 });
