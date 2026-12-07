@@ -3442,6 +3442,7 @@ const FONCTIONS_TORG = [
     ["orientation", "Gabarit qui pivote avec les véhicules (déplacement, Maj + molette)"],
     ["ecrasement", "Marque d'écrasement et main qui dépasse"],
     ["monter", "Boutons Monter / Descendre (Rideable)"],
+    ["percussion", "Véhicules : enfoncer un mur (bouton et passage à travers un mur)"],
     ["ombreVol", "Ombre au sol sous les jetons en altitude"],
     ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"]]],
   ["Interface", [
@@ -3984,4 +3985,187 @@ Hooks.on("renderTokenHUD", async (hud, html) => {
     } catch (e) { console.warn("Torg-MJ | apparence", e); }
   });
   col.appendChild(b);
+});
+
+
+/* ===== 49. Enfoncer un mur avec un véhicule (Percussion, Règles p.133 ; objets p.125) =====
+   Clic droit sur un véhicule → bouton « Percuter un mur » → on clique le mur (il s'allume).
+   Le MJ qui fait passer un véhicule à travers un mur reçoit la même question automatiquement.
+   Test de Véhicules du conducteur contre ND 6 (objet immobile) : le MJ indique le résultat, le module fait le reste :
+   Dés Bonus, dommages au mur et au véhicule, brèche (le mur est coupé), gravats, ou mur fissuré. */
+const MATERIAUX_MUR = {
+  vitre:   { nom: "Vitre, cloison légère", res: 5,  bles: 1, debris: ["verre", "debris"] },
+  bois:    { nom: "Bois (porte, palissade, cabane)", res: 10, bles: 1, debris: ["planches", "debris"] },
+  briques: { nom: "Briques", res: 15, bles: 2, debris: ["briques", "debris"] },
+  pierre:  { nom: "Pierre (mur ancien, statue)", res: 15, bles: 2, debris: ["pierres", "debris"] },
+  beton:   { nom: "Béton armé", res: 20, bles: 2, debris: ["beton", "debris"] },
+  coffre:  { nom: "Acier blindé (chambre forte)", res: 20, bles: 3, debris: ["ferraille", "debris"] }
+};
+const surbrillanceMur = { g: null };
+function allumerMur(w) {
+  eteindreMur();
+  if (!w) return;
+  const gr = new PIXI.Graphics(), [x1, y1, x2, y2] = w.document.c, ep = Math.max(6, canvas.grid.size * 0.12);
+  if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: ep, color: 0xff7a00, alpha: 0.95 });
+  else { gr.lineStyle(ep, 0xff7a00, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
+  gr.filters = [new PIXI.BlurFilter(2)]; gr.eventMode = "none";
+  canvas.controls.addChild(gr); surbrillanceMur.g = gr;
+}
+function eteindreMur() { try { surbrillanceMur.g?.destroy(); } catch (e) {} surbrillanceMur.g = null; }
+const murBloquant = (w) => w?.document && (w.document.move ?? 1) > 0 && !(w.document.door > 0 && w.document.ds === 1);
+function distSegment(p, c) {
+  const [x1, y1, x2, y2] = c, dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p.x - x1) * dx + (p.y - y1) * dy) / L));
+  return { d: Math.hypot(p.x - (x1 + t * dx), p.y - (y1 + t * dy)), t, x: x1 + t * dx, y: y1 + t * dy };
+}
+function murLePlusProche(p, max) {
+  let best = null;
+  for (const w of canvas.walls.placeables) {
+    if (!murBloquant(w)) continue;
+    const r = distSegment(p, w.document.c);
+    if (r.d <= max && (!best || r.d < best.r.d)) best = { w, r };
+  }
+  return best;
+}
+function choisirMurSurCarte(tok) {
+  return new Promise((resolve) => {
+    ui.notifications.info(`${tok.name} : clique sur le mur à percuter (Échap pour annuler).`);
+    const vue = canvas.app.view, g = canvas.grid.size;
+    const pt = (ev) => canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
+    const survol = (ev) => allumerMur(murLePlusProche(pt(ev), g * 0.6)?.w ?? null);
+    const fin = (r) => { vue.removeEventListener("pointermove", survol); vue.removeEventListener("pointerdown", clic, true); window.removeEventListener("keydown", touche, true); resolve(r); };
+    const touche = (ev) => { if (ev.key === "Escape") { eteindreMur(); fin(null); } };
+    const clic = (ev) => {
+      if (ev.button !== 0) return;
+      const m = murLePlusProche(pt(ev), g * 0.6); if (!m) return;
+      ev.preventDefault(); ev.stopPropagation(); allumerMur(m.w); fin(m);
+    };
+    vue.addEventListener("pointermove", survol); vue.addEventListener("pointerdown", clic, true); window.addEventListener("keydown", touche, true);
+  });
+}
+async function lancerDB(n) {
+  if (n <= 0) return { total: 0, roll: null };
+  const r = await new Roll(`${n}d6x6max5`).evaluate();
+  return { total: r.total, roll: r };
+}
+async function percuterMur(tok, m) {
+  const td = tok.document, actor = tok.actor, w = m.w, wd = w.document;
+  if (actor?.type !== "vehicle") { ui.notifications.warn("Seul un véhicule peut enfoncer un mur. Une monture doit l'attaquer (objet immobile : ND 6, Règles p.125)."); eteindreMur(); return; }
+  const etat = wd.getFlag(MOD, "degatsMur") ?? { bles: 0 };
+  const matDefaut = wd.getFlag(MOD, "materiau") ?? (wd.door > 0 ? "bois" : "briques");
+  const opts = Object.entries(MATERIAUX_MUR).map(([k, v]) => `<option value="${k}" ${k === matDefaut ? "selected" : ""}>${v.nom} — Résistance ${v.res}, ${v.bles} Blessure(s)</option>`).join("");
+  const r = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${tok.name} : enfoncer le mur ?`, icon: "fa-solid fa-car-burst" },
+    content: `<div class="te-aura-form">
+      <label>Matériau du mur <select name="mat">${opts}</select></label>
+      ${etat.bles ? `<p><b>Mur déjà fissuré :</b> ${etat.bles} Blessure(s).</p>` : ""}
+      <p class="te-note">Le conducteur fait un test de <b>Véhicules</b> contre <b>ND 6</b> (objet immobile, Règles p.125) puis indique le résultat. Percussion : Règles p.133.</p>
+      <label>Résultat du test <select name="res">
+        <option value="echec">Échec : collision, le véhicule s'écrase contre le mur</option>
+        <option value="simple" selected>Succès Simple : le mur et le véhicule prennent +1 DB</option>
+        <option value="superieur">Succès Supérieur : le mur prend +1 DB</option>
+        <option value="spectaculaire">Succès Spectaculaire : le mur prend +2 DB</option></select></label></div>`,
+    buttons: [
+      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value }) },
+      { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }
+    ],
+    rejectClose: false
+  });
+  eteindreMur();
+  if (!r || r === "non") return;
+  const mat = MATERIAUX_MUR[r.mat], resV = Number(actor.system?.toughness) || 10, vit = Number(actor.system?.topSpeed?.value) || 10;
+  const torgDamage = await fonctionDegats();
+  const calc = (dmg, res) => torgDamage ? torgDamage(dmg, res, {}) : { wounds: Math.max(0, Math.floor((dmg - res) / 5)), shocks: 0 };
+  const rolls = [], lignes = [];
+  let blessMur = 0, dmgVeh = 0;
+  if (r.res === "echec") {
+    const db = await lancerDB(2); if (db.roll) rolls.push(db.roll);
+    dmgVeh = vit + db.total;
+    lignes.push(`<b>Collision !</b> Le véhicule s'écrase contre le mur et s'arrête : ${vit} (vitesse max.) + 2 DB (${db.total}) = <b>${dmgVeh}</b> dommages au véhicule.`);
+    lignes.push(`Passagers : mêmes dommages (${dmgVeh}), −2 avec ceinture, −4 avec airbags (Règles p.133).`);
+  } else {
+    const nMur = r.res === "spectaculaire" ? 2 : 1, nVeh = r.res === "simple" ? 1 : 0;
+    const dbM = await lancerDB(nMur); if (dbM.roll) rolls.push(dbM.roll);
+    const dbV = await lancerDB(nVeh); if (dbV.roll) rolls.push(dbV.roll);
+    const dmgMur = resV + dbM.total; dmgVeh = mat.res + dbV.total;
+    blessMur = calc(dmgMur, mat.res).wounds;
+    lignes.push(`Le mur (${mat.nom}, Résistance ${mat.res}) prend ${resV} (Résistance du véhicule) + ${nMur} DB (${dbM.total}) = <b>${dmgMur}</b> → <b>${blessMur} Blessure(s)</b>.`);
+    lignes.push(`Le véhicule prend ${mat.res} + ${nVeh ? `1 DB (${dbV.total})` : "0 DB"} = <b>${dmgVeh}</b> dommages.`);
+  }
+  // dommages au véhicule (Blessures seulement ; le Choc va aux passagers)
+  const dv = calc(dmgVeh, resV);
+  if (dv.wounds) try { await actor.applyDamages(0, dv.wounds, {}); lignes.push(`→ Véhicule : <b>${dv.wounds} Blessure(s)</b>.`); } catch (e) { lignes.push(`→ Véhicule : ${dv.wounds} Blessure(s) (à appliquer à la main).`); }
+  else lignes.push("→ Véhicule : pas de Blessure.");
+  // état du mur
+  const total = (etat.bles ?? 0) + blessMur, sc = canvas.scene, g = sc.grid.size;
+  const tuiles = [], P = m.r;
+  const semer = (n, rayon, taille) => { for (let i = 0; i < n; i++) { const t = mat.debris[Math.random() < 0.6 ? 0 : 1]; const d = tuileTrace(sc, t, P.x + (Math.random() - 0.5) * rayon, P.y + (Math.random() - 0.5) * rayon, taille * (0.6 + Math.random() * 0.6)) ?? tuileTrace(sc, "debris", P.x + (Math.random() - 0.5) * rayon, P.y + (Math.random() - 0.5) * rayon, taille); if (d) tuiles.push(d); } };
+  if (blessMur > 0 && total >= mat.bles) {
+    // brèche : on coupe le mur sur la largeur du véhicule
+    const [x1, y1, x2, y2] = wd.c, L = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const larg = Math.min(td.width, td.height) * g + g * 0.3, dt = (larg / 2) / L;
+    const t0 = Math.max(0, P.t - dt), t1 = Math.min(1, P.t + dt);
+    const base = wd.toObject(); delete base._id;
+    const morceaux = [];
+    if (t0 > 0.02) morceaux.push({ ...base, c: [x1, y1, Math.round(x1 + (x2 - x1) * t0), Math.round(y1 + (y2 - y1) * t0)] });
+    if (t1 < 0.98) morceaux.push({ ...base, c: [Math.round(x1 + (x2 - x1) * t1), Math.round(y1 + (y2 - y1) * t1), x2, y2] });
+    for (const mo of morceaux) foundry.utils.setProperty(mo, `flags.${MOD}`, { materiau: r.mat, breche: true });
+    try {
+      await sc.deleteEmbeddedDocuments("Wall", [wd.id]);
+      if (morceaux.length) await sc.createEmbeddedDocuments("Wall", morceaux);
+    } catch (e) { console.warn("Torg-MJ | brèche", e); }
+    semer(8, larg * 1.2, 0.9);
+    lignes.push(`<b>Le mur cède !</b> Une brèche s'ouvre, la voie est libre.`);
+  } else {
+    if (blessMur > 0 || r.res !== "echec") semer(blessMur > 0 ? 4 : 2, g * 0.8, 0.6);
+    try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total }, [`flags.${MOD}.materiau`]: r.mat }); } catch (e) {}
+    lignes.push(total > 0 ? `<b>Le mur tient, fissuré</b> (${total}/${mat.bles} Blessure(s)). Le véhicule est arrêté net.` : `<b>Le mur tient.</b> Le véhicule est arrêté net.`);
+  }
+  if (tuiles.length && actif("traces")) try { await sc.createEmbeddedDocuments("Tile", tuiles); } catch (e) {}
+  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls,
+    content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute un mur</h3><p>${lignes.join("</p><p>")}</p></div>` });
+}
+/* Bouton dans le menu clic droit des véhicules */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  if (!actif("percussion")) return;
+  const tok = hud.object, td = tok?.document;
+  if (!game.user.isGM || tok.actor?.type !== "vehicle") return;   // les murs ne se modifient que par le MJ
+  const el = html instanceof HTMLElement ? html : html?.[0];
+  const col = el?.querySelector(".col.left") ?? el?.querySelector(".col.right");
+  if (!col || col.querySelector('[data-action="te-percuter"]')) return;
+  const b = document.createElement("button"); b.type = "button"; b.className = "control-icon"; b.dataset.action = "te-percuter";
+  b.dataset.tooltip = "Percuter un mur (puis clique sur le mur)";
+  b.innerHTML = `<i class="fa-solid fa-car-burst"></i>`;
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation(); hud.close?.();
+    const m = await choisirMurSurCarte(tok); if (m) await percuterMur(tok, m);
+  });
+  col.appendChild(b);
+});
+/* Un véhicule qu'on fait passer à travers un mur (le MJ n'est pas bloqué par les murs) : même question */
+Hooks.on("preMoveToken", (td, movement) => {
+  try {
+    if (!game.user.isGM || !actif("percussion") || td.actor?.type !== "vehicle" || !canvas.ready || td.parent !== canvas.scene) return;
+    const g = td.parent.grid.size, cx = (td.width * g) / 2, cy = (td.height * g) / 2;
+    const pts = [{ x: td.x + cx, y: td.y + cy }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].map(p => ({ x: p.x + cx, y: p.y + cy }))];
+    if (movement.destination) pts.push({ x: movement.destination.x + cx, y: movement.destination.y + cy });
+    let hit = null;
+    for (let i = 1; i < pts.length && !hit; i++) {
+      let meilleur = null;
+      for (const w of canvas.walls.placeables) {
+        if (!murBloquant(w)) continue;
+        const [x1, y1, x2, y2] = w.document.c;
+        const x = foundry.utils.lineSegmentIntersection(pts[i - 1], pts[i], { x: x1, y: y1 }, { x: x2, y: y2 });
+        if (x && (!meilleur || x.t0 < meilleur.x.t0)) meilleur = { w, x };
+      }
+      if (meilleur) hit = meilleur;
+    }
+    if (!hit) return;
+    const tok = td.object;
+    const r = distSegment({ x: hit.x.x, y: hit.x.y }, hit.w.document.c);
+    allumerMur(hit.w);
+    td._teCap = undefined; td._teRotVoulue = undefined;
+    setTimeout(() => percuterMur(tok, { w: hit.w, r }), 50);
+    return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
+  } catch (e) { console.warn("Torg-MJ | percussion", e); }
 });

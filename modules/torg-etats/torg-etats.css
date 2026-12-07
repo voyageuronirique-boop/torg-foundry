@@ -373,3 +373,7 @@ li.card .te-poser:hover i { color: #000; }
 .te-aura-form select { flex: 1; }
 .te-aura-ligne { display: grid; grid-template-columns: 1fr 180px 48px; gap: 8px; align-items: center; }
 .te-aura-form input[type="color"] { width: 48px; height: 28px; padding: 0; border: none; background: none; }
+
+/* Percussion contre un mur */
+.te-percussion h3 { margin: 0 0 4px; font-size: 1.05em; border-bottom: 1px solid #c9a227; }
+.te-percussion p { margin: 3px 0; }
