@@ -3187,8 +3187,19 @@ const JC = {
     return !!k && k.min != null && k.max != null && k.min >= k.max;
   },
   esc: (t) => foundry.utils.escapeHTML(String(t ?? "")),
+  estEntree: (m) => !!(m.system?.testType || m.getFlag?.(MOD, "impact")),
+  ligneImpact(msg, I) {
+    const esc = JC.esc, qui = msg.speaker?.alias || "?";
+    const heure = new Date(msg.timestamp).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+    return `<div class="te-jc-entree te-jc-impact" data-id="${msg.id}">
+      <div class="te-jc-tete"><span class="te-jc-heure">${heure}</span> <i class="fa-solid fa-car-burst"></i> <b>${esc(qui)}</b> ${esc(I.titre)}
+        <span class="te-jc-res ${esc(I.classe)}">${esc(I.issue)}</span></div>
+      ${(I.details ?? []).map(d => `<div class="te-jc-cible"><span class="te-jc-fleche">→</span> ${esc(d)}</div>`).join("")}</div>`;
+  },
   ligne(msg) {
-    const T = msg.system; if (!T?.testType || !msg.visible) return null;
+    if (!msg.visible) return null;
+    const I = msg.getFlag?.(MOD, "impact"); if (I) return JC.ligneImpact(msg, I);
+    const T = msg.system; if (!T?.testType) return null;
     const esc = JC.esc;
     const qui = msg.speaker?.alias || msg.alias || game.users.get(msg.author?.id ?? msg.user)?.name || "?";
     const quoi = T.chatTitle || T.skillName || T.testType;
@@ -3261,12 +3272,12 @@ const JC = {
   videApres: 0,
   remplir() {
     const liste = JC.construire().querySelector(".te-jc-liste");
-    const msgs = game.messages.contents.filter(m => m.system?.testType && m.timestamp > JC.videApres).slice(-JC.max);
+    const msgs = game.messages.contents.filter(m => JC.estEntree(m) && m.timestamp > JC.videApres).slice(-JC.max);
     liste.innerHTML = msgs.map(m => JC.ligne(m)).filter(Boolean).join("");
     liste.scrollTop = liste.scrollHeight;
   },
   maj(msg) {
-    if (!JC.el || JC.el.style.display === "none" || !msg.system?.testType) return;
+    if (!JC.el || JC.el.style.display === "none" || !JC.estEntree(msg)) return;
     const liste = JC.el.querySelector(".te-jc-liste");
     const html = JC.ligne(msg); if (!html) return;
     const ancien = liste.querySelector(`[data-id="${msg.id}"]`);
@@ -4166,6 +4177,8 @@ async function percuterMur(tok, m, dest = null) {
   const aire = Math.max(1, td.width * td.height);           // autant de gravats que la taille du véhicule
   const tuiles = [];
   let breche = false;
+  const Pi = pointSur(wd.c, m.r.t);
+  await fumeeImpact(sc, Pi.x, Pi.y, Math.max(1.5, Math.sqrt(aire) * 1.4));
   if (blessMur > 0 && total >= mat.bles) {
     await ouvrirBreche(sc, wd, m.r.t, larg, r.mat);
     tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, larg, Math.round(4 * aire), r.mat));
@@ -4173,11 +4186,13 @@ async function percuterMur(tok, m, dest = null) {
     breche = true;
   } else {
     if (blessMur > 0 || r.res !== "echec") tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, larg, Math.round((blessMur > 0 ? 1.5 : 0.75) * aire), r.mat));
-    try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total }, [`flags.${MOD}.materiau`]: r.mat }); } catch (e) {}
+    try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total, x: Math.round(Pi.x), y: Math.round(Pi.y) }, [`flags.${MOD}.materiau`]: r.mat }); } catch (e) {}
     lignes.push(total > 0 ? `<b>Le mur tient, fissuré</b> (${total}/${mat.bles} Blessure(s)). Le véhicule est arrêté net.` : `<b>Le mur tient.</b> Le véhicule est arrêté net.`);
   }
   if (tuiles.length && actif("traces")) try { await sc.createEmbeddedDocuments("Tile", tuiles); } catch (e) {}
+  const issue = breche ? { txt: "Mur brisé", classe: "specta" } : r.res === "echec" ? { txt: "Collision", classe: "mishap" } : total > 0 ? { txt: `Mur fissuré ${total}/${mat.bles}`, classe: "bon" } : { txt: "Le mur tient", classe: "echec" };
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls,
+    flags: { [MOD]: { impact: { titre: `percute un mur (${mat.nom})`, issue: issue.txt, classe: issue.classe, details: lignes.map(texteSeul) } } },
     content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute un mur</h3><p>${lignes.join("</p><p>")}</p></div>` });
   // le véhicule termine son déplacement à travers la brèche
   if (breche && dest && !actor.statuses?.has?.("dead")) try { await td.update({ x: dest.x, y: dest.y }); } catch (e) {}
@@ -4523,17 +4538,19 @@ async function ouvrirBreche(sc, wd, t, largeur, matCle) {
   // le point d'impact, puis tous les murs bloquants qui passent tout près (murs doublés, mur épais à deux faces)
   const [ax, ay, bx, by] = wd.c, P = { x: ax + (bx - ax) * t, y: ay + (by - ay) * t }, g = sc.grid.size;
   const voisins = sc.walls.filter(w => w.id !== wd.id && (w.move ?? 1) > 0 && !(w.door > 0 && w.ds === 1) && distSegment(P, w.c).d <= g * 0.7);
-  for (const w of voisins) { const r = distSegment(P, w.c); await couperMur(sc, w, r.t, largeur, matCle); }
-  await couperMur(sc, wd, t, largeur, matCle);
+  for (const w of voisins) { const r = distSegment(P, w.c); await couperMur(sc, w, r.t, largeur, matCle, P); }
+  await couperMur(sc, wd, t, largeur, matCle, P);
 }
-async function couperMur(sc, wd, t, largeur, matCle) {
+async function couperMur(sc, wd, t, largeur, matCle, P = null) {
   const [x1, y1, x2, y2] = wd.c, L = Math.hypot(x2 - x1, y2 - y1) || 1, dt = (largeur / 2) / L;
   const t0 = Math.max(0, t - dt), t1 = Math.min(1, t + dt);
   const base = wd.toObject(); delete base._id;
   const morceaux = [];
   if (t0 > 0.02) morceaux.push({ ...base, c: [x1, y1, Math.round(x1 + (x2 - x1) * t0), Math.round(y1 + (y2 - y1) * t0)] });
   if (t1 < 0.98) morceaux.push({ ...base, c: [Math.round(x1 + (x2 - x1) * t1), Math.round(y1 + (y2 - y1) * t1), x2, y2] });
-  for (const mo of morceaux) foundry.utils.setProperty(mo, `flags.${MOD}`, { materiau: matCle, breche: true, degatsMur: null });
+  const pts = [...(wd.getFlag(MOD, "brechePts") ?? [])];
+  if (P) pts.push({ x: Math.round(P.x), y: Math.round(P.y) });
+  for (const mo of morceaux) foundry.utils.setProperty(mo, `flags.${MOD}`, { materiau: matCle, breche: true, brechePts: pts, degatsMur: null });
   try {
     await sc.deleteEmbeddedDocuments("Wall", [wd.id]);
     if (morceaux.length) await sc.createEmbeddedDocuments("Wall", morceaux);
@@ -4575,21 +4592,123 @@ Hooks.on("createChatMessage", async (msg) => {
       const bl = torgDamage ? torgDamage(dmg, mat.res, {}).wounds : Math.max(0, Math.floor((dmg - mat.res) / 5));
       const total = (wd.getFlag(MOD, "degatsMur")?.bles ?? 0) + bl;
       const trou = Math.min(g * 2.5, Math.max(g * 0.8, rayon * 0.8));
+      const Pi = pointSur(wd.c, m.r.t);
+      if (bl > 0) await fumeeImpact(sc, Pi.x, Pi.y, Math.max(1.5, trou / g * 1.3));
       if (bl > 0 && total >= mat.bles) {
         await ouvrirBreche(sc, wd, m.r.t, trou, cle);
         tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, trou, Math.round(4 * trou / g), cle));
         lignes.push(`L'explosion ouvre un trou dans le mur (${mat.nom}).`);
       } else if (bl > 0) {
-        try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total }, [`flags.${MOD}.materiau`]: cle }); } catch (e) {}
+        try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total, x: Math.round(Pi.x), y: Math.round(Pi.y) }, [`flags.${MOD}.materiau`]: cle }); } catch (e) {}
         tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, trou, Math.round(2 * trou / g), cle));
         lignes.push(`L'explosion fissure le mur (${mat.nom}, ${total}/${mat.bles} Blessure(s)).`);
       }
     }
     if (tuiles.length && actif("traces")) try { await sc.createEmbeddedDocuments("Tile", tuiles); } catch (e) {}
-    if (lignes.length) await ChatMessage.create({ content: `<div class="te-percussion"><h3><i class="fa-solid fa-bomb"></i> Mur touché par l'explosion</h3><p>${lignes.join("</p><p>")}</p></div>`, whisper: game.users.filter(u => u.isGM).map(u => u.id) });
+    if (lignes.length) await ChatMessage.create({ speaker: { alias: "Explosion" },
+      flags: { [MOD]: { impact: { titre: "touche un mur", issue: lignes.some(l => /trou/.test(l)) ? "Mur brisé" : "Mur fissuré", classe: lignes.some(l => /trou/.test(l)) ? "specta" : "bon", details: lignes.map(texteSeul) } } },
+      content: `<div class="te-percussion"><h3><i class="fa-solid fa-bomb"></i> Mur touché par l'explosion</h3><p>${lignes.join("</p><p>")}</p></div>`, whisper: game.users.filter(u => u.isGM).map(u => u.id) });
   } catch (e) { console.warn("Torg-MJ | explosion et murs", e); }
 });
 
+
+/* ===== 49 ter. Marques sur la carte (mur fissuré / mur brisé) et fumée d'impact =====
+   Les marques sont dessinées d'après les murs eux-mêmes : annuler ou supprimer le mur fait disparaître la marque.
+   La fumée est faite de tuiles (visibles de tous), retirées au round suivant, ou après 20 s hors combat. */
+function texteSeul(h) { const d = document.createElement("div"); d.innerHTML = h; return d.textContent.trim(); }
+function pointSur(c, t) { const [ax, ay, bx, by] = c; return { x: ax + (bx - ax) * t, y: ay + (by - ay) * t }; }
+async function fumeeImpact(sc, x, y, cases) {
+  if (!sc || !texture("fumee")) return;
+  const g = sc.grid.size, n = 4 + Math.round(Math.random() * 2), tuiles = [];
+  const combat = combatDeScene(sc), round = combat?.started ? combat.round : null;
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * 2 * Math.PI, d = Math.random() * cases * g * 0.35;
+    const t = tuileTrace(sc, "fumee", x + Math.cos(a) * d, y + Math.sin(a) * d, cases * (0.7 + Math.random() * 0.6), undefined, i % 2 ? 0x8a8580 : null, 0.4 + Math.random() * 0.2);
+    if (!t) continue;
+    t.flags[MOD].fumeeImpact = { combat: combat?.id ?? null, round, t: Date.now() };
+    t.elevation = 2;
+    tuiles.push(t);
+  }
+  let crees = [];
+  try { crees = await sc.createEmbeddedDocuments("Tile", tuiles); } catch (e) { console.warn("Torg-MJ | fumée d'impact", e); }
+  if (round == null && crees.length) setTimeout(() => dissiperFumees(sc, crees.map(c => c.id)), 20000);
+}
+async function dissiperFumees(sc, ids) {
+  const reste = ids.filter(id => sc.tiles.has(id));
+  if (reste.length) try { await sc.deleteEmbeddedDocuments("Tile", reste); } catch (e) {}
+}
+Hooks.on("updateCombat", (combat, ch) => {
+  if (!estMJActif() || !("round" in ch)) return;
+  const sc = combat.scene ?? canvas?.scene; if (!sc) return;
+  dissiperFumees(sc, sc.tiles.filter(t => { const f = t.getFlag(MOD, "fumeeImpact"); return f && (f.round == null || f.round < combat.round); }).map(t => t.id));
+});
+Hooks.on("deleteCombat", (combat) => {
+  if (!estMJActif()) return; const sc = combat.scene ?? canvas?.scene; if (!sc) return;
+  dissiperFumees(sc, sc.tiles.filter(t => t.getFlag(MOD, "fumeeImpact")).map(t => t.id));
+});
+Hooks.on("canvasReady", () => {     // fumée oubliée (monde rechargé pendant qu'elle flottait)
+  if (!estMJActif()) return; const sc = canvas.scene, combat = combatDeScene(sc);
+  dissiperFumees(sc, sc.tiles.filter(t => { const f = t.getFlag(MOD, "fumeeImpact"); return f && (!combat?.started || f.combat !== combat.id) && Date.now() - (f.t ?? 0) > 20000; }).map(t => t.id));
+});
+
+const marquesMur = { c: null, minuterie: null };
+function badgeMur(x, y, g, glyphe, couleur, titre) {
+  const b = new PIXI.Container(), r = g * 0.24;
+  const fond = new PIXI.Graphics();
+  fond.lineStyle(Math.max(2, g * 0.035), couleur, 1).beginFill(0x1d1a17, 0.88).drawCircle(0, 0, r).endFill();
+  fond.lineStyle(1, 0xffffff, 0.25).drawCircle(0, 0, r - Math.max(2, g * 0.035));
+  b.addChild(fond);
+  const ic = new PIXI.Text(glyphe, { fontFamily: "Font Awesome 6 Pro, Font Awesome 6 Free", fontWeight: "900", fontSize: r * 1.05, fill: couleur });
+  ic.anchor.set(0.5); b.addChild(ic);
+  if (titre) {
+    const tx = new PIXI.Text(titre, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(11, g * 0.15), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
+    tx.anchor.set(0.5, 0); tx.y = r + 2; b.addChild(tx);
+  }
+  b.position.set(x, y);
+  return b;
+}
+function lignesFissure(gr, x, y, c, g, force, graine) {
+  // fissures en zigzag de part et d'autre du point, le long du mur et un peu en travers
+  let s = graine; const rnd = () => ((s = (s * 9301 + 49297) % 233280) / 233280);
+  const [ax, ay, bx, by] = c, L = Math.hypot(bx - ax, by - ay) || 1, ux = (bx - ax) / L, uy = (by - ay) / L;
+  gr.lineStyle(Math.max(2, g * 0.03), 0x2a1e14, 0.9);
+  const branches = 3 + Math.round(force * 3);
+  for (let i = 0; i < branches; i++) {
+    let px = x, py = y; gr.moveTo(px, py);
+    const sens = i % 2 ? 1 : -1, segs = 3 + Math.round(rnd() * 3), pas = g * (0.12 + force * 0.12);
+    for (let k = 0; k < segs; k++) {
+      const tr = (rnd() - 0.5) * pas * 1.6;
+      px += ux * pas * sens - uy * tr; py += uy * pas * sens + ux * tr;
+      gr.lineTo(px, py);
+    }
+  }
+}
+function dessinerMarquesMur() {
+  try {
+    marquesMur.c?.destroy({ children: true }); marquesMur.c = null;
+    if (!canvas?.ready || !actif("percussion")) return;
+    const g = canvas.grid.size, c = new PIXI.Container(); c.eventMode = "none";
+    const vus = new Set();
+    for (const w of canvas.walls.placeables) {
+      const wd = w.document, d = wd.getFlag(MOD, "degatsMur");
+      if (d?.bles > 0 && d.x != null) {
+        const mat = MATERIAUX_MUR[wd.getFlag(MOD, "materiau")] ?? MATERIAUX_MUR.briques;
+        const gr = new PIXI.Graphics(); lignesFissure(gr, d.x, d.y, wd.c, g, Math.min(1, d.bles / mat.bles), (d.x * 7 + d.y * 13) % 233280); c.addChild(gr);
+        c.addChild(badgeMur(d.x, d.y, g, "\ue3b1", 0xf0a23a, `Fissuré ${d.bles}/${mat.bles}`));
+      }
+      for (const P of wd.getFlag(MOD, "brechePts") ?? []) {
+        const cle = `${Math.round(P.x / (g * 0.5))},${Math.round(P.y / (g * 0.5))}`;
+        if (vus.has(cle)) continue; vus.add(cle);
+        c.addChild(badgeMur(P.x, P.y, g, "\ue4dc", 0xe0463c, "Brèche"));
+      }
+    }
+    if (!c.children.length) return c.destroy();
+    (canvas.interface ?? canvas.controls).addChild(c);
+    marquesMur.c = c;
+  } catch (e) { console.warn("Torg-MJ | marques de mur", e); }
+}
+function planifierMarquesMur() { clearTimeout(marquesMur.minuterie); marquesMur.minuterie = setTimeout(dessinerMarquesMur, 150); }
+for (const h of ["canvasReady", "createWall", "updateWall", "deleteWall"]) Hooks.on(h, planifierMarquesMur);
 
 /* ===== 55. Garde-fou d'orientation : si l'image et le gabarit d'un véhicule ne correspondent plus
    (image debout dans un gabarit couché, ou l'inverse), on remet tout d'aplomb d'après l'orientation mémorisée. */
