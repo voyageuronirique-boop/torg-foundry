@@ -4105,7 +4105,7 @@ async function lancerDB(n) {
   const r = await new Roll(`${n}d6x6max5`).evaluate();
   return { total: r.total, roll: r };
 }
-async function percuterMur(tok, m) {
+async function percuterMur(tok, m, dest = null) {
   const td = tok.document, actor = tok.actor, w = m.w, wd = w.document;
   if (actor?.type !== "vehicle") { ui.notifications.warn("Seul un véhicule peut enfoncer un mur. Une monture doit l'attaquer (objet immobile : ND 6, Règles p.125)."); eteindreMur(); return; }
   const etat = wd.getFlag(MOD, "degatsMur") ?? { bles: 0 };
@@ -4162,13 +4162,15 @@ async function percuterMur(tok, m) {
   else lignes.push("→ Véhicule : pas de Blessure.");
   // état du mur
   const total = (etat.bles ?? 0) + blessMur, sc = canvas.scene, g = sc.grid.size;
-  const larg = Math.min(td.width, td.height) * g + g * 0.3;
+  const larg = Math.min(td.width, td.height) * g + g * 0.6;
   const aire = Math.max(1, td.width * td.height);           // autant de gravats que la taille du véhicule
   const tuiles = [];
+  let breche = false;
   if (blessMur > 0 && total >= mat.bles) {
     await ouvrirBreche(sc, wd, m.r.t, larg, r.mat);
     tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, larg, Math.round(4 * aire), r.mat));
     lignes.push(`<b>Le mur cède !</b> Une brèche de la largeur du véhicule s'ouvre, la voie est libre.`);
+    breche = true;
   } else {
     if (blessMur > 0 || r.res !== "echec") tuiles.push(...gravatsLeLong(sc, wd.c, m.r.t, larg, Math.round((blessMur > 0 ? 1.5 : 0.75) * aire), r.mat));
     try { await wd.update({ [`flags.${MOD}.degatsMur`]: { bles: total }, [`flags.${MOD}.materiau`]: r.mat }); } catch (e) {}
@@ -4177,6 +4179,8 @@ async function percuterMur(tok, m) {
   if (tuiles.length && actif("traces")) try { await sc.createEmbeddedDocuments("Tile", tuiles); } catch (e) {}
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls,
     content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute un mur</h3><p>${lignes.join("</p><p>")}</p></div>` });
+  // le véhicule termine son déplacement à travers la brèche
+  if (breche && dest && !actor.statuses?.has?.("dead")) try { await td.update({ x: dest.x, y: dest.y }); } catch (e) {}
 }
 /* Bouton dans le menu clic droit des véhicules */
 Hooks.on("renderTokenHUD", (hud, html) => {
@@ -4218,7 +4222,8 @@ Hooks.on("preMoveToken", (td, movement) => {
     const r = distSegment({ x: hit.x.x, y: hit.x.y }, hit.w.document.c);
     allumerMur(hit.w);
     td._teCap = undefined; td._teRotVoulue = undefined;
-    setTimeout(() => percuterMur(tok, { w: hit.w, r }), 50);
+    const dest = movement.destination ? { x: movement.destination.x, y: movement.destination.y } : null;
+    setTimeout(() => percuterMur(tok, { w: hit.w, r }, dest), 50);
     return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
   } catch (e) { console.warn("Torg-MJ | percussion", e); }
 });
@@ -4515,6 +4520,13 @@ function vehiculeLeger(actor) {
   return /moto|bike|side-?car|chopper|kawasaki|scooter|v[ée]lo|quad|quadrunner|charrette|chariot l[ée]ger|balai|hoversled|tra[îi]neau/i.test(n) || t <= 11;
 }
 async function ouvrirBreche(sc, wd, t, largeur, matCle) {
+  // le point d'impact, puis tous les murs bloquants qui passent tout près (murs doublés, mur épais à deux faces)
+  const [ax, ay, bx, by] = wd.c, P = { x: ax + (bx - ax) * t, y: ay + (by - ay) * t }, g = sc.grid.size;
+  const voisins = sc.walls.filter(w => w.id !== wd.id && (w.move ?? 1) > 0 && !(w.door > 0 && w.ds === 1) && distSegment(P, w.c).d <= g * 0.7);
+  for (const w of voisins) { const r = distSegment(P, w.c); await couperMur(sc, w, r.t, largeur, matCle); }
+  await couperMur(sc, wd, t, largeur, matCle);
+}
+async function couperMur(sc, wd, t, largeur, matCle) {
   const [x1, y1, x2, y2] = wd.c, L = Math.hypot(x2 - x1, y2 - y1) || 1, dt = (largeur / 2) / L;
   const t0 = Math.max(0, t - dt), t1 = Math.min(1, t + dt);
   const base = wd.toObject(); delete base._id;
