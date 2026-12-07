@@ -2364,22 +2364,49 @@ function estRect(td) {
   const f = td.getFlag(MOD, "orient");
   return f ? (f.w0 ?? td.width) !== (f.h0 ?? td.height) : td.width !== td.height;
 }
+/* « Avant » du véhicule : direction de l'avant dans l'image d'origine (0 = haut, 90 = droite, 180 = bas, 270 = gauche).
+   Réglé par « Définir l'avant » (clic droit sur le jeton), gardé sur le jeton et sur la fiche de base. */
+function avantDe(td) {
+  return td.getFlag(MOD, "avant") ?? game.actors.get(td.actorId)?.getFlag(MOD, "avant") ?? 0;
+}
+/* Cap (0 haut, 90 droite, 180 bas, 270 gauche) d'après le dernier segment du trajet */
+function capDepuis(x0, y0, x1, y1) {
+  const dx = x1 - x0, dy = y1 - y0;
+  if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return undefined;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 90 : 270) : (dy > 0 ? 180 : 0);
+}
 function planifierOrient(td) {
   clearTimeout(enAttenteOrient.get(td.id));
   enAttenteOrient.set(td.id, setTimeout(async () => {
     // attendre que l'animation de déplacement soit finie
-    for (let i = 0; i < 40 && td.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
-    const r = td._teRotVoulue;
-    td._teRotVoulue = undefined;
-    if (r === undefined) return;   // aucune rotation demandée par Foundry
-    // Foundry : rotation 0 = regarde vers le bas ; nos images regardent vers le haut (+180°)
-    try { await orienter(td, r - 180); } catch (e) { console.warn("Torg-MJ | orientation", e); }
+    for (let i = 0; i < 60 && td.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
+    const cap = td._teCap;
+    td._teCap = undefined; td._teRotVoulue = undefined;
+    if (cap === undefined) return;
+    try { await orienter(td, cap - avantDe(td)); } catch (e) { console.warn("Torg-MJ | orientation", e); }
   }, 350));
 }
+/* Déplacement (v13+) : on coupe la rotation automatique de Foundry pour les jetons rectangulaires
+   (c'est elle qui faisait pivoter le véhicule d'un quart pendant le trajet) et on retient le cap du dernier segment. */
+Hooks.on("preMoveToken", (td, movement) => {
+  try {
+    if (!actif("orientation") || !estRect(td)) return;
+    const auto = movement.autoRotate;
+    movement.autoRotate = false;
+    if (auto === false && !game.settings.get("core", "tokenAutoRotate")) return;   // rotation auto désactivée dans le monde : on ne tourne pas non plus
+    const pts = [{ x: td.x, y: td.y }, ...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
+    if (movement.destination) pts.push(movement.destination);
+    let cap;
+    for (let i = pts.length - 1; i > 0 && cap === undefined; i--) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
+    if (cap !== undefined) td._teCap = cap;
+  } catch (e) { console.warn("Torg-MJ | préparation du déplacement", e); }
+});
 /* Foundry tourne le jeton vers sa direction pendant le déplacement ; pour un jeton rectangulaire on retire
    cette rotation (sinon il glisse « tête en bas ») et on l'oriente nous-mêmes, gabarit compris, à l'arrivée. */
 Hooks.on("preUpdateToken", (td, changes, options, userId) => {
   if (options?.teOrient || !actif("orientation") || !("rotation" in changes) || !estRect(td)) return;
+  // filet de sécurité si une rotation passe quand même : Foundry 0 = vers le bas
+  if (td._teCap === undefined) td._teCap = ((Math.round(changes.rotation / 90) * 90) + 180) % 360;
   td._teRotVoulue = changes.rotation;
   delete changes.rotation;
 });
@@ -2394,7 +2421,7 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
 });
 Hooks.on("updateToken", (td, ch, options, userId) => {
   if (userId !== game.user.id || options?.teOrient || !actif("orientation")) return;
-  if (!("x" in ch || "y" in ch) && td._teRotVoulue === undefined) return;
+  if (!("x" in ch || "y" in ch) && td._teRotVoulue === undefined && td._teCap === undefined) return;
   if (!estRect(td)) return;
   planifierOrient(td);
 });
@@ -3665,3 +3692,45 @@ async function poserDehors(vd, riders) {
   }
   if (majs.length) await sc.updateEmbeddedDocuments("Token", majs, { animate: false });
 }
+
+
+/* ===== 47. « Définir l'avant » d'un véhicule ou d'une monture (clic droit sur le jeton) =====
+   On clique sur le bouton, puis sur le côté du jeton qui est l'avant. Échap pour annuler. */
+function definirAvant(tok) {
+  ui.notifications.info(`${tok.name} : clique sur l'avant du véhicule (Échap pour annuler).`);
+  const vue = canvas.app.view;
+  const fin = () => { vue.removeEventListener("pointerdown", clic, true); window.removeEventListener("keydown", touche, true); };
+  const touche = (ev) => { if (ev.key === "Escape") { fin(); ui.notifications.info("Avant : annulé."); } };
+  const clic = async (ev) => {
+    if (ev.button !== 0) return;
+    ev.preventDefault(); ev.stopPropagation(); fin();
+    const p = canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
+    const td = tok.document, c = tok.center;
+    const dx = (p.x - c.x) / Math.max(1, tok.w), dy = (p.y - c.y) / Math.max(1, tok.h);
+    const ecran = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 90 : 270) : (dy > 0 ? 180 : 0);
+    const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
+    const avant = ((ecran - angle) % 360 + 360) % 360;
+    try {
+      await td.setFlag(MOD, "avant", avant);
+      const base = game.actors.get(td.actorId);
+      if (base?.isOwner) await base.setFlag(MOD, "avant", avant);
+      const noms = { 0: "en haut", 90: "à droite", 180: "en bas", 270: "à gauche" };
+      ui.notifications.info(`${tok.name} : avant enregistré (${noms[ecran]} à l'écran). Il roulera dans ce sens.`);
+    } catch (e) { console.warn("Torg-MJ | avant", e); }
+  };
+  vue.addEventListener("pointerdown", clic, true);
+  window.addEventListener("keydown", touche, true);
+}
+Hooks.on("renderTokenHUD", (hud, html) => {
+  if (!actif("orientation")) return;
+  const tok = hud.object; const td = tok?.document;
+  if (!td?.isOwner || !estRect(td)) return;
+  const el = html instanceof HTMLElement ? html : html?.[0];
+  const col = el?.querySelector(".col.right") ?? el?.querySelector(".col.left");
+  if (!col || col.querySelector('[data-action="te-avant"]')) return;
+  const b = document.createElement("button"); b.type = "button"; b.className = "control-icon"; b.dataset.action = "te-avant";
+  b.dataset.tooltip = "Définir l'avant (puis clique sur l'avant du jeton)";
+  b.innerHTML = `<i class="fa-solid fa-location-arrow"></i>`;
+  b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); definirAvant(tok); });
+  col.appendChild(b);
+});
