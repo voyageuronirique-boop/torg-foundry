@@ -2446,7 +2446,9 @@ function planifierOrient(td) {
    (c'est elle qui faisait pivoter le véhicule d'un quart pendant le trajet) et on retient le cap du dernier segment. */
 Hooks.on("preMoveToken", (td, movement) => {
   try {
-    if (!actif("orientation") || !estRect(td)) return;
+    // les jetons carrés (personnages, créatures) ne tournent pas tout seuls en se déplaçant
+    if (!estRect(td)) { if (game.settings.get(MOD, "pasDeRotationAuto")) movement.autoRotate = false; return; }
+    if (!actif("orientation")) return;
     const auto = movement.autoRotate;
     movement.autoRotate = false;
     if (auto === false && !game.settings.get("core", "tokenAutoRotate")) return;   // rotation auto désactivée dans le monde : on ne tourne pas non plus
@@ -3610,9 +3612,20 @@ function majAura(tok) {
   A = new PIXI.Container(); A._cle = cle; A.eventMode = "none";
   const r0 = Math.max(tok.w, tok.h) / 2, g = canvas.grid.size, graine = (tok.id?.charCodeAt(0) ?? 0) % 10;
   specs.forEach((x, i) => A.addChild(calqueAura(x, r0 + g * (0.06 + i * 0.14), g, graine + i)));
-  A.position.set(tok.w / 2, tok.h / 2);
-  tok.addChildAt(A, 0); tok._teAura = A;
+  // posée sur le plateau juste sous l'image du jeton, et recentrée sur lui à chaque image (suit les déplacements)
+  A.elevation = tok.document.elevation ?? 0; A.sortLayer = 700; A.sort = (tok.document.sort ?? 0) - 0.5;
+  placerAura(tok, A);
+  try { canvas.primary.addChild(A); canvas.primary.sortDirty = true; } catch (e) { tok.addChildAt(A, 0); A._dansJeton = true; }
+  tok._teAura = A;
 }
+function placerAura(tok, A) {
+  if (A._dansJeton) { A.position.set(tok.w / 2, tok.h / 2); return; }
+  const m = tok.mesh;
+  if (m && !m.destroyed) A.position.set(m.position.x, m.position.y); else A.position.set(tok.x + tok.w / 2, tok.y + tok.h / 2);
+  const el = tok.document.elevation ?? 0;
+  if (A.elevation !== el) { A.elevation = el; canvas.primary.sortDirty = true; }
+}
+Hooks.on("destroyToken", (tok) => { try { tok._teAura?.destroy({ children: true }); } catch (e) {} tok._teAura = null; });
 function majAurasActeur(actor) {
   if (!canvas?.ready || !actor) return;
   for (const t of canvas.tokens.placeables) if (t.actor === actor || t.actor?.id === actor.id) majAura(t);
@@ -3629,7 +3642,7 @@ Hooks.on("canvasReady", () => {
     const ph = performance.now() / 1000;
     for (const t of canvas.tokens?.placeables ?? []) {
       const A = t._teAura; if (!A || A.destroyed || !t.visible) { if (A) A.visible = !!t.visible; continue; }
-      A.visible = true;
+      A.visible = true; placerAura(t, A);
       for (const c of A.children) try { c._anim?.(ph); } catch (e) {}
     }
   });
@@ -3689,6 +3702,10 @@ class StylesAura extends foundry.applications.api.ApplicationV2 {
   }
 }
 Hooks.once("init", () => {
+  game.settings.register(MOD, "pasDeRotationAuto", {
+    name: "Personnages : pas de rotation automatique", hint: "Les jetons carrés (personnages, créatures) gardent leur orientation quand ils se déplacent. Les véhicules s'orientent quand même dans le sens de la marche.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
   game.settings.register(MOD, "aurasDefaut", { scope: "world", config: false, type: Object, default: {} });
   game.settings.registerMenu(MOD, "menuAuras", {
     name: "Auras", label: "Styles d'aura par défaut", icon: "fa-solid fa-sun",
