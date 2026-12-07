@@ -390,3 +390,24 @@ li.card .te-poser:hover i { color: #000; }
 #te-annuler span { font-size: 11px; font-weight: bold; }
 .te-alerte { color: #a3201a; background: #fbe4e1; border: 1px solid #e4a59e; border-radius: 4px; padding: 4px 6px; }
 .te-jc-impact { background: rgba(224,70,60,0.06); } .te-jc-impact .fa-car-burst { color: #b8452a; }
+
+/* ===== Journal « Aide des joueurs » ===== */
+.te-tuto { font-size: 15px; line-height: 1.5; }
+.te-tuto h2 { border-bottom: 2px solid #b8860b; padding-bottom: 4px; margin-bottom: 10px; }
+.te-tuto h2 i { color: #b8860b; margin-right: 6px; }
+.te-tuto h3 { margin: 14px 0 6px; color: #7a5c1e; }
+.te-tuto-intro { font-size: 16px; font-style: italic; }
+.te-tuto-fig { margin: 10px 0 14px; text-align: center; }
+.te-tuto-fig img { max-width: 100%; border: 2px solid #b8860b; border-radius: 8px; box-shadow: 0 3px 12px rgba(0,0,0,.45); cursor: zoom-in; }
+.te-tuto-fig figcaption { font-size: 13px; font-style: italic; opacity: .85; margin-top: 4px; }
+.te-tuto ul, .te-tuto ol { padding-left: 22px; }
+.te-tuto li { margin: 4px 0; }
+.te-tuto kbd { background: #2b2620; color: #f1e3c2; border: 1px solid #b8860b; border-radius: 4px; padding: 0 5px; font-size: 13px; }
+.te-tuto-table { width: 100%; border-collapse: collapse; margin: 8px 0; }
+.te-tuto-table td, .te-tuto-table th { border: 1px solid rgba(184,134,11,.5); padding: 4px 8px; text-align: left; }
+.te-tuto-table th { background: rgba(184,134,11,.2); }
+.te-tuto-regle { margin-top: 10px; padding: 6px 10px; border-left: 4px solid #b8860b; background: rgba(184,134,11,.1); font-size: 13px; }
+.te-tuto-astuce { margin-top: 10px; padding: 6px 10px; border-left: 4px solid #3f8f5b; background: rgba(63,143,91,.1); }
+.te-tuto-liste { list-style: none; padding-left: 0 !important; columns: 2; }
+.te-tuto-liste li { font-size: 16px; margin: 6px 0; break-inside: avoid; }
+.te-tuto-liste li i { width: 22px; color: #b8860b; text-align: center; }

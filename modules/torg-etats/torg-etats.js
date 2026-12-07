@@ -7,6 +7,7 @@ const MOD = "torg-etats";
 const actif = (k) => { try { return game.settings.get(MOD, "fonctions")?.[k] !== false; } catch (e) { return true; } };
 
 import { EXPLICATIONS } from "./explications.js";
+import "./aide-joueurs.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
 
 /* ---------------- Réglages ---------------- */
@@ -1198,8 +1199,12 @@ const ETAPES_VISITE = [
     texte: "L'ordre de jeu est ici (camp contre camp, selon la carte de Conflit). Quand tu as fini ton tour, coche <b>tour joué</b>." },
   { id: "jeton", titre: "Ton jeton sur la carte",
     texte: "Glisse-le pour te déplacer. Clic sur ton jeton : un bandeau explique tes états (Déstabilisé, Vulnérable…). <b>Ctrl + clic</b> sur des ennemis pour les cibler avant une attaque." },
+  { id: "journal", cibles: ["#te-boutons-joueur .te-journal-btn"], titre: "Le journal de combat",
+    texte: "Ce bouton (ou <b>Maj+J</b>) ouvre le journal de combat : chaque jet, son résultat, les dommages et les Possibilités dépensées." },
+  { id: "aide", cibles: ["#te-boutons-joueur .te-aide-btn"], titre: "L'aide illustrée",
+    texte: "Ce livre ouvre l'<b>Aide des joueurs</b> : un sommaire et une page illustrée par sujet (fiche, jets, Possibilités, cartes, combat, dommages, recharger, réalité, véhicules). Cinq minutes pour tout voir." },
   { id: "fin", titre: "C'est parti !",
-    texte: "En cas de doute : l'onglet <b>Aide de jeu</b> de ta fiche, ou demande au MJ. Bonne partie !" }
+    texte: "En cas de doute : le livre d'aide, l'onglet <b>Aide de jeu</b> de ta fiche, ou demande au MJ. Bonne partie !" }
 ];
 
 // Ouvre un onglet de la barre latérale (et la déplie) pour que la bulle tombe au bon endroit
@@ -1273,6 +1278,14 @@ function boutonVisite() {
     aide.innerHTML = '<i class="fa-solid fa-question"></i>';
     aide.addEventListener("click", () => lancerVisite());
     barre.append(fiche, aide);
+  }
+  if (!barre.querySelector(".te-aide-btn")) {
+    const a = document.createElement("button");
+    a.type = "button"; a.className = "te-bouton-rond te-aide-btn";
+    a.dataset.tooltip = "Aide des joueurs : le tuto illustré";
+    a.innerHTML = '<i class="fa-solid fa-book-open"></i>';
+    a.addEventListener("click", () => globalThis.TorgAideJoueurs?.ouvrir());
+    barre.append(a);
   }
   if (!barre.querySelector(".te-journal-btn")) {
     const j = document.createElement("button");
