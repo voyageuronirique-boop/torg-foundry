@@ -2383,6 +2383,15 @@ Hooks.on("preUpdateToken", (td, changes, options, userId) => {
   td._teRotVoulue = changes.rotation;
   delete changes.rotation;
 });
+/* Taille changée à la main (Ctrl + molette, fiche du jeton) : on retient la nouvelle taille « de base »,
+   sinon le prochain déplacement remettrait la taille d'origine. */
+Hooks.on("preUpdateToken", (td, changes, options) => {
+  if (options?.teOrient || !("width" in changes || "height" in changes)) return;
+  const f = td.getFlag(MOD, "orient"); if (!f) return;
+  const w = changes.width ?? td.width, h = changes.height ?? td.height;
+  const swap = (f.angle ?? 0) % 180 !== 0;
+  foundry.utils.setProperty(changes, `flags.${MOD}.orient`, { ...f, w0: swap ? h : w, h0: swap ? w : h });
+});
 Hooks.on("updateToken", (td, ch, options, userId) => {
   if (userId !== game.user.id || options?.teOrient || !actif("orientation")) return;
   if (!("x" in ch || "y" in ch) && td._teRotVoulue === undefined) return;
@@ -3608,3 +3617,49 @@ Hooks.on("canvasReady", () => {
     }
   });
 });
+
+
+/* ===== 46. Descendre d'un véhicule : le passager se pose à côté, pas dessous =====
+   Quel que soit le moyen (bouton, touche N, menu de Rideable), chaque passager qui descend
+   est placé sur une case libre autour du véhicule, le plus près possible de là où il était. */
+const _teDescentes = new Map();
+Hooks.on("Rideable.UnMount", (rider, ridden) => {
+  if (!estMJActif() || !actif("monter")) return;
+  const rd = rider?.document ?? rider, vd = ridden?.document ?? ridden;
+  if (!rd?.parent || !vd?.parent || rd.parent !== vd.parent) return;
+  const cle = vd.uuid, lot = _teDescentes.get(cle) ?? { vd, riders: [], t: null };
+  if (!lot.riders.includes(rd)) lot.riders.push(rd);
+  clearTimeout(lot.t);
+  lot.t = setTimeout(() => { _teDescentes.delete(cle); poserDehors(lot.vd, lot.riders).catch(e => console.warn("Torg-MJ | descente", e)); }, 250);
+  _teDescentes.set(cle, lot);
+});
+async function poserDehors(vd, riders) {
+  const sc = vd.parent, g = sc.grid.size;
+  const V = { x: vd.x, y: vd.y, w: vd.width * g, h: vd.height * g };
+  const occupe = (x, y, w, h, sauf) => sc.tokens.some(t => !sauf.has(t.id) && t.id !== vd.id
+    && x < t.x + t.width * g - 1 && x + w > t.x + 1 && y < t.y + t.height * g - 1 && y + h > t.y + 1);
+  const pris = [], ignores = new Set(riders.map(r => r.id)), majs = [];
+  for (const rd of riders) {
+    const w = rd.width * g, h = rd.height * g;
+    const cx = rd.x + w / 2, cy = rd.y + h / 2;
+    // cases candidates : anneaux successifs autour du véhicule
+    const cands = [];
+    for (let anneau = 0; anneau < 4; anneau++) {
+      const x0 = V.x - w - anneau * g, y0 = V.y - h - anneau * g, x1 = V.x + V.w + anneau * g, y1 = V.y + V.h + anneau * g;
+      for (let x = x0; x <= x1; x += g) for (let y = y0; y <= y1; y += g) {
+        const dedans = x + w > V.x && x < V.x + V.w && y + h > V.y && y < V.y + V.h;
+        if (dedans) continue;
+        if (x < 0 || y < 0 || x + w > sc.dimensions.width || y + h > sc.dimensions.height) continue;
+        cands.push({ x, y, d: Math.hypot(x + w / 2 - cx, y + h / 2 - cy) + anneau * g * 3 });
+      }
+      if (cands.length) break;
+    }
+    cands.sort((a, b) => a.d - b.d);
+    const libre = cands.find(c => !occupe(c.x, c.y, w, h, ignores)
+      && !pris.some(p => c.x < p.x + p.w && c.x + w > p.x && c.y < p.y + p.h && c.y + h > p.y)) ?? cands[0];
+    if (!libre) continue;
+    pris.push({ x: libre.x, y: libre.y, w, h });
+    majs.push({ _id: rd.id, x: libre.x, y: libre.y, elevation: vd.elevation ?? 0 });
+  }
+  if (majs.length) await sc.updateEmbeddedDocuments("Token", majs, { animate: false });
+}
