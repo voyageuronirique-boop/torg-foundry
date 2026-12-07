@@ -4122,7 +4122,7 @@ async function lancerDB(n) {
   const r = await new Roll(`${n}d6x6max5`).evaluate();
   return { total: r.total, roll: r };
 }
-async function percuterMur(tok, m, dest = null) {
+async function percuterMur(tok, m) {
   const td = tok.document, actor = tok.actor, w = m.w, wd = w.document;
   if (actor?.type !== "vehicle") { ui.notifications.warn("Seul un véhicule peut enfoncer un mur. Une monture doit l'attaquer (objet immobile : ND 6, Règles p.125)."); eteindreMur(); return; }
   const etat = { bles: wd.getFlag(MOD, "degatsMur")?.bles ?? 0 };
@@ -4203,8 +4203,7 @@ async function percuterMur(tok, m, dest = null) {
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls,
     flags: { [MOD]: { impact: { titre: `percute un mur (${mat.nom})`, issue: issue.txt, classe: issue.classe, details: lignes.map(texteSeul) } } },
     content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute un mur</h3><p>${lignes.join("</p><p>")}</p></div>` });
-  // le véhicule termine son déplacement à travers la brèche
-  if (breche && dest && !actor.statuses?.has?.("dead")) try { td._tePasseBreche = true; await td.update({ x: dest.x, y: dest.y }); } catch (e) {} finally { td._tePasseBreche = false; }
+  return breche;
 }
 /* Bouton dans le menu clic droit des véhicules */
 Hooks.on("renderTokenHUD", (hud, html) => {
@@ -4265,19 +4264,49 @@ function murSurTrajet(td, positions) {
       const [x1, y1, x2, y2] = meilleur.w.document.c;
       let centre = null; try { centre = foundry.utils.lineLineIntersection(c0, c1, { x: x1, y: y1 }, { x: x2, y: y2 }); } catch (e) {}
       if (centre && Number.isFinite(centre.x)) meilleur.centre = { x: centre.x, y: centre.y };
+      meilleur.i = i;
       return meilleur;
     }
   }
   return null;
 }
-function lancerPercussion(vd, hit, dest) {
+/* Dernière position, sur le trajet, où le véhicule ne touche pas encore le mur (calée sur la grille) */
+function arretAvantMur(vd, positions, hit) {
+  const A = positions[hit.i - 1], B = positions[hit.i], L = Math.hypot(B.x - A.x, B.y - A.y) || 1;
+  const g = vd.parent.grid.size, pas = (g / 4) / L;
+  const caler = (p) => { try { return vd.getSnappedPosition?.(p) ?? p; } catch (e) { return p; } };
+  for (let t = Math.min(1, hit.x.t0); t > 0; t -= pas) {
+    const c = caler({ x: A.x + (B.x - A.x) * t, y: A.y + (B.y - A.y) * t });
+    if (Math.hypot(c.x - A.x, c.y - A.y) < 1) break;
+    if (!murSurTrajet(vd, [A, c])) return c;
+  }
+  return A;
+}
+async function deplacerLibre(vd, p) {
+  if (Math.abs(p.x - vd.x) < 1 && Math.abs(p.y - vd.y) < 1) return;
+  vd._teLibre = true;
+  try { await vd.update({ x: p.x, y: p.y }); } catch (e) {} finally { vd._teLibre = false; }
+  for (let i = 0; i < 40 && vd.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
+}
+function lancerPercussion(vd, hit, dest, positions) {
   if (vd._tePercuEnCours) return;
   vd._tePercuEnCours = true;
   const tok = vd.object;
   const r = distSegment(hit.centre ?? { x: hit.x.x, y: hit.x.y }, hit.w.document.c);
-  allumerMur(hit.w);
   vd._teCap = undefined; vd._teRotVoulue = undefined;
-  setTimeout(async () => { try { await percuterMur(tok, { w: hit.w, r }, dest); } finally { setTimeout(() => { vd._tePercuEnCours = false; }, 400); } }, 50);
+  setTimeout(async () => {
+    let breche = false;
+    try {
+      // 1) le véhicule roule jusqu'au mur et s'y arrête
+      await deplacerLibre(vd, arretAvantMur(vd, positions, hit));
+      allumerMur(hit.w);
+      // 2) test de percussion
+      breche = await percuterMur(tok, { w: hit.w, r });
+    } catch (e) { console.warn("Torg-MJ | percussion", e); }
+    finally { vd._tePercuEnCours = false; }
+    // 3) mur brisé : il poursuit sa route (un autre mur plus loin reposera la question) ; sinon il reste bloqué contre l'obstacle
+    if (breche && dest && !vd.actor?.statuses?.has?.("dead")) try { await vd.update({ x: dest.x, y: dest.y }); } catch (e) {}
+  }, 50);
 }
 const etapes = (td, movement) => [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].map(p => ({ x: p.x, y: p.y })),
   ...(movement.destination ? [{ x: movement.destination.x, y: movement.destination.y }] : [])];
@@ -4286,10 +4315,11 @@ Hooks.on("preMoveToken", (td, movement) => {
     if (!game.user.isGM || !actif("percussion") || !canvas.ready || td.parent !== canvas.scene) return;
     // 1) on déplace le véhicule lui-même
     if (td.actor?.type === "vehicle") {
-      if (td._tePasseBreche) { td._tePasseBreche = false; return; }   // il termine sa course à travers la brèche
+      if (td._teLibre) return;                 // avance jusqu'à l'obstacle, déjà vérifiée
       if (td._tePercuEnCours) return false;
-      const hit = murSurTrajet(td, etapes(td, movement)); if (!hit) return;
-      lancerPercussion(td, hit, movement.destination ? { x: movement.destination.x, y: movement.destination.y } : null);
+      const pos = etapes(td, movement);
+      const hit = murSurTrajet(td, pos); if (!hit) return;
+      lancerPercussion(td, hit, movement.destination ? { x: movement.destination.x, y: movement.destination.y } : null, pos);
       return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
     }
     // 2) on déplace le conducteur et Rideable fait suivre le véhicule
@@ -4300,7 +4330,7 @@ Hooks.on("preMoveToken", (td, movement) => {
     if (vd._tePercuEnCours) return false;
     const pos = etapes(td, movement).map(p => ({ x: vd.x + (p.x - td.x), y: vd.y + (p.y - td.y) }));
     const hit = murSurTrajet(vd, pos); if (!hit) return;
-    lancerPercussion(vd, hit, pos.at(-1));
+    lancerPercussion(vd, hit, pos.at(-1), pos);
     return false;
   } catch (e) { console.warn("Torg-MJ | percussion", e); }
 });
