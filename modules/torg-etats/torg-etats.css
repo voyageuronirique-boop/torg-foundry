@@ -377,3 +377,6 @@ li.card .te-poser:hover i { color: #000; }
 /* Percussion contre un mur */
 .te-percussion h3 { margin: 0 0 4px; font-size: 1.05em; border-bottom: 1px solid #c9a227; }
 .te-percussion p { margin: 3px 0; }
+
+/* Dé forcé */
+#te-de-force.te-arme { background: #c9a227; color: #1f1a14; box-shadow: 0 0 8px #ffd34d; }

@@ -3342,6 +3342,12 @@ function barreNettoyage() {
     return e;
   };
   b.append(btn("sang", "fa-droplet-slash"), btn("traces", "fa-burst"), btn("corps", "fa-skull-crossbones"), btn("tout", "fa-broom"));
+  if (game.settings.get(MOD, "desForces")) {
+    const d = document.createElement("button"); d.type = "button"; d.id = "te-de-force";
+    d.innerHTML = `<i class="fa-solid fa-dice-d20"></i>`;
+    d.addEventListener("click", () => armerDeForce());
+    b.append(d); majBoutonDe();
+  }
   document.body.appendChild(b);
   placerNettoyage();
 }
@@ -4185,4 +4191,48 @@ Hooks.on("preMoveToken", (td, movement) => {
     setTimeout(() => percuterMur(tok, { w: hit.w, r }), 50);
     return false;   // le déplacement s'arrête : on décide d'abord du sort du mur
   } catch (e) { console.warn("Torg-MJ | percussion", e); }
+});
+
+
+/* ===== 50. Dé forcé (pour les tests) : le prochain d20 lancé PAR LE MJ donne la valeur choisie =====
+   Bouton d20 dans la barre du MJ (si l'option est cochée). Ex. 1 → contradiction, 20 puis 7 → relance explosive. */
+const DES_FORCES = [];
+function majBoutonDe() {
+  const d = document.getElementById("te-de-force"); if (!d) return;
+  d.classList.toggle("te-arme", DES_FORCES.length > 0);
+  d.dataset.tooltip = DES_FORCES.length ? `Prochain d20 forcé : <b>${DES_FORCES.join(" puis ")}</b><br><small>clic pour changer ou annuler</small>` : "Forcer le prochain d20 (tests)<br><small>ne vaut que pour les jets lancés par le MJ</small>";
+}
+async function armerDeForce() {
+  const r = await foundry.applications.api.DialogV2.wait({
+    window: { title: "Forcer le prochain d20", icon: "fa-solid fa-dice-d20" },
+    content: `<div class="te-aura-form"><p>Le prochain d20 que <b>tu</b> lances (MJ) donnera cette valeur, une seule fois. Pour un jet de joueur, lance-le toi-même depuis sa fiche.</p>
+      <label>Valeur(s) <input type="text" name="v" value="${DES_FORCES.join(", ") || "1"}" placeholder="ex. 1   ou   20, 7"></label>
+      <p class="te-note">1 à 4 avec un objet ou un pouvoir en contradiction → déconnexion. 10 ou 20 → relance (mets ensuite la valeur du dé relancé, ex. « 20, 7 »).</p></div>`,
+    buttons: [
+      { action: "ok", label: "Armer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => b.form.elements.v.value },
+      { action: "annuler", label: "Désarmer", icon: "fa-solid fa-xmark" }
+    ], rejectClose: false
+  });
+  if (r === null || r === undefined) return;
+  DES_FORCES.length = 0;
+  if (r !== "annuler") for (const x of String(r).split(/[,; ]+/)) { const n = parseInt(x); if (n >= 1 && n <= 20) DES_FORCES.push(n); }
+  majBoutonDe();
+  ui.notifications.info(DES_FORCES.length ? `Prochain d20 forcé : ${DES_FORCES.join(" puis ")}.` : "Dé forcé désarmé.");
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "desForces", {
+    name: "Bouton « dé forcé » (tests)", hint: "Ajoute un bouton d20 dans la barre du MJ : le prochain d20 lancé par le MJ donne la valeur choisie. Pratique pour tester une contradiction sans lancer vingt fois.",
+    scope: "world", config: true, type: Boolean, default: true, requiresReload: true
+  });
+  const DT = foundry.dice?.terms?.DiceTerm ?? globalThis.DiceTerm;
+  if (!DT?.prototype?.randomFace) { console.warn("Torg-MJ | dé forcé : randomFace introuvable"); return; }
+  const orig = DT.prototype.randomFace;
+  DT.prototype.randomFace = function (...args) {
+    if (this.faces === 20 && DES_FORCES.length && game.user?.isGM) {
+      const v = DES_FORCES.shift(); setTimeout(majBoutonDe, 0);
+      if (!DES_FORCES.length) setTimeout(() => ui.notifications.info(`Dé forcé utilisé (${v}).`), 0);
+      return v;
+    }
+    return orig.apply(this, args);
+  };
 });
