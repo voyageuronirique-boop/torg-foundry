@@ -859,6 +859,17 @@ async function imagesVehicules() {
     const r = await FP.browse("data", "torg-donnees/vehicules");
     for (const f of r.files ?? []) if (IMAGE.test(f)) map.set(slugVeh(nomFichier(f)), f);
   } catch (e) {}
+  // Variantes : torg-donnees/vehicules/variantes/<slug>/ (plusieurs images pour un même véhicule)
+  map.variantes = new Map();
+  try {
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    const r = await FP.browse("data", "torg-donnees/vehicules/variantes");
+    for (const d of r.dirs ?? []) {
+      const rr = await FP.browse("data", d).catch(() => null);
+      const n = (rr?.files ?? []).filter(f => IMAGE.test(f)).length;
+      if (n > 1) map.variantes.set(slugVeh(nomFichier(d)), d.replace(/\/$/, ""));
+    }
+  } catch (e) {}
   return map;
 }
 function majImageVehicule(a, data, imgs) {
@@ -870,6 +881,14 @@ function majImageVehicule(a, data, imgs) {
     Object.assign(maj, { img: src, "prototypeToken.texture.src": src, [`flags.${MOD}.imgAuto`]: src });
   }
   if (vol && a.getFlag(MOD, "imgVol") !== vol) maj[`flags.${MOD}.imgVol`] = vol;
+  // Variantes : chaque jeton posé tire une image au hasard (fonction « image aléatoire » de Foundry)
+  const dv = imgs.variantes?.get(slug);
+  if (dv) {
+    const wild = `${dv}/*`, ps = maj["prototypeToken.texture.src"] ?? a.prototypeToken?.texture?.src ?? "";
+    const gere = ps === src || ps === auto || VEH_DEFAUT.test(ps) || ps === a.getFlag(MOD, "variantesAuto");
+    if (gere && (ps !== wild || !a.prototypeToken?.randomImg))
+      Object.assign(maj, { "prototypeToken.texture.src": wild, "prototypeToken.randomImg": true, [`flags.${MOD}.variantesAuto`]: wild });
+  }
   const pw = a.prototypeToken?.width, ph = a.prototypeToken?.height;
   const tAuto = a.getFlag(MOD, "tailleAuto"), ancienne = data.anciennes?.[a.name];
   const encoreAuto = (pw === 1 && ph === 1 && !a.getFlag(MOD, "tailleFaite"))

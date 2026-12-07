@@ -2341,7 +2341,14 @@ async function imageTournee(src, angle) {
 /* Oriente un jeton rectangulaire : angle A (0/90/180/270) appliqué à l'image d'origine, rotation du jeton remise à 0,
    largeur/hauteur échangées selon l'angle. Les images de véhicules regardent vers le haut. */
 async function orienter(td, angle) {
-  const f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
+  let f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
+  // image changée à la main (autre apparence, fiche du jeton) : elle devient la nouvelle image de base
+  const cur = td.texture.src ?? "";
+  if (cur && cur !== f.src && !cur.includes("torg-donnees/rotations/")) {
+    const swap = (f.angle ?? 0) % 180 !== 0;
+    f = { angle: 0, src: cur, w0: swap ? td.height : td.width, h0: swap ? td.width : td.height };
+    if (swap) f = { angle: 0, src: cur, w0: td.width, h0: td.height };
+  }
   if (f.w0 == null) { const swap = (f.angle ?? 0) % 180 !== 0; f.w0 = swap ? td.height : td.width; f.h0 = swap ? td.width : td.height; }
   angle = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
   const src = await imageTournee(f.src, angle);
@@ -3794,5 +3801,36 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   b.dataset.tooltip = "Définir l'avant (puis clique sur l'avant du jeton)";
   b.innerHTML = `<i class="fa-solid fa-location-arrow"></i>`;
   b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); definirAvant(tok); });
+  col.appendChild(b);
+});
+
+
+/* ===== 48. Autre apparence : passer à l'image suivante d'un véhicule qui a plusieurs variantes (clic droit) ===== */
+Hooks.on("renderTokenHUD", async (hud, html) => {
+  const tok = hud.object, td = tok?.document;
+  if (!td?.isOwner || !estPorteur(td.actor)) return;
+  const base = game.actors.get(td.actorId) ?? td.actor;
+  if (!base?.prototypeToken?.randomImg) return;
+  let imgs = [];
+  try { imgs = await base.getTokenImages(); } catch (e) { return; }
+  if (imgs.length < 2) return;
+  const el = html instanceof HTMLElement ? html : html?.[0];
+  const col = el?.querySelector(".col.right") ?? el?.querySelector(".col.left");
+  if (!col || col.querySelector('[data-action="te-apparence-veh"]')) return;
+  const b = document.createElement("button"); b.type = "button"; b.className = "control-icon"; b.dataset.action = "te-apparence-veh";
+  b.dataset.tooltip = `Autre apparence (${imgs.length} images)`;
+  b.innerHTML = `<i class="fa-solid fa-palette"></i>`;
+  b.addEventListener("click", async (ev) => {
+    ev.preventDefault(); ev.stopPropagation();
+    const or = td.getFlag(MOD, "orient");
+    const actuelle = or?.src ?? td.texture.src;
+    const suivante = imgs[(Math.max(0, imgs.indexOf(actuelle)) + 1) % imgs.length];
+    try {
+      if (or && (or.angle ?? 0) % 360) {
+        await td.update({ [`flags.${MOD}.orient.src`]: suivante }, { teOrient: true });
+        await orienter(td, or.angle);
+      } else await td.update({ "texture.src": suivante, [`flags.${MOD}.orient.src`]: suivante }, { teOrient: true });
+    } catch (e) { console.warn("Torg-MJ | apparence", e); }
+  });
   col.appendChild(b);
 });
