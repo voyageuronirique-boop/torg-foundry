@@ -222,7 +222,7 @@ export const PAGES_AIDE = [
 <p class="te-tuto-regle">Règles p.82 (Premiers soins), p.117-118 (Choc, Blessures, guérison).</p>` },
 
   { n: 16, titre: "Régler Foundry pour toi", icone: "fa-sliders",
-    figs: [fig("19-carte-fenetre", "Carte en fenêtre : barre du haut pour la déplacer, ⤢ pour revenir en plein écran, coin en bas à droite pour la taille, le décor autour."),
+    figs: [fig("19-carte-fenetre", "Carte en fenêtre (pendant le réglage) : barre du haut pour la déplacer, coin en bas à droite pour la taille, « Plein écran » pour revenir. Ensuite le cadre disparaît ; Maj+C pour le régler à nouveau."),
            fig("18-carte-menace", "Une carte de menace montrée par le MJ : petite, déplaçable, ✕ pour la fermer.")],
     html: `
 <ul>
@@ -232,7 +232,7 @@ export const PAGES_AIDE = [
   <li><b>Barre de raccourcis</b> : Paramètres → Torg – États lisibles → taille de la barre (60 à 100 %).</li>
   <li><b>Plein écran</b> : bouton <i class="fa-solid fa-expand"></i> en bas à gauche, ou <kbd>F11</kbd>.</li>
   <li><b>Fenêtres</b> (fiche, journal) : tire le coin en bas à droite pour la taille, la barre de titre pour la déplacer, double-clic sur la barre de titre pour la réduire. Elles se <b>rouvrent à la même place</b>.</li>
-  <li><b>La carte</b> : molette pour zoomer, clic droit maintenu pour se déplacer. En haut : <b>Masquer la carte</b> (voir le décor), ou <b>Carte en fenêtre</b> (un cadre que tu places et redimensionnes, le décor autour). La bulle ou <kbd>Maj</kbd>+<kbd>M</kbd> la rappelle.</li>
+  <li><b>La carte</b> : molette pour zoomer, clic droit maintenu pour se déplacer. En haut : <b>Masquer la carte</b> (voir le décor), ou <b>Carte en fenêtre</b> (un cadre que tu places et redimensionnes, le décor autour ; il devient invisible ensuite, <kbd>Maj</kbd>+<kbd>C</kbd> pour le régler de nouveau). La bulle ou <kbd>Maj</kbd>+<kbd>M</kbd> la rappelle.</li>
   <li><b>Une carte de menace</b> envoyée par le MJ s'affiche en petit : déplace-la, ou ferme-la avec ✕.</li>
 </ul>` },
 

@@ -27,7 +27,9 @@ body:not(.tsb-masquee) #tsb-bulle, body.tsb-masquee #tsb-fermer, body.tsb-sans-s
 
 /* Carte en fenêtre */
 #tsb-cadre { display: none; position: fixed; z-index: 30; pointer-events: none; border: 3px solid #b08a3e; border-radius: 8px; box-shadow: 0 0 0 1px #000a, 0 6px 24px #000c; }
-body.tsb-fenetre:not(.tsb-masquee) #tsb-cadre { display: block; }
+/* hors réglage : rien de visible, rien qui bloque les clics */
+body.tsb-fenetre.tsb-reglage:not(.tsb-masquee) #tsb-cadre { display: block; }
+#tsb-cadre .tsb-cadre-barre button.tsb-cadre-plein, #tsb-cadre .tsb-cadre-barre button.tsb-cadre-ok { width: auto; padding: 0 8px; font-size: 12px; }
 #tsb-cadre .tsb-cadre-barre { pointer-events: auto; position: absolute; left: -3px; right: -3px; top: -30px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px;
   background: rgba(20,18,15,.92); color: #e8c66a; border: 1px solid #b08a3e; border-radius: 8px 8px 0 0; cursor: move; font-weight: bold; touch-action: none; }
 #tsb-cadre .tsb-cadre-barre span { flex: 1; }

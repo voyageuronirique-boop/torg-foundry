@@ -2,7 +2,7 @@
   "id": "torg-scene-bulle",
   "title": "Torg – Masquer / rappeler la carte",
   "description": "Chacun (MJ et joueurs) peut masquer la carte pour ne voir que le fond d'écran (Backdrop), ou la réduire dans un cadre déplaçable et redimensionnable (« Carte en fenêtre ») ; la molette zoome dans le cadre sans changer sa taille. Rappel par la bulle, le bouton « cible » de la fiche, ou Maj+M.",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "compatibility": {
     "minimum": "13",
     "verified": "14"

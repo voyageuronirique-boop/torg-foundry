@@ -15,6 +15,11 @@ Hooks.once("init", () => {
     editable: [{ key: "KeyM", modifiers: ["Shift"] }],
     onDown: () => { basculer(); return true; }
   });
+  game.keybindings.register(MOD, "reglerCadre", {
+    name: "Carte en fenêtre : régler le cadre (déplacer, taille, plein écran)",
+    editable: [{ key: "KeyC", modifiers: ["Shift"] }],
+    onDown: () => { if (!cadre.actif) basculerFenetre(true); else regler(!document.body.classList.contains("tsb-reglage")); return true; }
+  });
 });
 
 function estMasquee() { return document.body.classList.contains("tsb-masquee"); }
@@ -150,19 +155,38 @@ function basculerFenetre(actif = !cadre.actif) {
   cadre.actif = actif; sauverCadre();
   document.body.classList.remove("tsb-masquee");
   appliquerCadre();
+  regler(actif);
+}
+/* Réglage du cadre : la barre, le coin et la bordure ne sont visibles que pendant le réglage.
+ * Le reste du temps le cadre est invisible (la carte se déplace et zoome normalement).
+ * Le réglage se ferme tout seul après quelques secondes sans y toucher, ou avec « Terminé », Échap, Maj+C. */
+let _tsbMinuteur = null, _tsbDedans = false;
+function regler(on) {
+  clearTimeout(_tsbMinuteur);
+  document.body.classList.toggle("tsb-reglage", !!on);
+  if (on) relancerMinuteur();
+}
+function relancerMinuteur() {
+  clearTimeout(_tsbMinuteur);
+  _tsbMinuteur = setTimeout(() => { if (_tsbDedans) relancerMinuteur(); else regler(false); }, 5000);
 }
 function creerCadre() {
   if (document.getElementById("tsb-cadre")) return;
   const el = document.createElement("div");
   el.id = "tsb-cadre";
   el.innerHTML = `<div class="tsb-cadre-barre" data-tooltip="Glisser pour déplacer la carte">
-      <i class="fa-solid fa-grip-lines"></i><span>Carte</span>
-      <button type="button" class="tsb-cadre-plein" data-tooltip="Carte en plein écran"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
-      <button type="button" class="tsb-cadre-masquer" data-tooltip="Masquer la carte (Maj+M)"><i class="fa-solid fa-xmark"></i></button>
+      <i class="fa-solid fa-grip-lines"></i><span>Réglage de la carte</span>
+      <button type="button" class="tsb-cadre-plein">Plein écran</button>
+      <button type="button" class="tsb-cadre-ok">Terminé</button>
     </div><div class="tsb-cadre-coin" data-tooltip="Glisser pour changer la taille"></div>`;
   document.body.append(el);
   el.querySelector(".tsb-cadre-plein").addEventListener("click", () => basculerFenetre(false));
-  el.querySelector(".tsb-cadre-masquer").addEventListener("click", masquer);
+  el.querySelector(".tsb-cadre-ok").addEventListener("click", () => regler(false));
+  for (const z of el.querySelectorAll(".tsb-cadre-barre, .tsb-cadre-coin")) {
+    z.addEventListener("pointerenter", () => { _tsbDedans = true; });
+    z.addEventListener("pointerleave", () => { _tsbDedans = false; relancerMinuteur(); });
+  }
+  document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && document.body.classList.contains("tsb-reglage")) regler(false); });
   const suivre = (poignee, mode) => poignee.addEventListener("pointerdown", (ev) => {
     if (ev.button !== 0 || ev.target.closest("button")) return;
     ev.preventDefault(); poignee.setPointerCapture(ev.pointerId);
