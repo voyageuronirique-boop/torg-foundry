@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 3;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 4;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -57,7 +57,7 @@ export const PAGES_AIDE = [
     html: `
 <ol>
   <li>Clique sur une compétence (fiche ou barre de raccourcis). La fenêtre s'ouvre : vérifie le <b>ND</b> et les modificateurs, puis <b>Lancer</b>.</li>
-  <li>Le d20 est lancé. Sur <b>10 ou 20</b>, il est relancé et s'additionne. Le total du dé donne un <b>bonus</b> (table au dos de la fiche), ajouté à ta compétence.</li>
+  <li>Le d20 est lancé. Sur <b>10 ou 20</b>, il est relancé et s'additionne. Le total du dé donne un <b>bonus</b>, ajouté à ta compétence : la ligne <b>🎲 Dé → bonus</b> sous chaque jet le montre, et le bouton <i class="fa-solid fa-dice-d20"></i> en bas à gauche (ou <kbd>Maj</kbd>+<kbd>B</kbd>) affiche la table en permanence.</li>
   <li>Le chat affiche le résultat : <b>Échec</b>, <b>Simple</b> (atteint le ND), <b>Supérieur</b> (+5), <b>Spectaculaire</b> (+10).</li>
 </ol>
 <p><b>Pas satisfait ?</b> Sous le résultat, tu peux encore cliquer <b>Possibilité</b>, jouer une carte <b>Héros</b> ou <b>Drame</b>, ou ajouter un bonus : le total est recalculé.</p>
@@ -168,6 +168,82 @@ export const PAGES_AIDE = [
 </ul>
 <p class="te-tuto-regle">Règles p.178-180 (Contradictions, Déferlement, Déconnexion, Reconnexion). Axiomes des cosms : Guide du MJ p.228.</p>` },
 
+  { n: 13, titre: "La table des bonus", icone: "fa-table",
+    figs: [],
+    html: `
+<p>Le d20 ne s'ajoute pas tel quel : on lit le <b>bonus</b> qu'il donne, puis <b>Action = compétence + bonus + modificateurs</b>, comparée au ND.</p>
+<table class="te-tuto-table">
+  <tr><th>Dé</th><td>1</td><td>2</td><td>3-4</td><td>5-6</td><td>7-8</td><td>9-10</td><td>11-12</td><td>13-14</td><td>15</td><td>16</td><td>17</td><td>18</td><td>19</td><td>20</td></tr>
+  <tr><th>Bonus</th><td>Échec</td><td>−8</td><td>−6</td><td>−4</td><td>−2</td><td>−1</td><td>0</td><td>+1</td><td>+2</td><td>+3</td><td>+4</td><td>+5</td><td>+6</td><td>+7</td></tr>
+  <tr><th>Dé</th><td>21-25</td><td>26-30</td><td>31-35</td><td>36-40</td><td>41-45</td><td>46-50</td><td colspan="8">puis +1 tous les 5</td></tr>
+  <tr><th>Bonus</th><td>+8</td><td>+9</td><td>+10</td><td>+11</td><td>+12</td><td>+13</td><td colspan="8"></td></tr>
+</table>
+<ul>
+  <li>Sur <b>10 ou 20</b>, le dé est relancé et s'ajoute (d'où les totaux comme 41).</li>
+  <li>Sous chaque jet, la ligne <b>🎲 Dé 41 → bonus +12</b> fait le calcul pour toi.</li>
+  <li>Bouton <i class="fa-solid fa-dice-d20"></i> en bas à gauche, ou <kbd>Maj</kbd>+<kbd>B</kbd> : la table reste affichée, ton dernier dé est surligné. Tu peux la déplacer par son titre.</li>
+</ul>
+<p class="te-tuto-regle">Règles p.109 (table des bonus). Les modificateurs s'appliquent au bonus, jamais au dé.</p>` },
+
+  { n: 14, titre: "Interactions et défense active", icone: "fa-masks-theater",
+    figs: [],
+    html: `
+<p>On ne gagne pas un combat qu'avec des armes : on peut <b>déstabiliser</b> ou <b>exposer</b> un adversaire.</p>
+<table class="te-tuto-table">
+  <tr><th>Interaction</th><th>Attribut</th><th>Contre</th></tr>
+  <tr><td><b>Intimidation</b> : faire peur</td><td>Esprit</td><td>son Intimidation (ou Esprit)</td></tr>
+  <tr><td><b>Manœuvre</b> : feinter, déséquilibrer</td><td>Dextérité</td><td>sa Manœuvre (ou Dextérité)</td></tr>
+  <tr><td><b>Provocation</b> : énerver, pousser à l'erreur</td><td>Charisme</td><td>sa Provocation (ou Charisme)</td></tr>
+  <tr><td><b>Ruse</b> : tromper, embrouiller</td><td>Raison</td><td>sa Ruse (ou Raison)</td></tr>
+</table>
+<ul>
+  <li><b>Simple</b> : un effet au choix. <b>Supérieur</b> : deux effets. <b>Spectaculaire</b> : en plus, <b>Choix du joueur</b> (un sbire est hors de combat, un chef perd un tour ; à voir avec le MJ).</li>
+  <li><b>Déstabilisé</b> : −2 à toutes ses actions (−4 si Très). <b>Vulnérable</b> : +2 pour tous ceux qui l'attaquent (+4 si Très). Jusqu'à la fin de son <b>prochain</b> tour.</li>
+  <li>Dans Foundry : clique la compétence sur ta fiche (ou la barre de raccourcis), avec l'ennemi ciblé. Le bandeau du jeton rappelle l'état et sa fin.</li>
+</ul>
+<h3>Défense active</h3>
+<ul>
+  <li>Tant que tu n'as pas agi ce round, tu peux <b>sacrifier ton tour</b> pour te défendre : à la première attaque contre toi, tu lances un dé et son <b>bonus</b> s'ajoute à <b>toutes</b> tes défenses du round (Esquive, parade, interactions…).</li>
+  <li>Le bonus est toujours d'au moins <b>+1</b>.</li>
+</ul>
+<p class="te-tuto-regle">Règles p.115 (interactions offensives) et chapitre « Options d'action et de combat » (défense active).</p>` },
+
+  { n: 15, titre: "Soigner ses Blessures", icone: "fa-kit-medical",
+    figs: [],
+    html: `
+<ul>
+  <li><b>Choc</b> : il part tout seul à la fin d'un combat. En combat, <b>souffler</b> (renoncer à son tour, pas au contact d'un ennemi) en retire 2.</li>
+  <li><b>Premiers soins</b> (Raison) : 10 minutes, <b>ND 10 + le malus de Blessures</b> du blessé. Simple : −1 Blessure et fin du KO. Supérieur : −2. Spectaculaire : −3.</li>
+  <li>Un même soigneur ne tente qu'<b>une fois</b> par blessé, et dans l'<b>heure</b> qui suit la blessure (mais il peut soigner une nouvelle Blessure).</li>
+  <li>Pour aller plus vite ensuite (repos, hôpital) : <b>Médecine</b>, au choix du MJ.</li>
+  <li>Une <b>Possibilité</b> peut aussi annuler des dommages au moment où tu les prends (page Possibilités).</li>
+</ul>
+<p class="te-tuto-regle">Règles p.82 (Premiers soins), p.117-118 (Choc, Blessures, guérison).</p>` },
+
+  { n: 16, titre: "Régler Foundry pour toi", icone: "fa-sliders",
+    figs: [],
+    html: `
+<ul>
+  <li><b>En français</b> : barre de droite → onglet <i class="fa-solid fa-gears"></i> <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> : Français → Enregistrer (Foundry se recharge). Les fiches Torg restent en anglais.</li>
+  <li><b>Les dés 3D</b> : Paramètres → Dice So Nice → couleurs, taille, vitesse, ou les couper.</li>
+  <li><b>Barre de droite</b> : la flèche en haut la replie ; tire son bord gauche pour l'élargir ou la rétrécir.</li>
+  <li><b>Barre de raccourcis</b> : Paramètres → Torg – États lisibles → taille de la barre (60 à 100 %).</li>
+  <li><b>Plein écran</b> : bouton <i class="fa-solid fa-expand"></i> en bas à gauche, ou <kbd>F11</kbd>.</li>
+  <li><b>Fenêtres</b> (fiche, journal) : tire le coin en bas à droite pour la taille, la barre de titre pour la déplacer, double-clic sur la barre de titre pour la réduire. Elles se <b>rouvrent à la même place</b>.</li>
+  <li><b>La carte</b> : molette pour zoomer, clic droit maintenu pour se déplacer. En haut : <b>Masquer la carte</b> (voir le décor), ou <b>Carte en fenêtre</b> (un cadre que tu places et redimensionnes, le décor autour). La bulle ou <kbd>Maj</kbd>+<kbd>M</kbd> la rappelle.</li>
+  <li><b>Une carte de menace</b> envoyée par le MJ s'affiche en petit : déplace-la, ou ferme-la avec ✕.</li>
+</ul>` },
+
+  { n: 17, titre: "Changer ou prendre un personnage", icone: "fa-people-arrows",
+    figs: [],
+    html: `
+<ul>
+  <li><b>Choisir ton personnage</b> : onglet Acteurs, bouton <b>+</b> au bout de la ligne, ou clic droit → <b>M'attribuer ce personnage</b>. Un archétype te donne une <b>copie à ton nom</b>.</li>
+  <li><b>Jouer pour un absent</b> : bouton <i class="fa-solid fa-masks-theater"></i> en bas à gauche, ou clic droit sur le combattant dans l'onglet Combat. Tu peux prendre le personnage d'un joueur <b>déconnecté</b> ou un <b>PNJ allié</b> du combat (jamais un neutre ni un ennemi). Le MJ accepte la demande. Tu le joues en plus du tien.</li>
+  <li><b>Le rendre</b> : même bouton, ou menu ⋮ de sa fiche → Rendre. Il revient aussi tout seul quand son joueur se connecte.</li>
+  <li><b>Arrêter ton personnage</b> : menu ⋮ de ta fiche → <b>Abandonner</b>. Il part dans « Anciens PJ » ; ses XP ne passent au suivant que si le MJ le décide.</li>
+</ul>` },
+
   { n: 12, titre: "Véhicules, montures et percussion", icone: "fa-car-side",
     figs: [fig("14-vehicule", "Passagers « À bord » d'un véhicule ; on déplace le véhicule ou son conducteur."),
            fig("15-percussion", "Foncer dans un mur : le véhicule s'arrête contre l'obstacle, le test décide s'il passe.")],
@@ -181,6 +257,8 @@ export const PAGES_AIDE = [
 </ul>
 <p class="te-tuto-regle">Règles p.132-133 (véhicules, collisions, percussion), p.125 (objets immobiles).</p>` }
 ];
+
+PAGES_AIDE.sort((a, b) => a.n - b.n);
 
 /* ---------- Construction du journal ---------- */
 function extensionDe(nom, liste) { return liste.get(nom) ?? "webp"; }

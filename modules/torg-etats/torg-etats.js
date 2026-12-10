@@ -1181,6 +1181,8 @@ Hooks.on("updateUser", (u, chg) => {
 const ETAPES_VISITE = [
   { id: "bienvenue", titre: "Bienvenue dans Torg Eternity !",
     texte: "Cette visite montre l'essentiel en une minute. <b>Suivant</b> pour avancer, la <b>croix</b> pour fermer. Le bouton <b>?</b> doré, au-dessus de la liste des joueurs, la relance quand tu veux." },
+  { id: "langue", cibles: ['#sidebar [data-tab="settings"]', '[data-tab="settings"]'], titre: "Foundry en français",
+    texte: "Onglet <b>Paramètres</b> (les engrenages) → <b>Configurer les paramètres</b> → <b>Langue</b> : Français, puis Enregistrer. Foundry se recharge. Les fiches Torg restent en anglais. Ici aussi : les dés 3D (Dice So Nice) et la taille de ta barre de raccourcis." },
   { id: "perso", cibles: ["#te-boutons-joueur .te-ma-fiche", "#players"], titre: "Ton personnage",
     texte: "Ce bouton (ou les touches <b>Maj+F</b>) ouvre ta fiche. Pas encore de personnage ? Le MJ t'en attribue un. Si c'est un archétype, une <b>copie à ton nom</b> est créée : l'original n'est jamais modifié." },
   { id: "joueurs", cibles: ["#players"], titre: "Les joueurs connectés",
@@ -1203,6 +1205,14 @@ const ETAPES_VISITE = [
     texte: "Ce bouton (ou <b>Maj+J</b>) ouvre le journal de combat : chaque jet, son résultat, les dommages et les Possibilités dépensées." },
   { id: "aide", cibles: ["#te-boutons-joueur .te-aide-btn"], titre: "L'aide illustrée",
     texte: "Ce livre ouvre l'<b>Aide des joueurs</b> : un sommaire et une page illustrée par sujet (fiche, jets, Possibilités, cartes, combat, dommages, recharger, réalité, véhicules). Cinq minutes pour tout voir." },
+  { id: "bonus", cibles: ["#te-boutons-joueur .te-tb-btn"], titre: "La table des bonus",
+    texte: "Ce dé (ou <b>Maj+B</b>) affiche la <b>table des bonus</b> : ce que vaut ton d20. Elle reste à l'écran et surligne ton dernier jet. Sous chaque jet, une ligne te donne aussi le bonus." },
+  { id: "emprunt", cibles: ["#te-boutons-joueur .te-emprunt-btn"], titre: "Jouer pour un absent",
+    texte: "Ce masque permet de jouer le personnage d'un joueur absent, ou un <b>PNJ allié</b> du combat, pour la séance. Le MJ accepte, et tu le rends avec le même bouton." },
+  { id: "plein", cibles: ["#te-boutons-joueur .te-plein-btn"], titre: "Plein écran et fenêtres",
+    texte: "Ce bouton (ou <b>F11</b>) passe en plein écran. Tes fiches et journaux se rouvrent à la place et à la taille où tu les as laissés : tire le coin en bas à droite pour les agrandir." },
+  { id: "carte", cibles: ["#tsb-reduire", "#tsb-fermer"], titre: "La carte",
+    texte: "Molette = zoom, clic droit maintenu = se déplacer. <b>Masquer la carte</b> montre le décor ; <b>Carte en fenêtre</b> la met dans un cadre que tu places et redimensionnes. <b>Maj+M</b> la rappelle." },
   { id: "fin", titre: "C'est parti !",
     texte: "En cas de doute : le livre d'aide, l'onglet <b>Aide de jeu</b> de ta fiche, ou demande au MJ. Bonne partie !" }
 ];
@@ -5278,3 +5288,72 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); envoyerVersScene(td); });
   col.append(b);
 });
+
+/* ===== 63. Table des bonus (Règles joueurs p.109) : dans chaque jet, et en petit tableau à garder à l'écran ===== */
+const TABLE_BONUS = [[1, 1, "Échec"], [2, 2, -8], [3, 4, -6], [5, 6, -4], [7, 8, -2], [9, 10, -1], [11, 12, 0], [13, 14, 1], [15, 15, 2], [16, 16, 3],
+  [17, 17, 4], [18, 18, 5], [19, 19, 6], [20, 20, 7], [21, 25, 8], [26, 30, 9], [31, 35, 10], [36, 40, 11], [41, 45, 12], [46, 50, 13]];
+function bonusDe(jet) {
+  if (!Number.isFinite(jet) || jet < 1) return null;
+  if (jet > 50) return 13 + Math.ceil((jet - 50) / 5);
+  return TABLE_BONUS.find(([a, b]) => jet >= a && jet <= b)?.[2] ?? null;
+}
+const signe = (b) => typeof b === "number" ? (b > 0 ? `+${b}` : `${b}`) : b;
+let dernierJet = null;
+Hooks.on("renderChatMessageHTML", (msg, html) => {
+  try {
+    const s = msg.system; if (!s?.testType || !Number.isFinite(Number(s.rollTotal))) return;
+    const el = html instanceof HTMLElement ? html : html?.[0]; if (!el || el.querySelector(".te-bonus-ligne")) return;
+    const jet = Number(s.rollTotal), b = Number.isFinite(Number(s.bonus)) ? Number(s.bonus) : bonusDe(jet);
+    const comp = Number(s.skillValue);
+    const d = document.createElement("div");
+    d.className = "te-bonus-ligne";
+    d.dataset.tooltip = "Le dé ne s'ajoute pas tel quel : on lit le bonus dans la table (Règles p.109), puis Action = compétence + bonus + modificateurs.";
+    d.innerHTML = `🎲 Dé <b>${jet}</b> → bonus <b>${signe(jet === 1 ? "Échec" : b)}</b>${Number.isFinite(comp) && jet !== 1 ? ` · compétence ${comp} ${signe(b)}${Number.isFinite(Number(s.modifiers)) && Number(s.modifiers) ? ` ${signe(Number(s.modifiers))} (mod.)` : ""}` : ""}`;
+    (el.querySelector(".message-content") ?? el).append(d);
+  } catch (e) { console.warn("Torg-MJ | ligne de bonus", e); }
+});
+Hooks.on("createChatMessage", (msg) => {
+  const s = msg.system; if (!s?.testType || msg.author?.id !== game.user.id) return;
+  dernierJet = Number(s.rollTotal); majTableBonus();
+});
+function majTableBonus() {
+  const p = document.getElementById("te-table-bonus"); if (!p) return;
+  p.querySelectorAll("td[data-a]").forEach(td => td.classList.toggle("te-actif", dernierJet != null && dernierJet >= Number(td.dataset.a) && dernierJet <= Number(td.dataset.b)));
+  const j = p.querySelector(".te-tb-jet"); if (j) j.textContent = dernierJet ? `Ton dernier dé : ${dernierJet} → bonus ${signe(dernierJet === 1 ? "Échec" : bonusDe(dernierJet))}` : "";
+}
+function basculerTableBonus() {
+  let p = document.getElementById("te-table-bonus");
+  if (p) { p.remove(); try { localStorage.setItem(`${MOD}.tableBonus`, "0"); } catch (e) {} return; }
+  p = document.createElement("div"); p.id = "te-table-bonus";
+  const cel = (a, b) => a === b ? `${a}` : `${a}-${b}`;
+  p.innerHTML = `<div class="te-tb-titre"><i class="fa-solid fa-dice-d20"></i> Table des bonus <small>(Règles p.109)</small><a class="te-tb-x" data-tooltip="Fermer"><i class="fa-solid fa-xmark"></i></a></div>
+    <table><tr><th>Dé</th>${TABLE_BONUS.map(([a, b]) => `<td data-a="${a}" data-b="${b}">${cel(a, b)}</td>`).join("")}<td>+5</td></tr>
+    <tr><th>Bonus</th>${TABLE_BONUS.map(([a, b, v]) => `<td data-a="${a}" data-b="${b}">${signe(v)}</td>`).join("")}<td>+1</td></tr></table>
+    <div class="te-tb-pied">Un 10 ou un 20 : on relance et on ajoute. Un 1 : échec. Action = compétence + bonus. <span class="te-tb-jet"></span></div>`;
+  document.body.append(p);
+  try { const pos = JSON.parse(localStorage.getItem(`${MOD}.tableBonusPos`) ?? "null"); if (pos) Object.assign(p.style, { left: `${pos.x}px`, top: `${pos.y}px`, bottom: "auto", transform: "none" }); localStorage.setItem(`${MOD}.tableBonus`, "1"); } catch (e) {}
+  p.querySelector(".te-tb-x").addEventListener("click", basculerTableBonus);
+  const t = p.querySelector(".te-tb-titre");
+  t.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || ev.target.closest(".te-tb-x")) return;
+    const r = p.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top; t.setPointerCapture(ev.pointerId);
+    const bouger = (e) => Object.assign(p.style, { left: `${Math.max(0, e.clientX - dx)}px`, top: `${Math.max(0, e.clientY - dy)}px`, bottom: "auto", transform: "none" });
+    const lacher = () => { t.removeEventListener("pointermove", bouger); t.removeEventListener("pointerup", lacher); const r2 = p.getBoundingClientRect(); try { localStorage.setItem(`${MOD}.tableBonusPos`, JSON.stringify({ x: r2.left, y: r2.top })); } catch (e) {} };
+    t.addEventListener("pointermove", bouger); t.addEventListener("pointerup", lacher);
+  });
+  majTableBonus();
+}
+globalThis.TorgTableBonus = { basculer: basculerTableBonus, bonusDe };
+function boutonTableBonus() {
+  const barre = document.getElementById("te-boutons-joueur");
+  if (!barre || barre.querySelector(".te-tb-btn")) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "te-bouton-rond te-tb-btn";
+  b.dataset.tooltip = "Table des bonus : ce que vaut ton dé (Maj+B)";
+  b.innerHTML = '<i class="fa-solid fa-dice-d20"></i>';
+  b.addEventListener("click", basculerTableBonus);
+  barre.append(b);
+}
+for (const h of ["renderPlayers", "renderPlayerList"]) Hooks.on(h, () => setTimeout(boutonTableBonus, 70));
+Hooks.once("init", () => game.keybindings.register(MOD, "tableBonus", { name: "Afficher / masquer la table des bonus", editable: [{ key: "KeyB", modifiers: ["Shift"] }], onDown: () => { basculerTableBonus(); return true; } }));
+Hooks.once("ready", () => { try { if (localStorage.getItem(`${MOD}.tableBonus`) === "1") basculerTableBonus(); } catch (e) {} });

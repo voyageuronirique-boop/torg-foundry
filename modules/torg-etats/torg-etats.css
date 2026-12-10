@@ -423,3 +423,17 @@ li.card .te-poser:hover i { color: #000; }
 body.te-sans-outils #scene-controls { display: none !important; }
 #hotbar { transform: scale(var(--te-macros, 1)); transform-origin: bottom center; }
 body.te-sans-scenes #scene-navigation { display: none !important; }
+
+/* Table des bonus */
+.te-bonus-ligne { margin-top: 4px; padding: 2px 6px; border-top: 1px dashed #8886; font-size: 12px; color: #4a3b1c; }
+#te-table-bonus { position: fixed; left: 50%; bottom: 150px; transform: translateX(-50%); z-index: 65; background: rgba(250,244,230,.96); color: #2a2015;
+  border: 2px solid #b08a3e; border-radius: 8px; box-shadow: 0 4px 16px #000a; font-size: 12px; user-select: none; }
+#te-table-bonus .te-tb-titre { display: flex; align-items: center; gap: 6px; padding: 3px 8px; background: #2a2015; color: #e8c66a; font-weight: bold; cursor: move; border-radius: 6px 6px 0 0; touch-action: none; }
+#te-table-bonus .te-tb-titre small { opacity: .7; font-weight: normal; flex: 1; }
+#te-table-bonus .te-tb-x { cursor: pointer; color: #e8c66a; }
+#te-table-bonus table { border-collapse: collapse; margin: 4px; width: auto; background: none; border: none; }
+#te-table-bonus th, #te-table-bonus td { border: 1px solid #b08a3e66; padding: 2px 4px; text-align: center; white-space: nowrap; }
+#te-table-bonus th { background: #e8d9b5; }
+#te-table-bonus td.te-actif { background: #e8c66a; font-weight: bold; outline: 2px solid #b0322a; }
+#te-table-bonus .te-tb-pied { padding: 2px 8px 5px; font-size: 11px; }
+#te-table-bonus .te-tb-jet { font-weight: bold; color: #b0322a; }
