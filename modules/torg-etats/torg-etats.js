@@ -5020,8 +5020,12 @@ async function executerEmprunt(user, a) {
 }
 async function executerRendre(a, motif = "") {
   const e = empruntDe(a); if (!e) return;
-  const maj = { [`flags.${MOD}.-=emprunt`]: null };
-  if (e.avant === null || e.avant === undefined) maj[`ownership.-=${e.userId}`] = null; else maj[`ownership.${e.userId}`] = e.avant;
+  // suppression d'une clé : opérateur _del depuis Foundry v14 (l'ancienne écriture « -= » ne fait plus rien), sinon « -= »
+  const DEL = globalThis._del ?? foundry.data?.operators?.ForcedDeletion?.create?.() ?? null;
+  const suppr = (chemin) => { if (DEL) maj[chemin] = DEL; else { const i = chemin.lastIndexOf("."); maj[`${chemin.slice(0, i)}.-=${chemin.slice(i + 1)}`] = null; } };
+  const maj = {};
+  suppr(`flags.${MOD}.emprunt`);
+  if (e.avant === null || e.avant === undefined) suppr(`ownership.${e.userId}`); else maj[`ownership.${e.userId}`] = e.avant;
   await a.update(maj);
   ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === e.userId).map(u => u.id),
     content: `<p>🎭 <b>${a.name}</b> est rendu à son joueur${motif ? ` (${motif})` : ""}.</p>` });
