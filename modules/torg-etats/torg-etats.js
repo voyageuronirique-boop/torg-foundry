@@ -5119,3 +5119,39 @@ Hooks.on("renderApplicationV2", (app, el, ctx, opts) => {
     app.element.addEventListener("pointerup", fn); }
 });
 Hooks.on("closeApplicationV2", (app) => { memoriserFenetre(app); try { app._teRO?.disconnect(); app._teMemo = false; } catch (e) {} });
+
+/* ===== 60. Écran plus immersif : plein écran, outils de gauche masqués aux joueurs, barre de macros plus petite ===== */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "outilsJoueurs", {
+    name: "Masquer aux joueurs la colonne d'outils de gauche",
+    hint: "Les joueurs n'en ont pas besoin pour jouer (déplacer, cibler, ouvrir la fiche marchent sans). Le MJ la garde.",
+    scope: "world", config: true, type: Boolean, default: true, onChange: appliquerImmersion
+  });
+  game.settings.register(MOD, "tailleMacros", {
+    name: "Taille de la barre de macros (%)", hint: "Réglage propre à chaque joueur.",
+    scope: "client", config: true, type: Number, default: 100, range: { min: 60, max: 100, step: 5 }, onChange: appliquerImmersion
+  });
+});
+function appliquerImmersion() {
+  try {
+    document.body.classList.toggle("te-sans-outils", !game.user.isGM && game.settings.get(MOD, "outilsJoueurs"));
+    document.body.style.setProperty("--te-macros", String((Number(game.settings.get(MOD, "tailleMacros")) || 100) / 100));
+  } catch (e) {}
+}
+Hooks.once("ready", appliquerImmersion);
+function basculerPleinEcran() {
+  const d = document;
+  if (d.fullscreenElement) return d.exitFullscreen?.();
+  d.documentElement.requestFullscreen?.().catch(() => ui.notifications.info("Plein écran refusé par le navigateur : appuie sur F11."));
+}
+function boutonPleinEcran() {
+  const barre = document.getElementById("te-boutons-joueur");
+  if (!barre || barre.querySelector(".te-plein-btn")) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "te-bouton-rond te-plein-btn";
+  b.dataset.tooltip = "Plein écran (ou F11)";
+  b.innerHTML = '<i class="fa-solid fa-expand"></i>';
+  b.addEventListener("click", basculerPleinEcran);
+  barre.append(b);
+}
+for (const h of ["renderPlayers", "renderPlayerList"]) Hooks.on(h, () => setTimeout(boutonPleinEcran, 60));

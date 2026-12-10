@@ -418,3 +418,7 @@ li.card .te-poser:hover i { color: #000; }
 .te-emprunts .te-emprunt { display: flex; align-items: center; gap: 8px; text-align: left; justify-content: flex-start; padding: 4px 8px; }
 .te-emprunts .te-emprunt img { border: none; border-radius: 4px; object-fit: cover; }
 .te-emprunts .te-emprunt small { opacity: .7; }
+
+/* Écran plus immersif */
+body.te-sans-outils #scene-controls { display: none !important; }
+#hotbar { transform: scale(var(--te-macros, 1)); transform-origin: bottom center; }
