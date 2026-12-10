@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 4;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 5;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -169,7 +169,8 @@ export const PAGES_AIDE = [
 <p class="te-tuto-regle">Règles p.178-180 (Contradictions, Déferlement, Déconnexion, Reconnexion). Axiomes des cosms : Guide du MJ p.228.</p>` },
 
   { n: 13, titre: "La table des bonus", icone: "fa-table",
-    figs: [],
+    figs: [fig("16-table-bonus", "La table des bonus (bouton dé ou Maj+B) : ton dernier dé est surligné, ici 6 → −4."),
+           fig("17-ligne-bonus", "Sous chaque jet, la ligne « Dé → bonus » fait le calcul.")],
     html: `
 <p>Le d20 ne s'ajoute pas tel quel : on lit le <b>bonus</b> qu'il donne, puis <b>Action = compétence + bonus + modificateurs</b>, comparée au ND.</p>
 <table class="te-tuto-table">
@@ -221,7 +222,8 @@ export const PAGES_AIDE = [
 <p class="te-tuto-regle">Règles p.82 (Premiers soins), p.117-118 (Choc, Blessures, guérison).</p>` },
 
   { n: 16, titre: "Régler Foundry pour toi", icone: "fa-sliders",
-    figs: [],
+    figs: [fig("19-carte-fenetre", "Carte en fenêtre : barre du haut pour la déplacer, ⤢ pour revenir en plein écran, coin en bas à droite pour la taille, le décor autour."),
+           fig("18-carte-menace", "Une carte de menace montrée par le MJ : petite, déplaçable, ✕ pour la fermer.")],
     html: `
 <ul>
   <li><b>En français</b> : barre de droite → onglet <i class="fa-solid fa-gears"></i> <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> : Français → Enregistrer (Foundry se recharge). Les fiches Torg restent en anglais.</li>
