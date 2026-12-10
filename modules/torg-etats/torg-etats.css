@@ -411,3 +411,10 @@ li.card .te-poser:hover i { color: #000; }
 .te-tuto-liste { list-style: none; padding-left: 0 !important; columns: 2; }
 .te-tuto-liste li { font-size: 16px; margin: 6px 0; break-inside: avoid; }
 .te-tuto-liste li i { width: 22px; color: #b8860b; text-align: center; }
+
+/* Jouer un personnage absent */
+.te-emprunts { display: flex; flex-direction: column; gap: 6px; min-width: 380px; }
+.te-emprunts h3 { margin: 6px 0 2px; border-bottom: 1px solid var(--color-border-light-2, #8886); }
+.te-emprunts .te-emprunt { display: flex; align-items: center; gap: 8px; text-align: left; justify-content: flex-start; padding: 4px 8px; }
+.te-emprunts .te-emprunt img { border: none; border-radius: 4px; object-fit: cover; }
+.te-emprunts .te-emprunt small { opacity: .7; }

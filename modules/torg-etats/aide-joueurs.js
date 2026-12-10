@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 1;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 2;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -21,12 +21,15 @@ export const PAGES_AIDE = [
     figs: [fig("01-ecran", "L'écran de jeu : la carte au centre, la barre latérale à droite (chat, combat, acteurs, journaux), tes boutons en bas à gauche.")],
     html: `
 <p class="te-tuto-intro">Cinq minutes pour savoir jouer. Chaque page = un sujet, une image, l'essentiel. Clique sur un titre du sommaire pour y aller.</p>
-<h3>Tes trois boutons (en bas à gauche, au-dessus des joueurs)</h3>
+<h3>Tes boutons (en bas à gauche, au-dessus des joueurs)</h3>
 <ul>
   <li><i class="fa-solid fa-id-card"></i> <b>Ma fiche</b> (ou <kbd>Maj</kbd>+<kbd>F</kbd>) : ouvre ton personnage.</li>
   <li><i class="fa-solid fa-question"></i> <b>Visite guidée</b> : Foundry te montre les vrais boutons, un par un.</li>
   <li><i class="fa-solid fa-scroll"></i> <b>Journal de combat</b> (ou <kbd>Maj</kbd>+<kbd>J</kbd>) : tout ce qui s'est passé pendant le combat.</li>
+  <li><i class="fa-solid fa-book-open"></i> <b>Aide des joueurs</b> : ce tuto.</li>
+  <li><i class="fa-solid fa-masks-theater"></i> <b>Joueur absent</b> : jouer son personnage pendant la séance, puis le rendre. Il revient tout seul à son joueur quand il se connecte.</li>
 </ul>
+<p>Tes fiches et tes journaux se rouvrent toujours à la place et à la taille où tu les as laissés.</p>
 <h3>Raccourcis utiles</h3>
 <table class="te-tuto-table">
   <tr><td><kbd>Maj</kbd>+<kbd>F</kbd></td><td>Ma fiche</td></tr>

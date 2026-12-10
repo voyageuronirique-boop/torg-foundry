@@ -1536,7 +1536,7 @@ async function confirmerAbandon(a) {
     window: { title: "Abandonner ce personnage ?", icon: "fa-solid fa-triangle-exclamation" },
     content: `<p><b>${a.name}</b> ne sera plus ton personnage : tu ne pourras plus jouer avec.</p>`
       + `<p>📚 Il n'est pas supprimé : il part dans le dossier <b>Anciens PJ</b>, où tu peux toujours consulter sa fiche (historique, équipement, XP).</p>`
-      + `<p>📝 Son expérience ne passe pas à ton prochain personnage${xp !== null ? ` (<b>${xp} XP</b>)` : ""}.</p>`,
+      + `<p>📝 ${xp !== null ? `Il a <b>${xp} XP</b> au total. ` : ""}Tu pourras récupérer ces points d'expérience sur ton prochain personnage <b>si le MJ le décide</b>.</p>`,
     yes: { label: "Abandonner", icon: "fa-solid fa-door-open" }, no: { label: "Annuler", default: true }
   });
   if (ok) demanderAuMJ("abandonner", a.id);
@@ -4799,17 +4799,18 @@ function dessinerMarquesMur() {
       if (d?.bles > 0 && d.x != null) {
         const mat = MATERIAUX_MUR[wd.getFlag(MOD, "materiau")] ?? MATERIAUX_MUR.briques;
         const gr = new PIXI.Graphics(); lignesFissure(gr, d.x, d.y, wd.c, g, Math.min(1, d.bles / mat.bles), (d.x * 7 + d.y * 13) % 233280); c.addChild(gr);
-        c.addChild(badgeMur(d.x, d.y, g, "\ue3b1", 0xf0a23a, `Fissuré ${d.bles}/${mat.bles}`));
+        const bf = badgeMur(d.x, d.y, g, "\ue3b1", 0xf0a23a, `Fissuré ${d.bles}/${mat.bles}`); bf._teMarque = { type: "fissure", P: { x: d.x, y: d.y }, wallId: wd.id }; c.addChild(bf);
       }
       for (const P of wd.getFlag(MOD, "brechePts") ?? []) {
         const cle = `${Math.round(P.x / (g * 0.5))},${Math.round(P.y / (g * 0.5))}`;
         if (vus.has(cle)) continue; vus.add(cle);
-        c.addChild(badgeMur(P.x, P.y, g, "\ue4dc", 0xe0463c, "Brèche"));
+        const bb = badgeMur(P.x, P.y, g, "\ue4dc", 0xe0463c, "Brèche"); bb._teMarque = { type: "breche", P: { x: P.x, y: P.y }, wallId: wd.id }; c.addChild(bb);
       }
     }
     if (!c.children.length) return c.destroy();
     (canvas.interface ?? canvas.controls).addChild(c);
     marquesMur.c = c;
+    badgesCliquables();
   } catch (e) { console.warn("Torg-MJ | marques de mur", e); }
 }
 function planifierMarquesMur() { clearTimeout(marquesMur.minuterie); marquesMur.minuterie = setTimeout(dessinerMarquesMur, 150); }
@@ -4844,3 +4845,277 @@ Hooks.on("updateToken", (td, ch, opts, userId) => {
   if ("texture" in ch || "width" in ch || "height" in ch || ch.flags?.[MOD]?.orient || "x" in ch || "y" in ch) verifierOrient(td);
 });
 Hooks.on("canvasReady", () => setTimeout(() => { if (game.user.isGM) for (const t of canvas.tokens.placeables) verifierOrient(t.document); }, 2000));
+
+/* ===== 56. Clic droit sur une marque « Brèche » ou « Fissuré » (MJ) : la retirer, ou reboucher le mur ===== */
+const proche = (a, b, d = 3) => Math.hypot(a.x - b.x, a.y - b.y) <= d;
+async function retirerMarqueBreche(P) {
+  const maj = [];
+  for (const w of canvas.scene.walls) {
+    const pts = w.getFlag(MOD, "brechePts"); if (!pts?.length) continue;
+    const reste = pts.filter(q => !proche(q, P, canvas.grid.size * 0.5));
+    if (reste.length !== pts.length) maj.push({ _id: w.id, [`flags.${MOD}.brechePts`]: reste });
+  }
+  if (maj.length) await canvas.scene.updateEmbeddedDocuments("Wall", maj);
+}
+async function reboucherBreche(P) {
+  const g = canvas.grid.size, sc = canvas.scene;
+  // les murs coupés à cet endroit, et pour chacun l'extrémité au bord du trou
+  const bouts = [];
+  for (const w of sc.walls) {
+    if (!(w.getFlag(MOD, "brechePts") ?? []).some(q => proche(q, P, g * 0.5))) continue;
+    const [x1, y1, x2, y2] = w.c, A = { x: x1, y: y1 }, B = { x: x2, y: y2 };
+    const e = Math.hypot(A.x - P.x, A.y - P.y) < Math.hypot(B.x - P.x, B.y - P.y) ? A : B;
+    const L = Math.hypot(x2 - x1, y2 - y1) || 1;
+    bouts.push({ w, e, u: { x: (x2 - x1) / L, y: (y2 - y1) / L } });
+  }
+  // on relie deux bouts alignés, de part et d'autre du trou (murs doublés : une paire par mur)
+  const pris = new Set(), neufs = [];
+  for (let i = 0; i < bouts.length; i++) {
+    if (pris.has(i)) continue;
+    let best = -1, bd = Infinity;
+    for (let j = 0; j < bouts.length; j++) {
+      if (j === i || pris.has(j)) continue;
+      const a = bouts[i], b = bouts[j], d = Math.hypot(a.e.x - b.e.x, a.e.y - b.e.y);
+      const aligne = Math.abs(a.u.x * b.u.y - a.u.y * b.u.x) < 0.2;
+      if (aligne && d > 1 && d <= g * 4 && d < bd) { bd = d; best = j; }
+    }
+    if (best < 0) continue;
+    pris.add(i); pris.add(best);
+    const base = bouts[i].w.toObject(); delete base._id;
+    const mat = bouts[i].w.getFlag(MOD, "materiau");
+    base.c = [Math.round(bouts[i].e.x), Math.round(bouts[i].e.y), Math.round(bouts[best].e.x), Math.round(bouts[best].e.y)];
+    base.flags = { ...(base.flags ?? {}), [MOD]: { materiau: mat ?? null, breche: false, brechePts: [], degatsMur: null } };
+    neufs.push(base);
+  }
+  if (neufs.length) await sc.createEmbeddedDocuments("Wall", neufs);
+  await retirerMarqueBreche(P);
+  return neufs.length;
+}
+async function menuMarqueMur(type, P, wallId) {
+  const D = foundry.applications.api.DialogV2;
+  if (type === "fissure") {
+    const ok = await D.confirm({ window: { title: "Mur fissuré", icon: "fa-solid fa-hammer" },
+      content: "<p>Retirer la fissure ? Le mur redevient intact.</p>",
+      yes: { label: "Retirer la fissure", icon: "fa-solid fa-eraser" }, no: { label: "Annuler", default: true } });
+    if (ok) await canvas.scene.walls.get(wallId)?.update({ [`flags.${MOD}.degatsMur`]: null });
+    return;
+  }
+  const choix = await D.wait({
+    window: { title: "Brèche", icon: "fa-solid fa-road-barrier" },
+    content: "<p>Que faire de cette brèche ?</p><ul><li><b>Supprimer la marque</b> : le trou reste, seule l'icône disparaît.</li><li><b>Reboucher le mur</b> : le mur est refermé, il bloque de nouveau le passage et la vue.</li></ul><p>Les gravats éventuels sont des tuiles : clic droit dessus dans les outils de tuiles pour les effacer.</p>",
+    buttons: [
+      { action: "marque", label: "Supprimer la marque", icon: "fa-solid fa-eraser" },
+      { action: "mur", label: "Reboucher le mur", icon: "fa-solid fa-trowel-bricks" },
+      { action: "non", label: "Annuler", default: true }
+    ], rejectClose: false
+  });
+  try {
+    if (choix === "marque") { await retirerMarqueBreche(P); ui.notifications.info("Marque de brèche supprimée."); }
+    else if (choix === "mur") {
+      const n = await reboucherBreche(P);
+      ui.notifications.info(n ? "Mur rebouché." : "Marque supprimée, mais je n'ai pas retrouvé les deux bords du trou : redessine le mur à la main.");
+    }
+  } catch (e) { console.warn("Torg-MJ | brèche", e); ui.notifications.error("Impossible de modifier la brèche : voir la console (F12)."); }
+}
+/* rend les badges cliquables pour le MJ (appelé juste après dessinerMarquesMur) */
+function badgesCliquables() {
+  const c = marquesMur.c; if (!c || !game.user.isGM) return;
+  c.eventMode = "passive";
+  for (const b of c.children) {
+    const info = b._teMarque; if (!info) continue;
+    b.eventMode = "static"; b.cursor = "context-menu";
+    b.on("rightdown", (ev) => { ev.stopPropagation(); menuMarqueMur(info.type, info.P, info.wallId); });
+  }
+}
+
+/* ===== 57. Glisser une menace de la barre de macros sur la carte : pose un pion (au lieu d'ouvrir sa fiche) ===== */
+function uuidActeurDeMacro(macro) {
+  const m = /toggleDocumentSheet\(\s*["'`]([^"'`]+)["'`]/.exec(macro?.command ?? "");
+  return m?.[1] ?? null;
+}
+async function acteurMondePour(src) {
+  if (!src) return null;
+  if (!src.pack) return src;
+  // menace de compendium : on réutilise la copie déjà importée, sinon on l'importe une fois
+  const deja = game.actors.find(a => (a._stats?.compendiumSource ?? a.flags?.core?.sourceId) === src.uuid);
+  if (deja) return deja;
+  let dossier = game.folders.find(f => f.type === "Actor" && f.name === "Menaces posées");
+  if (!dossier) dossier = await Folder.create({ name: "Menaces posées", type: "Actor", color: "#7a2b2b" });
+  const data = game.actors.fromCompendium(src);
+  data.folder = dossier.id;
+  return Actor.create(data);
+}
+async function poserDepuisMacro(macro, x, y, event) {
+  try {
+    const src = await fromUuid(uuidActeurDeMacro(macro));
+    if (!(src instanceof Actor)) return;
+    const actor = await acteurMondePour(src); if (!actor) return;
+    const sc = canvas.scene, g = sc.grid.size;
+    const td = await actor.getTokenDocument({}, { parent: sc });
+    const w = (td.width ?? 1) * g, h = (td.height ?? 1) * g;
+    let p = { x: x - w / 2, y: y - h / 2 };
+    const M = CONST.GRID_SNAPPING_MODES;
+    if (!event?.shiftKey && M && canvas.grid.getSnappedPoint) p = canvas.grid.getSnappedPoint(p, { mode: M.TOP_LEFT_VERTEX ?? M.TOP_LEFT_CORNER ?? 0 });
+    const obj = td.toObject(); obj.x = Math.round(p.x); obj.y = Math.round(p.y);
+    if (event?.altKey) obj.hidden = true;
+    await sc.createEmbeddedDocuments("Token", [obj]);
+  } catch (e) { console.warn("Torg-MJ | pose depuis la barre de macros", e); ui.notifications.error("Impossible de poser ce pion : voir la console (F12)."); }
+}
+Hooks.on("dropCanvasData", (cv, data, event) => {
+  if (data?.type !== "Macro" || !data.uuid || !game.user.isGM) return;
+  let macro = null; try { macro = fromUuidSync(data.uuid); } catch (e) { return; }
+  if (!uuidActeurDeMacro(macro)) return;               // macro ordinaire : comportement normal
+  poserDepuisMacro(macro, data.x, data.y, event);
+  return false;
+});
+
+/* ===== 58. Jouer le personnage d'un joueur absent, pour la séance, puis le rendre ===== */
+const OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+function joueursDe(a) { return game.users.filter(u => !u.isGM && a.ownership?.[u.id] === OWNER); }
+function empruntDe(a) { return a?.getFlag(MOD, "emprunt") ?? null; }
+function persoEmpruntables(user = game.user) {
+  // (calculé chez le MJ : un joueur ne voit pas les fiches des autres) personnages de joueurs
+  // dont aucun propriétaire n'est connecté, pas déjà empruntés, pas à celui qui demande
+  return game.actors.filter(a => a.type === "stormknight" && !a.getFlag(MOD, "ancienPJ") && !empruntDe(a)
+    && joueursDe(a).length && !joueursDe(a).some(u => u.active || u.id === user.id));
+}
+const descEmprunt = (a) => ({ id: a.id, name: a.name, img: a.img, joueurs: joueursDe(a).map(u => u.name).join(", ") });
+let attenteListe = null;
+function listeEmpruntables() {
+  if (game.user.isGM) return Promise.resolve(persoEmpruntables().map(descEmprunt));
+  if (!game.users.some(u => u.isGM && u.active)) { ui.notifications.warn("Le MJ doit être connecté pour cela."); return Promise.resolve(null); }
+  return new Promise(res => {
+    attenteListe = res; game.socket.emit(CANAL, { type: "listeEmprunts", userId: game.user.id });
+    setTimeout(() => { if (attenteListe === res) { attenteListe = null; ui.notifications.error("Le MJ n'a pas répondu : il doit recharger le monde (F5) après la mise à jour du module."); res(null); } }, 6000);
+  });
+}
+const mesEmprunts = () => game.actors.filter(a => empruntDe(a)?.userId === game.user.id);
+async function executerEmprunt(user, a) {
+  if (!user || !a) return "Personnage introuvable.";
+  if (empruntDe(a)) return `${a.name} est déjà joué par ${empruntDe(a).nom}.`;
+  if (a.type !== "stormknight" || !joueursDe(a).length) return `${a.name} n'est pas le personnage d'un joueur.`;
+  if (joueursDe(a).some(u => u.active)) return "Son joueur est connecté : demande-lui.";
+  const avant = a.ownership?.[user.id] ?? null;
+  await a.update({ [`ownership.${user.id}`]: OWNER, [`flags.${MOD}.emprunt`]: { userId: user.id, nom: user.name, avant, depuis: Date.now() } });
+  ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
+    content: `<p>🎭 <b>${user.name}</b> joue <b>${a.name}</b> pour cette séance (son joueur est absent). Pour le rendre : bouton <i class="fa-solid fa-masks-theater"></i> en bas à gauche.</p>` });
+  return null;
+}
+async function executerRendre(a, motif = "") {
+  const e = empruntDe(a); if (!e) return;
+  const maj = { [`flags.${MOD}.-=emprunt`]: null };
+  if (e.avant === null || e.avant === undefined) maj[`ownership.-=${e.userId}`] = null; else maj[`ownership.${e.userId}`] = e.avant;
+  await a.update(maj);
+  ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === e.userId).map(u => u.id),
+    content: `<p>🎭 <b>${a.name}</b> est rendu à son joueur${motif ? ` (${motif})` : ""}.</p>` });
+}
+function demanderEmprunt(type, actorId) {
+  if (game.user.isGM) { const a = game.actors.get(actorId); return type === "emprunter" ? executerEmprunt(game.user, a) : executerRendre(a); }
+  if (!game.users.some(u => u.isGM && u.active)) return ui.notifications.warn("Le MJ doit être connecté pour cela.");
+  game.socket.emit(CANAL, { type, actorId, userId: game.user.id });
+  ui.notifications.info("Demande envoyée au MJ…");
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, async (msg) => {
+    if (msg?.type === "reponseListe") { if (msg.userId === game.user.id && attenteListe) { const r = attenteListe; attenteListe = null; r(msg.liste ?? []); } return; }
+    if (msg?.type === "listeEmprunts") { if (!estResponsable()) return; const u = game.users.get(msg.userId); game.socket.emit(CANAL, { type: "reponseListe", userId: msg.userId, liste: u ? persoEmpruntables(u).map(descEmprunt) : [] }); return; }
+    if (msg?.type === "reponseEmprunt") { if (msg.userId === game.user.id) (msg.ok ? ui.notifications.info : ui.notifications.warn).call(ui.notifications, msg.texte); return; }
+    if (!["emprunter", "rendreEmprunt"].includes(msg?.type) || !estResponsable()) return;
+    const user = game.users.get(msg.userId), a = game.actors.get(msg.actorId);
+    let ok = true, texte = "";
+    try {
+      if (msg.type === "emprunter") { const err = await executerEmprunt(user, a); ok = !err; texte = err ?? `Tu joues ${a?.name} pour cette séance.`; }
+      else { if (empruntDe(a)?.userId !== user?.id) { ok = false; texte = "Ce personnage ne t'est pas prêté."; } else { await executerRendre(a); texte = `${a.name} est rendu.`; } }
+    } catch (e) { ok = false; texte = "Erreur chez le MJ : " + e.message; console.error(e); }
+    game.socket.emit(CANAL, { type: "reponseEmprunt", userId: msg.userId, ok, texte });
+  });
+  // MJ : on rend tout seul les personnages prêtés depuis plus de 12 h (séance terminée)
+  if (estResponsable()) for (const a of game.actors.filter(x => empruntDe(x) && Date.now() - (empruntDe(x).depuis ?? 0) > 12 * 3600e3)) executerRendre(a, "fin de séance");
+});
+// le vrai joueur se connecte : son personnage lui revient
+Hooks.on("userConnected", (user, connecte) => {
+  if (!connecte || user.isGM || !estResponsable()) return;
+  for (const a of game.actors.filter(x => empruntDe(x) && joueursDe(x).some(u => u.id === user.id && u.id !== empruntDe(x).userId))) executerRendre(a, `${user.name} est de retour`);
+});
+async function fenetreEmprunts() {
+  const D = foundry.applications.api.DialogV2;
+  const libres = await listeEmpruntables(); if (libres === null) return;
+  const miens = mesEmprunts().map(descEmprunt);
+  if (!libres.length && !miens.length) return ui.notifications.info("Aucun personnage à reprendre : tous les joueurs sont là.");
+  const ligne = (a, action, lib) => `<button type="button" class="te-emprunt" data-action-te="${action}" data-id="${a.id}" data-nom="${foundry.utils.escapeHTML?.(a.name) ?? a.name}"><img src="${a.img}" width="32" height="32"> ${a.name} <small>(${a.joueurs})</small> — ${lib}</button>`;
+  const html = (miens.length ? `<h3>Personnages que tu joues pour la séance</h3>${miens.map(a => ligne(a, "rendre", "le rendre")).join("")}` : "")
+    + (libres.length ? `<h3>Joueurs absents</h3><p>Tu peux jouer leur personnage pendant la séance. Il revient tout seul à son joueur quand il se connecte.</p>${libres.map(a => ligne(a, "prendre", "le jouer")).join("")}` : "");
+  const dlg = new D({ window: { title: "Jouer un personnage absent", icon: "fa-solid fa-masks-theater" }, content: `<div class="te-emprunts">${html}</div>`,
+    buttons: [{ action: "fermer", label: "Fermer", default: true }] });
+  await dlg.render({ force: true });
+  dlg.element.querySelectorAll(".te-emprunt").forEach(b => b.addEventListener("click", async () => {
+    const id = b.dataset.id, nom = b.dataset.nom;
+    if (b.dataset.actionTe === "prendre") demanderEmprunt("emprunter", id);
+    else if (await D.confirm({ window: { title: "Rendre ce personnage ?" }, content: `<p>Tu ne pourras plus jouer <b>${nom}</b>. Il revient à son joueur.</p>`, yes: { label: "Rendre" }, no: { label: "Annuler", default: true } })) demanderEmprunt("rendreEmprunt", id);
+    dlg.close();
+  }));
+}
+globalThis.TorgEmprunts = { ouvrir: fenetreEmprunts };
+function boutonEmprunts() {
+  const barre = document.getElementById("te-boutons-joueur");
+  if (!barre || game.user.isGM || barre.querySelector(".te-emprunt-btn")) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "te-bouton-rond te-emprunt-btn";
+  b.dataset.tooltip = "Jouer le personnage d'un joueur absent (ou le rendre)";
+  b.innerHTML = '<i class="fa-solid fa-masks-theater"></i>';
+  b.addEventListener("click", fenetreEmprunts);
+  barre.append(b);
+}
+for (const h of ["renderPlayers", "renderPlayerList"]) Hooks.on(h, () => setTimeout(boutonEmprunts, 50));
+// aussi par clic droit sur le combattant, dans l'onglet Combat
+function optionsCombattant(_app, options) {
+  const cDe = (li) => { const el = li?.[0] ?? li; return game.combat?.combatants.get(el?.dataset?.combatantId) ?? null; };
+  const acteurDe = (li) => cDe(li)?.actor ?? null;
+  // le joueur ne voit pas la fiche des autres : on propose, et le MJ vérifie que le joueur est bien absent
+  options.push({ name: "Jouer ce personnage (joueur absent)", icon: '<i class="fa-solid fa-masks-theater"></i>',
+    condition: (li) => { const c = cDe(li); return !!c && !game.user.isGM && !c.isOwner && !!c.actorId; },
+    callback: (li) => demanderEmprunt("emprunter", cDe(li).actorId) });
+  options.push({ name: "Rendre ce personnage", icon: '<i class="fa-solid fa-hand-holding"></i>',
+    condition: (li) => empruntDe(acteurDe(li))?.userId === game.user.id,
+    callback: (li) => demanderEmprunt("rendreEmprunt", acteurDe(li).id) });
+}
+Hooks.on("getCombatantContextOptions", optionsCombattant);
+Hooks.on("getCombatTrackerEntryContext", optionsCombattant);
+// et dans le menu ⋮ de la fiche
+Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
+  const a = app.document; if (!(a instanceof Actor) || !Array.isArray(controls) || controls.some(c => c.action === "teRendre")) return;
+  if (empruntDe(a)?.userId === game.user.id) controls.push({ action: "teRendre", icon: "fa-solid fa-hand-holding", label: "Rendre ce personnage à son joueur", onClick: () => demanderEmprunt("rendreEmprunt", a.id) });
+});
+
+/* ===== 59. Les fiches et les journaux se rouvrent à la même place et à la même taille ===== */
+Hooks.once("init", () => game.settings.register(MOD, "fenetres", { scope: "client", config: false, type: Object, default: {} }));
+function cleFenetre(app) {
+  const d = app?.document;
+  if (d instanceof Actor) return { cle: `Actor.${d.id}`, type: "Actor" };
+  if (d instanceof JournalEntry) return { cle: `JournalEntry.${d.id}`, type: "JournalEntry" };
+  return null;
+}
+function memoriserFenetre(app) {
+  try {
+    const k = cleFenetre(app); if (!k || app.minimized) return;
+    const p = app.position; if (!p || !(p.width > 100) || !(p.height > 100)) return;
+    const pos = { left: Math.round(p.left), top: Math.round(p.top), width: Math.round(p.width), height: Math.round(p.height) };
+    const m = { ...(game.settings.get(MOD, "fenetres") ?? {}) };
+    m[k.cle] = pos; m[`${k.type}.*`] = pos;   // la dernière place sert aussi aux fiches jamais ouvertes
+    game.settings.set(MOD, "fenetres", m);
+  } catch (e) { console.warn("Torg-MJ | mémoire des fenêtres", e); }
+}
+Hooks.on("renderApplicationV2", (app, el, ctx, opts) => {
+  if (!opts?.isFirstRender) return;
+  const k = cleFenetre(app); if (!k) return;
+  const m = game.settings.get(MOD, "fenetres") ?? {}, p = m[k.cle] ?? m[`${k.type}.*`]; if (!p) return;
+  const W = window.innerWidth, H = window.innerHeight;
+  const width = Math.min(p.width, W), height = Math.min(p.height, H);
+  const left = Math.max(0, Math.min(p.left, W - Math.min(width, 200))), top = Math.max(0, Math.min(p.top, H - 60));
+  try { app.setPosition({ left, top, width, height }); } catch (e) {}
+  // on mémorise à chaque déplacement ou redimensionnement (pas quand la fenêtre est réduite)
+  if (!app._teMemo) { app._teMemo = true; const fn = foundry.utils.debounce(() => memoriserFenetre(app), 400);
+    const ro = new ResizeObserver(fn); ro.observe(app.element); app._teRO = ro;
+    app.element.addEventListener("pointerup", fn); }
+});
+Hooks.on("closeApplicationV2", (app) => { memoriserFenetre(app); try { app._teRO?.disconnect(); app._teMemo = false; } catch (e) {} });
