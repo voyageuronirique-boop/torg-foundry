@@ -2505,6 +2505,18 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
   const f = td.getFlag(MOD, "orient"); if (!f) return;
   const w = changes.width ?? td.width, h = changes.height ?? td.height;
   const swap = (f.angle ?? 0) % 180 !== 0;
+  // Garde-fou : une mise à jour venue d'ailleurs qui INVERSE largeur et hauteur (au lieu de changer la taille)
+  // contredit l'orientation mémorisée : on l'ignore et on garde le bon gabarit. (cause des voitures « reformatées »)
+  if (f.w0 != null && f.h0 != null && f.w0 !== f.h0) {
+    const wA = swap ? f.h0 : f.w0, hA = swap ? f.w0 : f.h0;
+    if (Math.abs(w - hA) < 0.01 && Math.abs(h - wA) < 0.01) {
+      const pile = (new Error().stack ?? "").split("\n").map(l => l.trim()).filter(l => !/foundry\.mjs|^Error/.test(l)).slice(0, 8).join(" ← ");
+      console.warn(`Torg-MJ | inversion de gabarit bloquée sur ${td.name} : ${w}×${h} refusé, on garde ${wA}×${hA}. Origine : ${pile || "Foundry"}`);
+      delete changes.width; delete changes.height;
+      if (Math.abs(td.width - wA) > 0.01 || Math.abs(td.height - hA) > 0.01) { changes.width = wA; changes.height = hA; }
+      return;
+    }
+  }
   foundry.utils.setProperty(changes, `flags.${MOD}.orient`, { ...f, w0: swap ? h : w, h0: swap ? w : h });
 });
 /* mouchard : qui change la taille d'un véhicule orienté, et d'où (pour trouver la cause des tailles qui sautent) */
@@ -3168,7 +3180,7 @@ function appliquerMini(app, redimensionner = false) {
   const mini = estMini(a);
   el.classList.toggle("te-mini", mini);
   if (mini) {
-    try { app.changeTab?.("stats", "primary"); } catch (e) {}
+    try { if (el.querySelector('[data-group="primary"][data-tab="stats"]')) Promise.resolve(app.changeTab?.("stats", "primary")).catch(() => {}); } catch (e) {}
     if (redimensionner) app.setPosition({ width: 430, height: Math.min(780, window.innerHeight - 60) });
   } else if (redimensionner) app.setPosition({ width: 900, height: Math.min(900, window.innerHeight - 40) });
 }
