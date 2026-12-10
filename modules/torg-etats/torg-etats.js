@@ -2472,9 +2472,13 @@ function planifierOrient(td) {
     try { await orienter(td, cap - avantDe(td)); } catch (e) { console.warn("Torg-MJ | orientation", e); }
   }, 350));
 }
-/* Déplacement (v13+) : on coupe la rotation automatique de Foundry pour les jetons rectangulaires
-   (c'est elle qui faisait pivoter le véhicule d'un quart pendant le trajet) et on retient le cap du dernier segment. */
-Hooks.on("preMoveToken", (td, movement) => {
+/* Déplacement (v13+) : le véhicule TOURNE D'ABORD, PUIS ROULE.
+   Avant, on le faisait rouler puis on le retournait à l'arrivée : Foundry et Rideable gardent en mémoire
+   la taille du jeton au départ du trajet et la remettaient après coup (voitures « reformatées », surtout en diagonale
+   ou avec un passager). Maintenant : on arrête le déplacement demandé, on oriente le véhicule sur place
+   (image + gabarit), puis on relance le même trajet avec la nouvelle taille. Plus rien ne change la taille après coup. */
+const _teReorient = new Set();
+Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
     // les jetons carrés (personnages, créatures) ne tournent pas tout seuls en se déplaçant
     if (!estRect(td)) { if (game.settings.get(MOD, "pasDeRotationAuto")) movement.autoRotate = false; return; }
@@ -2482,11 +2486,41 @@ Hooks.on("preMoveToken", (td, movement) => {
     const auto = movement.autoRotate;
     movement.autoRotate = false;
     if (auto === false && !game.settings.get("core", "tokenAutoRotate")) return;   // rotation auto désactivée dans le monde : on ne tourne pas non plus
-    const pts = [{ x: td.x, y: td.y }, ...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
-    if (movement.destination) pts.push(movement.destination);
+    if (td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
+    // véhicule éteint ou épave : il ne bouge pas, donc il ne tourne pas non plus (les autres garde-fous l'arrêtent)
+    if (estVehicule(td) && (!serrureDe(td).demarre || estDetruit(td.actor))) return;
+    const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
+    if (!wps.length && movement.destination) wps.push(movement.destination);
+    const pts = [{ x: td.x, y: td.y }, ...wps];
     let cap;
     for (let i = pts.length - 1; i > 0 && cap === undefined; i--) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
-    if (cap !== undefined) td._teCap = cap;
+    if (cap === undefined) return;
+    const voulu = (((cap - avantDe(td)) % 360) + 360) % 360;
+    const actuel = (((td.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
+    if (voulu === actuel && td.getFlag(MOD, "orient")) return;   // déjà dans le bon sens : on roule tel quel
+    // centres des étapes (indépendants de la taille), pour relancer le trajet après le quart de tour
+    const g = td.parent.grid.size;
+    const centres = wps.filter(p => p).map(p => ({ cx: p.x + (p.width ?? td.width) * g / 2, cy: p.y + (p.height ?? td.height) * g / 2,
+      elevation: p.elevation, action: p.action }));
+    const opts = { method: movement.method };
+    if (operation?.RidingMovement) opts.RidingMovement = true;
+    _teReorient.add(td.id);
+    setTimeout(async () => {
+      try {
+        await orienter(td, voulu);
+        const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
+        const etapesNeuves = centres.map(c => {
+          const w = { x: snap(c.cx - td.width * g / 2), y: snap(c.cy - td.height * g / 2) };
+          if (c.elevation != null) w.elevation = c.elevation;
+          if (c.action) w.action = c.action;
+          return w;
+        });
+        _teReorient.delete(td.id);
+        if (etapesNeuves.length) await td.move(etapesNeuves, opts);
+      } catch (e) { console.warn("Torg-MJ | orientation avant déplacement", e); }
+      finally { _teReorient.delete(td.id); }
+    }, 0);
+    return false;
   } catch (e) { console.warn("Torg-MJ | préparation du déplacement", e); }
 });
 /* Foundry tourne le jeton vers sa direction pendant le déplacement ; pour un jeton rectangulaire on retire
@@ -2505,18 +2539,8 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
   const f = td.getFlag(MOD, "orient"); if (!f) return;
   const w = changes.width ?? td.width, h = changes.height ?? td.height;
   const swap = (f.angle ?? 0) % 180 !== 0;
-  // Garde-fou : une mise à jour venue d'ailleurs qui INVERSE largeur et hauteur (au lieu de changer la taille)
-  // contredit l'orientation mémorisée : on l'ignore et on garde le bon gabarit. (cause des voitures « reformatées »)
-  if (f.w0 != null && f.h0 != null && f.w0 !== f.h0) {
-    const wA = swap ? f.h0 : f.w0, hA = swap ? f.w0 : f.h0;
-    if (Math.abs(w - hA) < 0.01 && Math.abs(h - wA) < 0.01) {
-      const pile = (new Error().stack ?? "").split("\n").map(l => l.trim()).filter(l => !/foundry\.mjs|^Error/.test(l)).slice(0, 8).join(" ← ");
-      console.warn(`Torg-MJ | inversion de gabarit bloquée sur ${td.name} : ${w}×${h} refusé, on garde ${wA}×${hA}. Origine : ${pile || "Foundry"}`);
-      delete changes.width; delete changes.height;
-      if (Math.abs(td.width - wA) > 0.01 || Math.abs(td.height - hA) > 0.01) { changes.width = wA; changes.height = hA; }
-      return;
-    }
-  }
+  // Taille identique ou simplement inversée (gabarit tourné) : ce n'est pas un changement de taille, on ne touche à rien
+  if (f.w0 != null && ((Math.abs(w - f.w0) < 0.01 && Math.abs(h - f.h0) < 0.01) || (Math.abs(w - f.h0) < 0.01 && Math.abs(h - f.w0) < 0.01))) return;
   foundry.utils.setProperty(changes, `flags.${MOD}.orient`, { ...f, w0: swap ? h : w, h0: swap ? w : h });
 });
 /* mouchard : qui change la taille d'un véhicule orienté, et d'où (pour trouver la cause des tailles qui sautent) */
@@ -2527,7 +2551,7 @@ Hooks.on("preUpdateToken", (td, changes, options, userId) => {
 });
 Hooks.on("updateToken", (td, ch, options, userId) => {
   if (userId !== game.user.id || options?.teOrient || !actif("orientation")) return;
-  if (!("x" in ch || "y" in ch) && td._teRotVoulue === undefined && td._teCap === undefined) return;
+  if (td._teRotVoulue === undefined) return;   // déplacements : le véhicule a déjà tourné avant de rouler
   if (!estRect(td)) return;
   planifierOrient(td);
 });
@@ -4240,6 +4264,142 @@ async function percuterMur(tok, m) {
     content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute un mur</h3><p>${lignes.join("</p><p>")}</p></div>` });
   return breche;
 }
+/* ----- Percuter n'importe quoi : mur, ou jeton (caisse, arbre, autre véhicule, créature) ----- */
+function jetonSousPercu(p, tok) {
+  const exclus = new Set([tok.id, ...((RIDE_API()?.RiderTokens?.(tok.document) ?? []).map(t => t.id ?? t.object?.id))]);
+  const sous = canvas.tokens.placeables.filter(t => !exclus.has(t.id) && t.visible !== false && t.bounds?.contains(p.x, p.y));
+  return sous.sort((a, b) => (b.document.elevation ?? 0) - (a.document.elevation ?? 0))[0] ?? null;
+}
+function allumerJeton(t) {
+  eteindreMur();
+  if (!t) return;
+  const gr = new PIXI.Graphics(), b = t.bounds, ep = Math.max(5, canvas.grid.size * 0.08);
+  if (V8()) gr.rect(b.x, b.y, b.width, b.height).stroke({ width: ep, color: 0xff7a00, alpha: 0.95 });
+  else { gr.lineStyle(ep, 0xff7a00, 0.95); gr.drawRect(b.x, b.y, b.width, b.height); }
+  gr.filters = [new PIXI.BlurFilter(2)]; gr.eventMode = "none";
+  canvas.controls.addChild(gr); surbrillanceMur.g = gr;
+}
+function choisirCibleSurCarte(tok) {
+  return new Promise((resolve) => {
+    ui.notifications.info(`${tok.name} : clique sur ce qu'il doit percuter — mur, objet, véhicule, créature (Échap pour annuler).`);
+    const vue = canvas.app.view, g = canvas.grid.size;
+    const pt = (ev) => canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
+    const cible = (p) => { const j = jetonSousPercu(p, tok); if (j) return { jeton: j }; return murLePlusProche(p, g * 0.6); };
+    const survol = (ev) => { const c = cible(pt(ev)); if (c?.jeton) allumerJeton(c.jeton); else allumerMur(c?.w ?? null); };
+    const fin = (r) => { vue.removeEventListener("pointermove", survol); vue.removeEventListener("pointerdown", clic, true); window.removeEventListener("keydown", touche, true); resolve(r); };
+    const touche = (ev) => { if (ev.key === "Escape") { eteindreMur(); fin(null); } };
+    const clic = (ev) => {
+      if (ev.button !== 0) return;
+      const c = cible(pt(ev)); if (!c) return;
+      ev.preventDefault(); ev.stopPropagation(); fin(c);
+    };
+    vue.addEventListener("pointermove", survol); vue.addEventListener("pointerdown", clic, true); window.addEventListener("keydown", touche, true);
+  });
+}
+/* Le véhicule se tourne vers la cible puis roule jusqu'à la toucher */
+async function approcher(td, c) {
+  const g = td.parent.grid.size;
+  const centre = () => ({ x: td.x + td.width * g / 2, y: td.y + td.height * g / 2 });
+  let C = centre();
+  const P = c.jeton ? c.jeton.center : { x: c.r.x, y: c.r.y };
+  // 1) se tourner vers la cible
+  const cap = capDepuis(C.x, C.y, P.x, P.y);
+  if (cap !== undefined && actif("orientation") && estRect(td)) {
+    const voulu = (((cap - avantDe(td)) % 360) + 360) % 360;
+    if (voulu !== ((((td.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360) || !td.getFlag(MOD, "orient")) {
+      try { await orienter(td, voulu); } catch (e) { console.warn("Torg-MJ | orientation", e); }
+      C = centre();
+    }
+  }
+  // 2) avancer jusqu'au contact
+  const dx = P.x - C.x, dy = P.y - C.y, L = Math.hypot(dx, dy);
+  if (L < 1) return;
+  const ux = dx / L, uy = dy / L, W = td.width * g, H = td.height * g;
+  let t;
+  if (c.jeton) {
+    // boîtes alignées : premier instant où elles se touchent le long du trajet
+    const b = c.jeton.bounds, sx = (W + b.width) / 2, sy = (H + b.height) / 2;
+    const tx = Math.abs(ux) > 1e-6 ? (Math.abs(dx) - sx) / Math.abs(ux) : (Math.abs(dx) < sx ? -Infinity : Infinity);
+    const ty = Math.abs(uy) > 1e-6 ? (Math.abs(dy) - sy) / Math.abs(uy) : (Math.abs(dy) < sy ? -Infinity : Infinity);
+    t = Math.max(tx, ty);
+  } else t = L - (Math.abs(ux) * W + Math.abs(uy) * H) / 2;
+  t -= 2;   // s'arrêter au ras
+  if (!Number.isFinite(t) || t <= 1) return;
+  await deplacerLibre(td, { x: Math.round(td.x + ux * t), y: Math.round(td.y + uy * t) });
+}
+/* Percussion d'un jeton (Règles p.133) ; objet sans fiche : objet immobile, ND 6 (p.125) */
+async function percuterJeton(tok, cible) {
+  const td = tok.document, actor = tok.actor, ca = cible.actor;
+  if (actor?.type !== "vehicle") return ui.notifications.warn("Seul un véhicule peut percuter.");
+  const resC = Number(ca?.system?.toughness);
+  const objet = !Number.isFinite(resC) || resC <= 0;
+  const optsMat = Object.entries(MATERIAUX_MUR).map(([k, v]) => `<option value="${k}" ${k === "bois" ? "selected" : ""}>${v.nom} — Résistance ${v.res}, ${v.bles} Blessure(s)</option>`).join("");
+  const r = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${tok.name} percute ${cible.name}`, icon: "fa-solid fa-car-burst" },
+    position: { width: 620, left: Math.max(20, Math.round((window.innerWidth - 620) / 2)), top: Math.max(60, Math.round(window.innerHeight * 0.22)) },
+    content: `<div class="te-aura-form">
+      ${objet ? `<label>De quoi est fait « ${cible.name} » ? <select name="mat">${optsMat}</select></label>
+        <p class="te-note">Objet immobile : test de <b>Véhicules</b> du conducteur contre <b>ND 6</b> (Règles p.125).</p>`
+        : `<p><b>${cible.name}</b> : Résistance ${resC}. Test de <b>Véhicules</b> du conducteur contre sa <b>défense</b> (Esquive, ou Véhicules + MA de son pilote). Règles p.133.</p>`}
+      <label>Résultat du test <select name="res">
+        <option value="echec">Échec : ${objet ? "collision, le véhicule s'écrase dessus" : "la cible esquive"}</option>
+        <option value="simple" selected>Succès Simple : les deux prennent +1 DB</option>
+        <option value="superieur">Succès Supérieur : la cible prend +1 DB</option>
+        <option value="spectaculaire">Succès Spectaculaire : la cible prend +2 DB</option></select></label></div>`,
+    buttons: [
+      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value }) },
+      { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }],
+    rejectClose: false
+  });
+  eteindreMur();
+  if (!r || r === "non") return;
+  const mat = objet ? MATERIAUX_MUR[r.mat] : null, resCible = objet ? mat.res : resC;
+  const resV = Number(actor.system?.toughness) || 10, vit = Number(actor.system?.topSpeed?.value) || 10;
+  const torgDamage = await fonctionDegats();
+  const calc = (dmg, res) => torgDamage ? torgDamage(dmg, res, {}) : { wounds: Math.max(0, Math.floor((dmg - res) / 5)), shocks: 0 };
+  const rolls = [], lignes = [];
+  let dmgVeh = 0, dmgCible = 0;
+  if (r.res === "echec") {
+    if (objet) {
+      const db = await lancerDB(2); if (db.roll) rolls.push(db.roll);
+      dmgVeh = vit + db.total;
+      lignes.push(`<b>Collision !</b> ${vit} (vitesse max.) + 2 DB (${db.total}) = <b>${dmgVeh}</b> dommages au véhicule (Règles p.133).`);
+      lignes.push(`Passagers : mêmes dommages, −2 avec ceinture, −4 avec airbags.`);
+    } else lignes.push(`<b>${cible.name} esquive !</b> Personne n'est touché.`);
+  } else {
+    const nC = r.res === "spectaculaire" ? 2 : 1, nV = r.res === "simple" ? 1 : 0;
+    const dbC = await lancerDB(nC); if (dbC.roll) rolls.push(dbC.roll);
+    const dbV = await lancerDB(nV); if (dbV.roll) rolls.push(dbV.roll);
+    dmgCible = resV + dbC.total; dmgVeh = resCible + dbV.total;
+    lignes.push(`${cible.name} prend ${resV} (Résistance du véhicule) + ${nC} DB (${dbC.total}) = <b>${dmgCible}</b> dommages.`);
+    lignes.push(`Le véhicule prend ${resCible} (Résistance de ${cible.name}) + ${nV ? `1 DB (${dbV.total})` : "0 DB"} = <b>${dmgVeh}</b> dommages.`);
+  }
+  const blesser = async (a, nom, dmg, res, vehicule) => {
+    if (!dmg) return;
+    const d = calc(dmg, res);
+    if (!a) { lignes.push(`→ ${nom} : ${d.wounds} Blessure(s).`); return d; }
+    const maj = {};
+    if (d.wounds && typeof a.system?.wounds?.value === "number") maj["system.wounds.value"] = a.system.wounds.value + d.wounds;
+    if (!vehicule && d.shocks && typeof a.system?.shock?.value === "number") maj["system.shock.value"] = a.system.shock.value + d.shocks;
+    try { if (Object.keys(maj).length) await a.update(maj); } catch (e) {}
+    lignes.push(`→ ${nom} : <b>${d.wounds} Blessure(s)</b>${vehicule ? (d.shocks ? `, ${d.shocks} Choc pour chaque passager` : "") : `, ${d.shocks} Choc`}.`);
+    return d;
+  };
+  await blesser(actor, tok.name, dmgVeh, resV, true);
+  let brise = false;
+  if (objet) {
+    const d = dmgCible ? calc(dmgCible, resCible) : { wounds: 0 };
+    brise = d.wounds >= mat.bles;
+    lignes.push(dmgCible ? (brise ? `→ <b>${cible.name} est brisé</b> (${d.wounds} Blessure(s)).` : `→ ${cible.name} tient (${d.wounds}/${mat.bles} Blessure(s)).`) : "");
+  } else await blesser(ca, cible.name, dmgCible, resCible, ca?.type === "vehicle");
+  const P = cible.center;
+  await fumeeImpact(canvas.scene, P.x, P.y, Math.max(1.2, Math.sqrt(Math.max(1, td.width * td.height))));
+  const issue = r.res === "echec" ? (objet ? { txt: "Collision", classe: "mishap" } : { txt: "Esquivé", classe: "echec" })
+    : brise ? { txt: "Objet brisé", classe: "specta" } : { txt: "Percuté", classe: "bon" };
+  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls,
+    flags: { [MOD]: { impact: { titre: `percute ${cible.name}`, issue: issue.txt, classe: issue.classe, details: lignes.filter(Boolean).map(texteSeul) } } },
+    content: `<div class="te-percussion"><h3><i class="fa-solid fa-car-burst"></i> ${tok.name} percute ${cible.name}</h3><p>${lignes.filter(Boolean).join("</p><p>")}</p></div>` });
+}
 /* Bouton dans le menu clic droit des véhicules */
 Hooks.on("renderTokenHUD", (hud, html) => {
   if (!actif("percussion")) return;
@@ -4249,11 +4409,16 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   const col = el?.querySelector(".col.left") ?? el?.querySelector(".col.right");
   if (!col || col.querySelector('[data-action="te-percuter"]')) return;
   const b = document.createElement("button"); b.type = "button"; b.className = "control-icon"; b.dataset.action = "te-percuter";
-  b.dataset.tooltip = "Percuter un mur (puis clique sur le mur)";
+  b.dataset.tooltip = "Percuter (puis clique sur un mur, un objet, un véhicule, une créature…)";
   b.innerHTML = `<i class="fa-solid fa-car-burst"></i>`;
   b.addEventListener("click", async (ev) => {
     ev.preventDefault(); ev.stopPropagation(); hud.close?.();
-    const m = await choisirMurSurCarte(tok); if (m) await percuterMur(tok, m);
+    const c = await choisirCibleSurCarte(tok); if (!c) return;
+    try {
+      await approcher(tok.document, c);
+      if (c.jeton) { eteindreMur(); await percuterJeton(tok, c.jeton); }
+      else { allumerMur(c.w); await percuterMur(tok, c); }
+    } catch (e) { console.warn("Torg-MJ | percussion", e); eteindreMur(); }
   });
   col.appendChild(b);
 });

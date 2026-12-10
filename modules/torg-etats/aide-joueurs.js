@@ -255,7 +255,7 @@ export const PAGES_AIDE = [
   <li><b>Conduire</b> : la compétence Véhicules (terrestres, aériens, aquatiques) + la Maniabilité. C'est aussi la défense du pilote.</li>
   <li><b>Dommages</b> : un véhicule ne prend pas de Choc ; ce Choc va aux passagers.</li>
   <li><b>Percuter un mur</b> : le véhicule roule jusqu'à l'obstacle et s'y arrête. Test de Véhicules contre ND 6 : si le mur cède, une brèche s'ouvre et il continue ; sinon il reste bloqué. Marques sur la carte : <b>Fissuré</b> (orange), <b>Brèche</b> (rouge).</li>
-  <li><b>Percuter une cible</b> : test de Véhicules contre sa défense ; chacun prend la Résistance de l'autre, plus des dés bonus selon le résultat.</li>
+  <li><b>Percuter une cible</b> (caisse, arbre, autre véhicule, créature) : le véhicule se tourne vers elle et roule jusqu'au contact. Test de Véhicules contre sa défense (objet immobile : ND 6) ; chacun prend la Résistance de l'autre, plus des dés bonus selon le résultat.</li>
 </ul>
 <p class="te-tuto-regle">Règles p.132-133 (véhicules, collisions, percussion), p.125 (objets immobiles).</p>` }
 ];
