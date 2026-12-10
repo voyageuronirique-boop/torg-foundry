@@ -107,7 +107,12 @@ export function dessiner() {
       d.addEventListener("click", () => actionCase(e));
       // Glisser une case sur une autre : échange de place (et entre pages via les flèches)
       d.draggable = true;
-      d.addEventListener("dragstart", (ev) => { d.classList.add("deplace"); ev.dataTransfer.setData("text/plain", JSON.stringify({ teBarre: i, scene: scene.id })); });
+      // une menace / un acteur se glisse aussi sur la carte pour poser un pion (torg-etats)
+      d.addEventListener("dragstart", (ev) => {
+        d.classList.add("deplace");
+        const base = (e.type === "Actor" || e.type === "Macro") && e.uuid ? { type: e.type, uuid: e.uuid } : {};
+        ev.dataTransfer.setData("text/plain", JSON.stringify({ ...base, teBarre: i, scene: scene.id }));
+      });
       d.addEventListener("dragend", () => d.classList.remove("deplace"));
       d.addEventListener("contextmenu", async (ev) => { ev.preventDefault(); const cc = cases(scene); cc[i] = null; await enregistrer(scene, cc); dessiner(); });
     } else d.dataset.tooltip = "Case libre : glisse un journal, une menace, une scène, un son, une image, une macro…";

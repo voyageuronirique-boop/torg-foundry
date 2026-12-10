@@ -4945,9 +4945,10 @@ async function acteurMondePour(src) {
   data.folder = dossier.id;
   return Actor.create(data);
 }
-async function poserDepuisMacro(macro, x, y, event) {
+async function poserDepuisMacro(macro, x, y, event) { return poserActeur(uuidActeurDeMacro(macro), x, y, event); }
+async function poserActeur(uuid, x, y, event) {
   try {
-    const src = await fromUuid(uuidActeurDeMacro(macro));
+    const src = await fromUuid(uuid);
     if (!(src instanceof Actor)) return;
     const actor = await acteurMondePour(src); if (!actor) return;
     const sc = canvas.scene, g = sc.grid.size;
@@ -4963,6 +4964,11 @@ async function poserDepuisMacro(macro, x, y, event) {
   } catch (e) { console.warn("Torg-MJ | pose depuis la barre de macros", e); ui.notifications.error("Impossible de poser ce pion : voir la console (F12)."); }
 }
 Hooks.on("dropCanvasData", (cv, data, event) => {
+  // case de la barre MJ de la scène (torg-scenarios) contenant une menace / un acteur
+  if (data?.type === "Actor" && Number.isInteger(data.teBarre) && data.uuid && game.user.isGM) {
+    console.log("Torg-MJ | menace lâchée depuis la barre MJ :", data.uuid);
+    poserActeur(data.uuid, data.x, data.y, event); return false;
+  }
   if (data?.type !== "Macro" || !game.user.isGM) return;
   let macro = null;
   try { macro = data.uuid ? fromUuidSync(data.uuid) : game.macros.get(data.id ?? game.user.hotbar?.[data.slot]); } catch (e) {}
