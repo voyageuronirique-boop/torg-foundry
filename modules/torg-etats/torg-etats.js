@@ -4979,10 +4979,23 @@ function persoEmpruntables(user = game.user) {
   return game.actors.filter(a => a.type === "stormknight" && !a.getFlag(MOD, "ancienPJ") && !empruntDe(a)
     && joueursDe(a).length && !joueursDe(a).some(u => u.active || u.id === user.id));
 }
-const descEmprunt = (a) => ({ id: a.id, name: a.name, img: a.img, joueurs: joueursDe(a).map(u => u.name).join(", ") });
+// PNJ amicaux du combat en cours (pion « Amical »), que personne de connecté ne joue déjà
+function pnjAmicaux(user = game.user) {
+  const out = new Map(), AMI = CONST.TOKEN_DISPOSITIONS.FRIENDLY;
+  for (const cb of game.combat?.combatants ?? []) {
+    const a = game.actors.get(cb.actorId), td = cb.token;
+    if (!a || !td || td.disposition !== AMI || out.has(a.id)) continue;
+    if (a.type === "stormknight" && joueursDe(a).length) continue;      // personnage d'un joueur : règle des absents
+    if (empruntDe(a) || a.testUserPermission(user, "OWNER")) continue;
+    if (game.users.some(u => !u.isGM && u.active && u.id !== user.id && a.testUserPermission(u, "OWNER"))) continue;
+    out.set(a.id, a);
+  }
+  return [...out.values()];
+}
+const descEmprunt = (a) => ({ id: a.id, name: a.name, img: a.img, joueurs: joueursDe(a).map(u => u.name).join(", ") || "PNJ amical" });
 let attenteListe = null;
 function listeEmpruntables() {
-  if (game.user.isGM) return Promise.resolve(persoEmpruntables().map(descEmprunt));
+  if (game.user.isGM) return Promise.resolve([...persoEmpruntables(), ...pnjAmicaux()].map(descEmprunt));
   if (!game.users.some(u => u.isGM && u.active)) { ui.notifications.warn("Le MJ doit être connecté pour cela."); return Promise.resolve(null); }
   return new Promise(res => {
     attenteListe = res; game.socket.emit(CANAL, { type: "listeEmprunts", userId: game.user.id });
@@ -4993,8 +5006,9 @@ const mesEmprunts = () => game.actors.filter(a => empruntDe(a)?.userId === game.
 async function executerEmprunt(user, a) {
   if (!user || !a) return "Personnage introuvable.";
   if (empruntDe(a)) return `${a.name} est déjà joué par ${empruntDe(a).nom}.`;
-  if (a.type !== "stormknight" || !joueursDe(a).length) return `${a.name} n'est pas le personnage d'un joueur.`;
-  if (joueursDe(a).some(u => u.active)) return "Son joueur est connecté : demande-lui.";
+  const pj = a.type === "stormknight" && joueursDe(a).length;
+  if (pj && joueursDe(a).some(u => u.active)) return "Son joueur est connecté : demande-lui.";
+  if (!pj && !pnjAmicaux(user).includes(a)) return `${a.name} n'est pas un allié du combat (seuls les pions « Amical » se prêtent, pas les neutres ni les ennemis).`;
   const avant = a.ownership?.[user.id] ?? null;
   await a.update({ [`ownership.${user.id}`]: OWNER, [`flags.${MOD}.emprunt`]: { userId: user.id, nom: user.name, avant, depuis: Date.now() } });
   ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
@@ -5018,7 +5032,7 @@ function demanderEmprunt(type, actorId) {
 Hooks.once("ready", () => {
   game.socket.on(CANAL, async (msg) => {
     if (msg?.type === "reponseListe") { if (msg.userId === game.user.id && attenteListe) { const r = attenteListe; attenteListe = null; r(msg.liste ?? []); } return; }
-    if (msg?.type === "listeEmprunts") { if (!estResponsable()) return; const u = game.users.get(msg.userId); game.socket.emit(CANAL, { type: "reponseListe", userId: msg.userId, liste: u ? persoEmpruntables(u).map(descEmprunt) : [] }); return; }
+    if (msg?.type === "listeEmprunts") { if (!estResponsable()) return; const u = game.users.get(msg.userId); game.socket.emit(CANAL, { type: "reponseListe", userId: msg.userId, liste: u ? [...persoEmpruntables(u), ...pnjAmicaux(u)].map(descEmprunt) : [] }); return; }
     if (msg?.type === "reponseEmprunt") { if (msg.userId === game.user.id) (msg.ok ? ui.notifications.info : ui.notifications.warn).call(ui.notifications, msg.texte); return; }
     if (!["emprunter", "rendreEmprunt"].includes(msg?.type) || !estResponsable()) return;
     const user = game.users.get(msg.userId), a = game.actors.get(msg.actorId);
@@ -5044,7 +5058,7 @@ async function fenetreEmprunts() {
   if (!libres.length && !miens.length) return ui.notifications.info("Aucun personnage à reprendre : tous les joueurs sont là.");
   const ligne = (a, action, lib) => `<button type="button" class="te-emprunt" data-action-te="${action}" data-id="${a.id}" data-nom="${foundry.utils.escapeHTML?.(a.name) ?? a.name}"><img src="${a.img}" width="32" height="32"> ${a.name} <small>(${a.joueurs})</small> — ${lib}</button>`;
   const html = (miens.length ? `<h3>Personnages que tu joues pour la séance</h3>${miens.map(a => ligne(a, "rendre", "le rendre")).join("")}` : "")
-    + (libres.length ? `<h3>Joueurs absents</h3><p>Tu peux jouer leur personnage pendant la séance. Il revient tout seul à son joueur quand il se connecte.</p>${libres.map(a => ligne(a, "prendre", "le jouer")).join("")}` : "");
+    + (libres.length ? `<h3>Personnages disponibles</h3><p>Personnages de joueurs absents et PNJ alliés du combat : tu peux les jouer pendant la séance. Un personnage revient tout seul à son joueur quand il se connecte.</p>${libres.map(a => ligne(a, "prendre", "le jouer")).join("")}` : "");
   const dlg = new D({ window: { title: "Jouer un personnage absent", icon: "fa-solid fa-masks-theater" }, content: `<div class="te-emprunts">${html}</div>`,
     buttons: [{ action: "fermer", label: "Fermer", default: true }] });
   await dlg.render({ force: true });
@@ -5072,8 +5086,8 @@ function optionsCombattant(_app, options) {
   const cDe = (li) => { const el = li?.[0] ?? li; return game.combat?.combatants.get(el?.dataset?.combatantId) ?? null; };
   const acteurDe = (li) => cDe(li)?.actor ?? null;
   // le joueur ne voit pas la fiche des autres : on propose, et le MJ vérifie que le joueur est bien absent
-  options.push({ name: "Jouer ce personnage (joueur absent)", icon: '<i class="fa-solid fa-masks-theater"></i>',
-    condition: (li) => { const c = cDe(li); return !!c && !game.user.isGM && !c.isOwner && !!c.actorId; },
+  options.push({ name: "Jouer ce personnage (allié ou joueur absent)", icon: '<i class="fa-solid fa-masks-theater"></i>',
+    condition: (li) => { const c = cDe(li); return !!c && !game.user.isGM && !c.isOwner && !!c.actorId && c.token?.disposition === CONST.TOKEN_DISPOSITIONS.FRIENDLY; },
     callback: (li) => demanderEmprunt("emprunter", cDe(li).actorId) });
   options.push({ name: "Rendre ce personnage", icon: '<i class="fa-solid fa-hand-holding"></i>',
     condition: (li) => empruntDe(acteurDe(li))?.userId === game.user.id,

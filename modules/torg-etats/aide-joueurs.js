@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 2;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 3;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -27,7 +27,7 @@ export const PAGES_AIDE = [
   <li><i class="fa-solid fa-question"></i> <b>Visite guidée</b> : Foundry te montre les vrais boutons, un par un.</li>
   <li><i class="fa-solid fa-scroll"></i> <b>Journal de combat</b> (ou <kbd>Maj</kbd>+<kbd>J</kbd>) : tout ce qui s'est passé pendant le combat.</li>
   <li><i class="fa-solid fa-book-open"></i> <b>Aide des joueurs</b> : ce tuto.</li>
-  <li><i class="fa-solid fa-masks-theater"></i> <b>Joueur absent</b> : jouer son personnage pendant la séance, puis le rendre. Il revient tout seul à son joueur quand il se connecte.</li>
+  <li><i class="fa-solid fa-masks-theater"></i> <b>Prendre un personnage</b> : jouer le personnage d'un joueur absent, ou un PNJ allié du combat, pendant la séance, puis le rendre. Un personnage revient tout seul à son joueur quand il se connecte.</li>
 </ul>
 <p>Tes fiches et tes journaux se rouvrent toujours à la place et à la taille où tu les as laissés.</p>
 <h3>Raccourcis utiles</h3>
