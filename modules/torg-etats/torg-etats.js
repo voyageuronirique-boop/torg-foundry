@@ -5357,3 +5357,149 @@ function boutonTableBonus() {
 for (const h of ["renderPlayers", "renderPlayerList"]) Hooks.on(h, () => setTimeout(boutonTableBonus, 70));
 Hooks.once("init", () => game.keybindings.register(MOD, "tableBonus", { name: "Afficher / masquer la table des bonus", editable: [{ key: "KeyB", modifiers: ["Shift"] }], onDown: () => { basculerTableBonus(); return true; } }));
 Hooks.once("ready", () => { try { if (localStorage.getItem(`${MOD}.tableBonus`) === "1") basculerTableBonus(); } catch (e) {} });
+
+/* ===== 64. Véhicules verrouillés / moteur éteint, portes verrouillées =====
+   Par défaut : un véhicule est FERMÉ et ÉTEINT (sans clés) ; une porte nouvellement tracée est OUVERTE.
+   Le MJ règle tout depuis le menu du pion (cadenas, clés, moteur). Un joueur qui monte dans un véhicule fermé
+   est refusé et peut crocheter (Crochetage) ou forcer (Force) ; pour démarrer sans clés : Science ou Crochetage.
+   Réussite = succès Standard ou mieux (le joueur choisit le ND dans la fenêtre de jet si le MJ le lui dit). */
+const SERRURE_DEF = { verrouille: true, cles: false, demarre: false };
+const serrureDe = (vd) => ({ ...SERRURE_DEF, ...(vd?.getFlag?.(MOD, "serrure") ?? {}) });
+const estVehicule = (vd) => vd?.actor?.type === "vehicle";
+async function majSerrure(vd, maj, texte) {
+  await vd.setFlag(MOD, "serrure", { ...serrureDe(vd), ...maj });
+  if (texte) ChatMessage.create({ content: `<p>${texte}</p>`, speaker: { alias: vd.name } });
+}
+/* attendre le résultat du jet lancé par ce joueur pour cet acteur (succès = Standard ou mieux) */
+function attendreResultat(actor, filtre, delai = 180000) {
+  return new Promise(res => {
+    let fini = false;
+    const id = Hooks.on("createChatMessage", (msg) => {
+      const s = msg.system; if (!s?.testType || msg.author?.id !== game.user.id) return;
+      const aid = (s.actor ?? "").split(".").pop(); if (aid && aid !== actor.id && msg.speaker?.actor !== actor.id) return;
+      if (filtre && !filtre(s)) return;
+      fini = true; Hooks.off("createChatMessage", id); res(Number(s.result) >= 3);
+    });
+    setTimeout(() => { if (!fini) { Hooks.off("createChatMessage", id); res(null); } }, delai);
+  });
+}
+async function tenterJet(actor, mode) {
+  const att = attendreResultat(actor, (s) => mode === "force" ? s.testType === "attribute" : s.skillName === mode);
+  if (mode === "force") await actor.rollAttribute("strength"); else await actor.rollSkill(mode);
+  return att;
+}
+function demanderAuMJSerrure(type, data) {
+  if (game.user.isGM) return traiterSerrure({ type, ...data, userId: game.user.id });
+  game.socket.emit(CANAL, { type, ...data, userId: game.user.id });
+}
+async function traiterSerrure(msg) {
+  const vd = msg.vehicule ? await fromUuid(msg.vehicule) : null, user = game.users.get(msg.userId);
+  if (msg.type === "serrureOuvrir" && vd) await majSerrure(vd, { verrouille: false }, `🔓 <b>${user?.name}</b> a ${msg.mode === "force" ? "forcé" : "crocheté"} la portière de <b>${vd.name}</b>.`);
+  if (msg.type === "serrureDemarrer" && vd) await majSerrure(vd, { demarre: true }, msg.sansCles ? `⚡ <b>${user?.name}</b> fait démarrer <b>${vd.name}</b> sans les clés.` : `🔑 <b>${vd.name}</b> démarre.`);
+  if (msg.type === "porteOuvrir") { const w = await fromUuid(msg.porte); if (w) { await w.update({ ds: CONST.WALL_DOOR_STATES.CLOSED }); ChatMessage.create({ content: `<p>🔓 <b>${user?.name}</b> a ${msg.mode === "force" ? "forcé" : "crocheté"} une porte : elle est déverrouillée.</p>` }); } }
+}
+Hooks.once("ready", () => game.socket.on(CANAL, (msg) => { if (["serrureOuvrir", "serrureDemarrer", "porteOuvrir"].includes(msg?.type) && estResponsable()) traiterSerrure(msg); if (msg?.type === "serrureRefus" && msg.userId === game.user.id) proposerOuverture(msg); }));
+
+/* --- Monter : refusé si le véhicule est fermé (côté MJ), le joueur peut crocheter ou forcer --- */
+Hooks.on("Rideable.Mount", async (rider, ridden) => {
+  try {
+    if (!estVehicule(ridden) || !serrureDe(ridden).verrouille) return;
+    const joueurs = game.users.filter(u => !u.isGM && rider.actor?.testUserPermission(u, "OWNER"));
+    if (!joueurs.length) return;                                  // un PNJ du MJ monte : pas de contrôle
+    const m0 = { type: "serrureRefus", vehicule: ridden.uuid, rider: rider.uuid, nom: ridden.name };
+    if (!game.user.isGM) { if (rider.isOwner) { await game.Rideable?.UnMount?.([rider]); proposerOuverture({ ...m0, userId: game.user.id }); } return; }
+    if (!estResponsable()) return;
+    await game.Rideable?.UnMount?.([rider]);
+    for (const u of joueurs) game.socket.emit(CANAL, { ...m0, userId: u.id });
+  } catch (e) { console.warn("Torg-MJ | serrure", e); }
+});
+const _teOuvertures = new Set();
+async function proposerOuverture(msg) {
+  if (_teOuvertures.has(msg.vehicule)) return;                 // déjà proposé (le refus peut arriver deux fois)
+  _teOuvertures.add(msg.vehicule); setTimeout(() => _teOuvertures.delete(msg.vehicule), 4000);
+  const D = foundry.applications.api.DialogV2;
+  const rider = await fromUuid(msg.rider), actor = rider?.actor ?? game.user.character; if (!actor) return;
+  const choix = await D.wait({ window: { title: `${msg.nom} est fermé`, icon: "fa-solid fa-lock" },
+    content: `<p>🔒 <b>${msg.nom}</b> est verrouillé. Tu peux essayer de l'ouvrir, ou demander au MJ.</p>`,
+    buttons: [{ action: "lockpicking", label: "Crocheter (Crochetage)", icon: "fa-solid fa-key" }, { action: "force", label: "Forcer (Force)", icon: "fa-solid fa-hand-fist" }, { action: "non", label: "Laisser", default: true }],
+    rejectClose: false }).catch(() => null);
+  if (!choix || choix === "non") return;
+  const ok = await tenterJet(actor, choix);
+  if (ok) { demanderAuMJSerrure("serrureOuvrir", { vehicule: msg.vehicule, mode: choix }); ui.notifications.info(`${msg.nom} est ouvert : monte à nouveau.`); }
+  else if (ok === false) ui.notifications.warn(`${msg.nom} résiste.`);
+}
+
+/* --- Démarrer : un véhicule éteint ne bouge pas quand un joueur le déplace (ou déplace son conducteur) --- */
+Hooks.on("preMoveToken", (td, movement) => {
+  try {
+    if (game.user.isGM || !canvas.ready) return;
+    let vd = estVehicule(td) ? td : null;
+    if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) vd = v.document; }
+    if (!vd || serrureDe(vd).demarre) return;
+    proposerDemarrage(vd, td.actor ?? game.user.character);
+    return false;
+  } catch (e) { console.warn("Torg-MJ | démarrage", e); }
+});
+let _teDemarrageOuvert = false;
+async function proposerDemarrage(vd, actor) {
+  if (_teDemarrageOuvert) return; _teDemarrageOuvert = true;
+  try {
+    const D = foundry.applications.api.DialogV2, s = serrureDe(vd);
+    const boutons = s.cles ? [{ action: "cles", label: "Démarrer avec les clés", icon: "fa-solid fa-key", default: true }]
+      : [{ action: "science", label: "Sans les clés : Science", icon: "fa-solid fa-microchip" }, { action: "lockpicking", label: "Sans les clés : Crochetage", icon: "fa-solid fa-screwdriver" }];
+    const choix = await D.wait({ window: { title: `${vd.name} : moteur éteint`, icon: "fa-solid fa-power-off" },
+      content: `<p>⚡ <b>${vd.name}</b> est éteint. ${s.cles ? "Les clés sont là." : "Pas de clés : il faut trafiquer le contact."}</p>`,
+      buttons: [...boutons, { action: "non", label: "Laisser" }], rejectClose: false }).catch(() => null);
+    if (!choix || choix === "non") return;
+    if (choix === "cles") return demanderAuMJSerrure("serrureDemarrer", { vehicule: vd.uuid });
+    const ok = await tenterJet(actor, choix);
+    if (ok) { demanderAuMJSerrure("serrureDemarrer", { vehicule: vd.uuid, sansCles: true }); ui.notifications.info(`${vd.name} démarre : tu peux rouler.`); }
+    else if (ok === false) ui.notifications.warn(`${vd.name} tousse et cale.`);
+  } finally { _teDemarrageOuvert = false; }
+}
+
+/* --- MJ : réglages du véhicule dans le menu du pion --- */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  const td = hud.object?.document; if (!game.user.isGM || !estVehicule(td)) return;
+  const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.right"); if (!col || col.querySelector(".te-serrure")) return;
+  const s = serrureDe(td);
+  const b = (cle, on, iconOn, iconOff, titre) => {
+    const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-serrure${on ? " active" : ""}`;
+    x.dataset.tooltip = titre; x.innerHTML = `<i class="fa-solid ${on ? iconOn : iconOff}"></i>`;
+    x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await majSerrure(td, { [cle]: !serrureDe(td)[cle] }); hud.render?.(); });
+    col.append(x);
+  };
+  b("verrouille", s.verrouille, "fa-lock", "fa-lock-open", s.verrouille ? "Verrouillé (clic : ouvrir)" : "Ouvert (clic : verrouiller)");
+  b("cles", s.cles, "fa-key", "fa-key", s.cles ? "Clés présentes (clic : pas de clés)" : "Pas de clés (clic : clés présentes)");
+  b("demarre", s.demarre, "fa-power-off", "fa-power-off", s.demarre ? "Moteur allumé (clic : éteindre)" : "Moteur éteint (clic : allumer)");
+});
+
+/* --- Portes : ouvertes par défaut à la création ; une porte verrouillée se crochète ou se force --- */
+Hooks.on("preCreateWall", (wd, data) => { if ((data.door ?? 0) > 0 && data.ds === undefined) wd.updateSource({ ds: CONST.WALL_DOOR_STATES.OPEN }); });
+async function portesVerrouilleesProches(tok) {
+  const g = canvas.grid.size, c = tok.center;
+  return canvas.walls.placeables.filter(w => w.document.door > 0 && w.document.ds === CONST.WALL_DOOR_STATES.LOCKED && distSegment(c, w.document.c).d <= g * 1.6);
+}
+async function ouvrirPorte(tok) {
+  const portes = await portesVerrouilleesProches(tok);
+  if (!portes.length) return ui.notifications.info("Aucune porte verrouillée à côté de toi.");
+  const D = foundry.applications.api.DialogV2;
+  const choix = await D.wait({ window: { title: "Porte verrouillée", icon: "fa-solid fa-door-closed" },
+    content: `<p>🔒 Une porte verrouillée est à côté de toi.</p>`,
+    buttons: [{ action: "lockpicking", label: "Crocheter (Crochetage)", icon: "fa-solid fa-key" }, { action: "force", label: "Forcer (Force)", icon: "fa-solid fa-hand-fist" }, { action: "non", label: "Laisser", default: true }],
+    rejectClose: false }).catch(() => null);
+  if (!choix || choix === "non") return;
+  const ok = await tenterJet(tok.actor, choix);
+  if (ok) demanderAuMJSerrure("porteOuvrir", { porte: portes[0].document.uuid, mode: choix });
+  else if (ok === false) ui.notifications.warn("La porte résiste.");
+}
+Hooks.on("renderTokenHUD", (hud, html) => {
+  const tok = hud.object; if (!tok?.document?.isOwner || estVehicule(tok.document)) return;
+  const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.left"); if (!col || col.querySelector(".te-porte")) return;
+  if (!canvas.walls.placeables.some(w => w.document.door > 0 && w.document.ds === CONST.WALL_DOOR_STATES.LOCKED && distSegment(tok.center, w.document.c).d <= canvas.grid.size * 1.6)) return;
+  const x = document.createElement("button"); x.type = "button"; x.className = "control-icon te-porte";
+  x.dataset.tooltip = "Crocheter ou forcer la porte verrouillée";
+  x.innerHTML = '<i class="fa-solid fa-door-closed"></i>';
+  x.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); ouvrirPorte(tok); });
+  col.append(x);
+});
