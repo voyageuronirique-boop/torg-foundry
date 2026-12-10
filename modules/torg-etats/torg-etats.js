@@ -5186,18 +5186,25 @@ function cadrerCarte(view = null) {
     if (document.body.classList.contains("tsb-masquee")) return;           // carte masquée : rien à cadrer
     const r = canvas.dimensions?.sceneRect; if (!r?.width) return;
     const W = window.innerWidth, H = window.innerHeight;
+    // zone visible : l'écran entier, ou le cadre de « Carte en fenêtre » (module torg-scene-bulle)
+    const R = globalThis.TorgCarteFenetre?.rect?.() ?? { x: 0, y: 0, w: W, h: H };
     const v = view ?? { x: canvas.stage.pivot.x, y: canvas.stage.pivot.y, scale: canvas.stage.scale.x };
-    const smin = Math.max(W / r.width, H / r.height);
+    const smin = Math.max(R.w / r.width, R.h / r.height);
     const s = Math.max(v.scale, smin);
-    const dx = W / (2 * s), dy = H / (2 * s);
-    const x = r.width <= 2 * dx ? r.x + r.width / 2 : Math.min(Math.max(v.x, r.x + dx), r.x + r.width - dx);
-    const y = r.height <= 2 * dy ? r.y + r.height / 2 : Math.min(Math.max(v.y, r.y + dy), r.y + r.height - dy);
+    // le point de l'écran (px) montre le point du monde pivot + (px - W/2)/s
+    const borne = (pv, debut, taille, rx, rw, ecran) => {
+      const lo = debut - (rx - ecran / 2) / s, hi = debut + taille - (rx + rw - ecran / 2) / s;
+      return lo > hi ? debut + taille / 2 - ((rx + rw / 2) - ecran / 2) / s : Math.min(Math.max(pv, lo), hi);
+    };
+    const x = borne(v.x, r.x, r.width, R.x, R.w, W);
+    const y = borne(v.y, r.y, r.height, R.y, R.h, H);
     if (Math.abs(s - v.scale) < 1e-3 && Math.abs(x - v.x) < 0.5 && Math.abs(y - v.y) < 0.5) return;
     _teCadrage = true;
     try { canvas.pan({ x, y, scale: s }); } finally { _teCadrage = false; }
   } catch (e) { console.warn("Torg-MJ | cadrage de la carte", e); }
 }
 Hooks.on("canvasPan", (c, view) => cadrerCarte(view));
+Hooks.on("torgCadreCarte", () => setTimeout(() => cadrerCarte(), 0));
 Hooks.on("canvasReady", () => setTimeout(() => cadrerCarte(), 50));
 window.addEventListener("resize", foundry.utils.debounce(() => cadrerCarte(), 150));
 document.addEventListener("fullscreenchange", () => setTimeout(() => cadrerCarte(), 200));

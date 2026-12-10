@@ -24,3 +24,18 @@ body.tsb-masquee #board { visibility: hidden !important; }
   @keyframes tsb-flotte { 50% { transform: translate(-50%, -6px); } }
 }
 body:not(.tsb-masquee) #tsb-bulle, body.tsb-masquee #tsb-fermer, body.tsb-sans-scene #tsb-fermer { display: none; }
+
+/* Carte en fenêtre */
+#tsb-cadre { display: none; position: fixed; z-index: 30; pointer-events: none; border: 3px solid #b08a3e; border-radius: 8px; box-shadow: 0 0 0 1px #000a, 0 6px 24px #000c; }
+body.tsb-fenetre:not(.tsb-masquee) #tsb-cadre { display: block; }
+#tsb-cadre .tsb-cadre-barre { pointer-events: auto; position: absolute; left: -3px; right: -3px; top: -30px; height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 6px;
+  background: rgba(20,18,15,.92); color: #e8c66a; border: 1px solid #b08a3e; border-radius: 8px 8px 0 0; cursor: move; font-weight: bold; touch-action: none; }
+#tsb-cadre .tsb-cadre-barre span { flex: 1; }
+#tsb-cadre .tsb-cadre-barre button { width: 24px; height: 22px; line-height: 20px; padding: 0; margin: 0; background: none; border: 1px solid #b08a3e88; color: #e8c66a; cursor: pointer; }
+#tsb-cadre .tsb-cadre-coin { pointer-events: auto; position: absolute; right: -9px; bottom: -9px; width: 20px; height: 20px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 45%, #e8c66a 45%, #e8c66a 55%, transparent 55%, transparent 65%, #e8c66a 65%, #e8c66a 75%, transparent 75%); }
+#tsb-reduire { position: fixed; top: 70px; left: calc(50% + 105px); z-index: 60; width: auto; height: 30px; padding: 0 12px; line-height: 28px;
+  background: rgba(20,18,15,.88); color: #e8c66a; border: 1px solid #b08a3e; border-radius: 15px; font-weight: bold; cursor: pointer; opacity: .75; }
+#tsb-reduire:hover { opacity: 1; }
+body.tsb-fenetre #tsb-reduire, body.tsb-masquee #tsb-reduire, body.tsb-sans-scene #tsb-reduire { display: none; }
+body.tsb-fenetre #tsb-fermer { display: none; }

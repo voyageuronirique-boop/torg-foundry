@@ -118,3 +118,79 @@ Hooks.on("canvasReady", () => {
   if (game.settings.get(MOD, "rouvrirAuChangement")) document.body.classList.remove("tsb-masquee");
 });
 Hooks.on("updateUser", (user) => { if (user.id === game.user.id) majBulle(); });
+
+/* ===== Carte en fenêtre : la carte n'occupe qu'un cadre réglable, le fond d'écran reste visible autour =====
+ * Le cadre se déplace par sa barre du haut et se redimensionne par le coin en bas à droite.
+ * La molette zoome à l'intérieur sans changer la taille du cadre. La disposition est mémorisée (par joueur).
+ * Techniquement : la carte garde toute la fenêtre, on n'en montre qu'un rectangle (les clics restent justes). */
+const CLE_CADRE = `${MOD}.cadre`;
+const cadre = { actif: false, x: 0.2, y: 0.15, w: 0.55, h: 0.6 };
+try { Object.assign(cadre, JSON.parse(localStorage.getItem(CLE_CADRE) ?? "{}")); } catch (e) {}
+const sauverCadre = () => { try { localStorage.setItem(CLE_CADRE, JSON.stringify(cadre)); } catch (e) {} };
+function rectCadre() {
+  const W = window.innerWidth, H = window.innerHeight;
+  const w = Math.max(120, Math.min(W, cadre.w * W)), h = Math.max(90, Math.min(H, cadre.h * H));
+  const x = Math.min(Math.max(0, cadre.x * W), W - w), y = Math.min(Math.max(0, cadre.y * H), H - h);
+  return { x, y, w, h };
+}
+globalThis.TorgCarteFenetre = { rect: () => (cadre.actif && !estMasquee() ? rectCadre() : null), actif: () => cadre.actif };
+function appliquerCadre() {
+  const board = document.getElementById("board"), el = document.getElementById("tsb-cadre");
+  document.body.classList.toggle("tsb-fenetre", cadre.actif);
+  if (board) {
+    if (cadre.actif) {
+      const { x, y, w, h } = rectCadre(), W = window.innerWidth, H = window.innerHeight;
+      board.style.clipPath = `inset(${y}px ${W - x - w}px ${H - y - h}px ${x}px round 6px)`;
+    } else board.style.clipPath = "";
+  }
+  if (el && cadre.actif) { const { x, y, w, h } = rectCadre(); Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
+  Hooks.callAll("torgCadreCarte", cadre.actif);
+}
+function basculerFenetre(actif = !cadre.actif) {
+  cadre.actif = actif; sauverCadre();
+  document.body.classList.remove("tsb-masquee");
+  appliquerCadre();
+}
+function creerCadre() {
+  if (document.getElementById("tsb-cadre")) return;
+  const el = document.createElement("div");
+  el.id = "tsb-cadre";
+  el.innerHTML = `<div class="tsb-cadre-barre" data-tooltip="Glisser pour déplacer la carte">
+      <i class="fa-solid fa-grip-lines"></i><span>Carte</span>
+      <button type="button" class="tsb-cadre-plein" data-tooltip="Carte en plein écran"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
+      <button type="button" class="tsb-cadre-masquer" data-tooltip="Masquer la carte (Maj+M)"><i class="fa-solid fa-xmark"></i></button>
+    </div><div class="tsb-cadre-coin" data-tooltip="Glisser pour changer la taille"></div>`;
+  document.body.append(el);
+  el.querySelector(".tsb-cadre-plein").addEventListener("click", () => basculerFenetre(false));
+  el.querySelector(".tsb-cadre-masquer").addEventListener("click", masquer);
+  const suivre = (poignee, mode) => poignee.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || ev.target.closest("button")) return;
+    ev.preventDefault(); poignee.setPointerCapture(ev.pointerId);
+    const W = window.innerWidth, H = window.innerHeight, r0 = rectCadre(), x0 = ev.clientX, y0 = ev.clientY;
+    const bouger = (e) => {
+      const dx = e.clientX - x0, dy = e.clientY - y0;
+      if (mode === "deplacer") { cadre.x = (r0.x + dx) / W; cadre.y = (r0.y + dy) / H; }
+      else { cadre.w = Math.max(120, r0.w + dx) / W; cadre.h = Math.max(90, r0.h + dy) / H; }
+      appliquerCadre();
+    };
+    const lacher = () => { poignee.removeEventListener("pointermove", bouger); poignee.removeEventListener("pointerup", lacher); sauverCadre(); };
+    poignee.addEventListener("pointermove", bouger); poignee.addEventListener("pointerup", lacher);
+  });
+  suivre(el.querySelector(".tsb-cadre-barre"), "deplacer");
+  suivre(el.querySelector(".tsb-cadre-coin"), "taille");
+}
+Hooks.once("ready", () => {
+  creerCadre();
+  const reduire = document.createElement("button");
+  reduire.id = "tsb-reduire"; reduire.type = "button";
+  reduire.innerHTML = `<i class="fa-solid fa-down-left-and-up-right-to-center"></i> Carte en fenêtre`;
+  reduire.dataset.tooltip = "Réduire la carte dans un cadre : le fond d'écran reste visible autour";
+  reduire.addEventListener("click", () => basculerFenetre(true));
+  document.body.append(reduire);
+  appliquerCadre();
+});
+Hooks.on("canvasReady", () => setTimeout(appliquerCadre, 50));
+window.addEventListener("resize", () => appliquerCadre());
+// masquer / rappeler la carte : le cadre suit
+let _tsbMasqueeAvant = null;
+new MutationObserver(() => { const m = estMasquee(); if (m !== _tsbMasqueeAvant) { _tsbMasqueeAvant = m; appliquerCadre(); } }).observe(document.body, { attributes: true, attributeFilter: ["class"] });
