@@ -5169,3 +5169,32 @@ function boutonPleinEcran() {
   barre.append(b);
 }
 for (const h of ["renderPlayers", "renderPlayerList"]) Hooks.on(h, () => setTimeout(boutonPleinEcran, 60));
+
+/* ===== 61. La carte remplit toujours l'écran : le cadre ne bouge plus, le zoom agrandit seulement l'intérieur ===== */
+Hooks.once("init", () => game.settings.register(MOD, "carteCadre", {
+  name: "La carte remplit toujours l'écran",
+  hint: "On ne voit jamais le bord de la carte ni le fond autour : l'écran sert de cadre, la molette zoome à l'intérieur et le clic droit glissé déplace la vue. La taille du cadre = la taille de la fenêtre Foundry (ou plein écran). Réglage propre à chaque joueur.",
+  scope: "client", config: true, type: Boolean, default: true, onChange: () => cadrerCarte()
+}));
+let _teCadrage = false;
+function cadrerCarte(view = null) {
+  try {
+    if (_teCadrage || !canvas?.ready || !game.settings.get(MOD, "carteCadre")) return;
+    if (document.body.classList.contains("tsb-masquee")) return;           // carte masquée : rien à cadrer
+    const r = canvas.dimensions?.sceneRect; if (!r?.width) return;
+    const W = window.innerWidth, H = window.innerHeight;
+    const v = view ?? { x: canvas.stage.pivot.x, y: canvas.stage.pivot.y, scale: canvas.stage.scale.x };
+    const smin = Math.max(W / r.width, H / r.height);
+    const s = Math.max(v.scale, smin);
+    const dx = W / (2 * s), dy = H / (2 * s);
+    const x = r.width <= 2 * dx ? r.x + r.width / 2 : Math.min(Math.max(v.x, r.x + dx), r.x + r.width - dx);
+    const y = r.height <= 2 * dy ? r.y + r.height / 2 : Math.min(Math.max(v.y, r.y + dy), r.y + r.height - dy);
+    if (Math.abs(s - v.scale) < 1e-3 && Math.abs(x - v.x) < 0.5 && Math.abs(y - v.y) < 0.5) return;
+    _teCadrage = true;
+    try { canvas.pan({ x, y, scale: s }); } finally { _teCadrage = false; }
+  } catch (e) { console.warn("Torg-MJ | cadrage de la carte", e); }
+}
+Hooks.on("canvasPan", (c, view) => cadrerCarte(view));
+Hooks.on("canvasReady", () => setTimeout(() => cadrerCarte(), 50));
+window.addEventListener("resize", foundry.utils.debounce(() => cadrerCarte(), 150));
+document.addEventListener("fullscreenchange", () => setTimeout(() => cadrerCarte(), 200));
