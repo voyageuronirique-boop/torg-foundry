@@ -5034,7 +5034,7 @@ function demanderEmprunt(type, actorId) {
   if (game.user.isGM) { const a = game.actors.get(actorId); return type === "emprunter" ? executerEmprunt(game.user, a) : executerRendre(a); }
   if (!game.users.some(u => u.isGM && u.active)) return ui.notifications.warn("Le MJ doit être connecté pour cela.");
   game.socket.emit(CANAL, { type, actorId, userId: game.user.id });
-  ui.notifications.info("Demande envoyée au MJ…");
+  ui.notifications.info(type === "emprunter" ? "Demande envoyée au MJ : attends qu'il l'accepte…" : "Demande envoyée au MJ…");
 }
 Hooks.once("ready", () => {
   game.socket.on(CANAL, async (msg) => {
@@ -5045,7 +5045,17 @@ Hooks.once("ready", () => {
     const user = game.users.get(msg.userId), a = game.actors.get(msg.actorId);
     let ok = true, texte = "";
     try {
-      if (msg.type === "emprunter") { const err = await executerEmprunt(user, a); ok = !err; texte = err ?? `Tu joues ${a?.name} pour cette séance.`; }
+      if (msg.type === "emprunter") {
+        // le MJ valide (ou refuse) la demande
+        const D = foundry.applications.api.DialogV2;
+        const accord = await D.confirm({
+          window: { title: "Demande d'un joueur", icon: "fa-solid fa-masks-theater" },
+          content: `<p><b>${user?.name}</b> demande à jouer <b>${a?.name ?? "?"}</b> pour cette séance.</p><p>Accepter ?</p>`,
+          yes: { label: "Accepter", icon: "fa-solid fa-check" }, no: { label: "Refuser", icon: "fa-solid fa-xmark", default: true }, rejectClose: false
+        });
+        if (!accord) { ok = false; texte = `Le MJ a refusé : tu ne joues pas ${a?.name ?? "ce personnage"}.`; }
+        else { const err = await executerEmprunt(user, a); ok = !err; texte = err ?? `Le MJ a accepté : tu joues ${a?.name} pour cette séance.`; }
+      }
       else { if (empruntDe(a)?.userId !== user?.id) { ok = false; texte = "Ce personnage ne t'est pas prêté."; } else { await executerRendre(a); texte = `${a.name} est rendu.`; } }
     } catch (e) { ok = false; texte = "Erreur chez le MJ : " + e.message; console.error(e); }
     game.socket.emit(CANAL, { type: "reponseEmprunt", userId: msg.userId, ok, texte });
