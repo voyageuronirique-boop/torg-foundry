@@ -5617,3 +5617,43 @@ Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
   const a = app.document; if (!game.user.isGM || !(a instanceof Actor) || !empruntDe(a) || !Array.isArray(controls) || controls.some(c => c.action === "teLiberer")) return;
   controls.push({ action: "teLiberer", icon: "fa-solid fa-unlock", label: `Libérer (joué par ${empruntDe(a).nom})`, onClick: () => executerRendre(a, "libéré par le MJ") });
 });
+
+/* ===== 67. Véhicule détruit (Blessures au maximum ou état « Mort ») : épave fumante, flaque d'huile, immobilisée =====
+   Fumée noire épaisse, quelques petites flammes, flaque d'huile sous la carcasse (Sequencer + JB2A, effets persistants
+   attachés au pion, posés par le MJ). Le véhicule ne bouge plus. Retirer des Blessures / l'état « Mort » : tout disparaît. */
+const estDetruit = (a) => a?.type === "vehicle" && (a.statuses?.has?.("dead") || (Number(a.system?.wounds?.max) > 0 && Number(a.system?.wounds?.value) >= Number(a.system?.wounds?.max)));
+const nomEpave = (td) => `te-epave-${td.id}`;
+async function majEpave(td) {
+  try {
+    if (!estResponsable() || !estVehicule(td) || !td.object || !globalThis.Sequencer || !actif("animations")) return;
+    const noms = ["huile", "fumee", "feu"].map(k => `${nomEpave(td)}-${k}`);
+    const deja = noms.some(n => Sequencer.EffectManager.getEffects({ name: n, object: td.object }).length > 0);
+    const detruit = estDetruit(td.actor);
+    if (!detruit && deja) { for (const n of noms) await Sequencer.EffectManager.endEffects({ name: n, object: td.object }); return; }
+    if (!detruit || deja) return;
+    const DB = (f) => Sequencer.Database.entryExists(f) ? f : null;
+    const huile = DB("jb2a.grease.dark_brown.loop"), fumee = DB("jb2a.smoke.plumes_loop.01.grey.0") ?? DB("jb2a.smoke.plumes.01.grey.0"), feu = DB("jb2a.flames.orange.03.1x1") ?? DB("jb2a.flames.01.orange");
+    const s = new Sequence();
+    if (huile) s.effect().file(huile).name(`${nomEpave(td)}-huile`).attachTo(td.object, { bindVisibility: true }).belowTokens().scaleToObject(0.95).opacity(0.7)
+      .filter("ColorMatrix", { brightness: 0.35, saturate: -0.6 }).persist();
+    if (fumee) s.effect().file(fumee).name(`${nomEpave(td)}-fumee`).attachTo(td.object, { bindVisibility: true }).aboveLighting().scaleToObject(1.2).opacity(0.75)
+      .filter("ColorMatrix", { brightness: 0.25, saturate: -1 }).persist();
+    if (feu) s.effect().file(feu).name(`${nomEpave(td)}-feu`).attachTo(td.object, { bindVisibility: true, offset: { x: 0.15, y: -0.1 }, gridUnits: true }).scaleToObject(0.5).opacity(0.9).persist();
+    await s.play();
+  } catch (e) { console.warn("Torg-MJ | épave", e); }
+}
+const majEpavesActeur = (a) => { for (const t of canvas.tokens?.placeables ?? []) if (t.actor === a || t.actor?.id === a?.id) majEpave(t.document); };
+Hooks.on("updateActor", (a) => { if (a.type === "vehicle") setTimeout(() => majEpavesActeur(a), 200); });
+Hooks.on("updateToken", (td, ch) => { if (ch.delta && estVehicule(td)) setTimeout(() => majEpave(td), 200); });
+for (const h of ["createActiveEffect", "deleteActiveEffect"]) Hooks.on(h, (ef) => { const a = ef.parent; if (a?.type === "vehicle") setTimeout(() => majEpavesActeur(a), 200); });
+Hooks.on("canvasReady", () => setTimeout(() => { for (const t of canvas.tokens.placeables) if (estVehicule(t.document)) majEpave(t.document); }, 3000));
+// une épave ne bouge plus (ni elle, ni son conducteur qui voudrait la faire rouler)
+Hooks.on("preMoveToken", (td) => {
+  try {
+    let vd = estVehicule(td) ? td : null;
+    if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) { let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {} if (mode === "RiderMovement-moveridden") vd = v.document; } }
+    if (!vd || !estDetruit(vd.actor) || vd._teLibre) return;
+    ui.notifications.warn(`${vd.name} est une épave : il ne roule plus. (MJ : retire ses Blessures pour le réparer.)`);
+    return false;
+  } catch (e) {}
+});
