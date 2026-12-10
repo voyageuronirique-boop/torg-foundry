@@ -5300,7 +5300,15 @@ let dernierJet = null;
 Hooks.on("renderChatMessageHTML", (msg, html) => {
   try {
     const s = msg.system; if (!s?.testType || !Number.isFinite(Number(s.rollTotal))) return;
-    const el = html instanceof HTMLElement ? html : html?.[0]; if (!el || el.querySelector(".te-bonus-ligne")) return;
+    const el = html instanceof HTMLElement ? html : html?.[0]; if (!el) return;
+    // le système Torg redessine sa carte après coup : on (re)pose la ligne quand le contenu change
+    const poser = () => { if (!el.querySelector(".te-bonus-ligne")) ajouterLigneBonus(el, s); };
+    poser(); for (const t of [150, 500, 1200]) setTimeout(poser, t);
+    const obs = new MutationObserver(poser); obs.observe(el, { childList: true, subtree: true }); setTimeout(() => obs.disconnect(), 4000);
+  } catch (e) { console.warn("Torg-MJ | ligne de bonus", e); }
+});
+function ajouterLigneBonus(el, s) {
+  try {
     const jet = Number(s.rollTotal), b = Number.isFinite(Number(s.bonus)) ? Number(s.bonus) : bonusDe(jet);
     const comp = Number(s.skillValue);
     const d = document.createElement("div");
@@ -5309,7 +5317,7 @@ Hooks.on("renderChatMessageHTML", (msg, html) => {
     d.innerHTML = `🎲 Dé <b>${jet}</b> → bonus <b>${signe(jet === 1 ? "Échec" : b)}</b>${Number.isFinite(comp) && jet !== 1 ? ` · compétence ${comp} ${signe(b)}${Number.isFinite(Number(s.modifiers)) && Number(s.modifiers) ? ` ${signe(Number(s.modifiers))} (mod.)` : ""}` : ""}`;
     (el.querySelector(".message-content") ?? el).append(d);
   } catch (e) { console.warn("Torg-MJ | ligne de bonus", e); }
-});
+}
 Hooks.on("createChatMessage", (msg) => {
   const s = msg.system; if (!s?.testType || msg.author?.id !== game.user.id) return;
   dernierJet = Number(s.rollTotal); majTableBonus();
