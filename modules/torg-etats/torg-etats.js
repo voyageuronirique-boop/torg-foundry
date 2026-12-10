@@ -4959,11 +4959,14 @@ async function poserDepuisMacro(macro, x, y, event) {
     const obj = td.toObject(); obj.x = Math.round(p.x); obj.y = Math.round(p.y);
     if (event?.altKey) obj.hidden = true;
     await sc.createEmbeddedDocuments("Token", [obj]);
+    console.log("Torg-MJ | pion posé :", actor.name);
   } catch (e) { console.warn("Torg-MJ | pose depuis la barre de macros", e); ui.notifications.error("Impossible de poser ce pion : voir la console (F12)."); }
 }
 Hooks.on("dropCanvasData", (cv, data, event) => {
-  if (data?.type !== "Macro" || !data.uuid || !game.user.isGM) return;
-  let macro = null; try { macro = fromUuidSync(data.uuid); } catch (e) { return; }
+  if (data?.type !== "Macro" || !game.user.isGM) return;
+  let macro = null;
+  try { macro = data.uuid ? fromUuidSync(data.uuid) : game.macros.get(data.id ?? game.user.hotbar?.[data.slot]); } catch (e) {}
+  console.log("Torg-MJ | macro lâchée sur la carte :", macro?.name, "→ acteur :", uuidActeurDeMacro(macro));
   if (!uuidActeurDeMacro(macro)) return;               // macro ordinaire : comportement normal
   poserDepuisMacro(macro, data.x, data.y, event);
   return false;
