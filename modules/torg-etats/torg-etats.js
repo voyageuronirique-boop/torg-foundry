@@ -5218,3 +5218,44 @@ Hooks.on("torgCadreCarte", () => setTimeout(() => cadrerCarte(), 0));
 Hooks.on("canvasReady", () => setTimeout(() => cadrerCarte(), 50));
 window.addEventListener("resize", foundry.utils.debounce(() => cadrerCarte(), 150));
 document.addEventListener("fullscreenchange", () => setTimeout(() => cadrerCarte(), 200));
+
+/* ===== 62. MJ : envoyer un pion sur une autre scène (et y emmener son joueur) ===== */
+async function envoyerVersScene(td) {
+  const D = foundry.applications.api.DialogV2;
+  const scenes = game.scenes.filter(s => s.id !== td.parent?.id).sort((a, b) => a.name.localeCompare(b.name));
+  if (!scenes.length) return ui.notifications.warn("Il n'y a pas d'autre scène.");
+  const joueurs = td.actor ? game.users.filter(u => !u.isGM && td.actor.testUserPermission(u, "OWNER")) : [];
+  const choix = await D.prompt({
+    window: { title: `Envoyer ${td.name} sur une autre scène`, icon: "fa-solid fa-person-walking-arrow-right" },
+    content: `<div class="form-group"><label>Scène</label><select name="scene">${scenes.map(s => `<option value="${s.id}">${foundry.utils.escapeHTML?.(s.name) ?? s.name}</option>`).join("")}</select></div>`
+      + (joueurs.length ? `<div class="form-group"><label><input type="checkbox" name="emmener" checked> Emmener aussi ${joueurs.map(u => u.name).join(", ")} sur cette scène (sa vue change, sans voir les autres scènes)</label></div>` : "")
+      + `<p class="hint">Le pion disparaît d'ici et réapparaît au centre de la scène choisie, avec ses états et ses blessures. Tu le replaces ensuite où tu veux.</p>`,
+    ok: { label: "Envoyer", icon: "fa-solid fa-check", callback: (ev, btn) => ({ scene: btn.form.elements.scene.value, emmener: !!btn.form.elements.emmener?.checked }) },
+    rejectClose: false
+  });
+  if (!choix?.scene) return;
+  const sc = game.scenes.get(choix.scene); if (!sc) return;
+  try {
+    const g = sc.grid.size, r = sc.dimensions?.sceneRect ?? { x: 0, y: 0, width: sc.width, height: sc.height };
+    const data = td.toObject(); delete data._id;
+    const w = (data.width ?? 1) * g, h = (data.height ?? 1) * g;
+    data.x = Math.round((r.x + r.width / 2 - w / 2) / g) * g;
+    data.y = Math.round((r.y + r.height / 2 - h / 2) / g) * g;
+    const [neuf] = await sc.createEmbeddedDocuments("Token", [data]);
+    if (!neuf) throw new Error("création refusée");
+    await td.delete();
+    if (choix.emmener) for (const u of joueurs.filter(u => u.active)) game.socket.emit("pullToScene", sc.id, u.id);
+    ui.notifications.info(`${td.name} est sur « ${sc.name} »${choix.emmener && joueurs.some(u => u.active) ? ", son joueur aussi" : ""}.`);
+  } catch (e) { console.warn("Torg-MJ | envoi vers une scène", e); ui.notifications.error("Impossible d'envoyer ce pion : voir la console (F12)."); }
+}
+Hooks.on("renderTokenHUD", (hud, html) => {
+  if (!game.user.isGM) return;
+  const el = html instanceof HTMLElement ? html : html?.[0]; const td = hud.object?.document;
+  const col = el?.querySelector(".col.left"); if (!col || !td || col.querySelector(".te-envoyer")) return;
+  const b = document.createElement("button");
+  b.type = "button"; b.className = "control-icon te-envoyer";
+  b.dataset.tooltip = "Envoyer sur une autre scène";
+  b.innerHTML = '<i class="fa-solid fa-person-walking-arrow-right"></i>';
+  b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); envoyerVersScene(td); });
+  col.append(b);
+});
