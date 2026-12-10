@@ -5244,7 +5244,10 @@ async function envoyerVersScene(td) {
     const [neuf] = await sc.createEmbeddedDocuments("Token", [data]);
     if (!neuf) throw new Error("création refusée");
     await td.delete();
-    if (choix.emmener) for (const u of joueurs.filter(u => u.active)) game.socket.emit("pullToScene", sc.id, u.id);
+    if (choix.emmener && joueurs.some(u => u.active)) {
+      if (typeof sc.pullUsers === "function") sc.pullUsers(joueurs);
+      else for (const u of joueurs.filter(u => u.active)) game.socket.emit("pullToScene", sc.id, u.id);
+    }
     ui.notifications.info(`${td.name} est sur « ${sc.name} »${choix.emmener && joueurs.some(u => u.active) ? ", son joueur aussi" : ""}.`);
   } catch (e) { console.warn("Torg-MJ | envoi vers une scène", e); ui.notifications.error("Impossible d'envoyer ce pion : voir la console (F12)."); }
 }
