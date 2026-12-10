@@ -5503,3 +5503,32 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   x.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); ouvrirPorte(tok); });
   col.append(x);
 });
+
+/* ===== 65. Un véhicule n'est à personne : il appartient à ceux qui sont dedans, le chauffeur d'abord =====
+   Calculé par le MJ à chaque montée / descente (drapeaux Rideable du véhicule) :
+   - chauffeur (pilote Rideable, sinon le premier monté) joueur → lui et les autres joueurs à bord le contrôlent ;
+   - chauffeur PNJ (un ennemi au volant) → aucun joueur ne le contrôle, même s'il y a des joueurs à l'arrière ;
+   - plus personne à bord → les droits donnés par le module sont retirés. Les droits posés à la main ne sont jamais touchés. */
+const joueursDuPion = (t) => game.users.filter(u => !u.isGM && t?.actor?.testUserPermission(u, "OWNER"));
+async function recalculerOccupants(vd) {
+  const F = RIDE_API(); if (!F || !estVehicule(vd) || !vd.actor) return;
+  const riders = (F.RiderTokens?.(vd) ?? []).map(r => r?.document ?? r).filter(Boolean);
+  const chauffeur = riders.find(r => { try { return F.isPilotedby?.(vd, r); } catch (e) { return false; } }) ?? riders[0] ?? null;
+  const voulus = new Set();
+  if (chauffeur && joueursDuPion(chauffeur).length) for (const r of riders) for (const u of joueursDuPion(r)) voulus.add(u.id);
+  const avant = new Set(vd.actor.getFlag?.(MOD, "proprioAuto") ?? []);
+  const OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER, DEL = globalThis._del ?? null;
+  const maj = {};
+  for (const id of voulus) if (!avant.has(id) && vd.actor.ownership?.[id] !== OWNER) maj[`ownership.${id}`] = OWNER;
+  for (const id of avant) if (!voulus.has(id)) { if (DEL) maj[`ownership.${id}`] = DEL; else maj[`ownership.-=${id}`] = null; }
+  const garder = [...voulus].filter(id => avant.has(id) || maj[`ownership.${id}`] === OWNER);
+  if (!Object.keys(maj).length && garder.length === avant.size) return;
+  maj[`flags.${MOD}.proprioAuto`] = garder;
+  try { await vd.actor.update(maj); } catch (e) { console.warn("Torg-MJ | propriétaires du véhicule", e); }
+}
+Hooks.on("updateToken", (td, ch) => {
+  if (!estResponsable() || !ch.flags?.Rideable) return;
+  if (estVehicule(td)) setTimeout(() => recalculerOccupants(td), 300);
+  else { const v = porteurDe(td.object); if (estVehicule(v?.document)) setTimeout(() => recalculerOccupants(v.document), 300); }
+});
+Hooks.on("canvasReady", () => setTimeout(() => { if (estResponsable()) for (const t of canvas.tokens.placeables) if (estVehicule(t.document)) recalculerOccupants(t.document); }, 2500));
