@@ -5422,6 +5422,8 @@ Hooks.once("ready", () => game.socket.on(CANAL, (msg) => { if (["serrureOuvrir",
 
 /* --- Monter : refusé si le véhicule est fermé (le MJ surveille les montées), panneau au joueur --- */
 const _teOccupantsVus = new Map();   // véhicule → passagers déjà vus (côté MJ)
+const _teDernierDeplaceur = new Map(); // pion → utilisateur qui l'a déplacé en dernier
+Hooks.on("updateToken", (td, ch, opts, userId) => { if ("x" in ch || "y" in ch) _teDernierDeplaceur.set(td.id, userId); });
 Hooks.on("updateToken", async (td, ch) => {
   try {
     if (!estResponsable() || !estVehicule(td) || !ch.flags?.Rideable) return;
@@ -5435,8 +5437,10 @@ Hooks.on("updateToken", async (td, ch) => {
       const rider = td.parent.tokens.get(id); if (!rider) continue;
       const joueurs = joueursDuPion(rider); if (!joueurs.length) continue;   // PNJ du MJ : libre
       await game.Rideable?.UnMount?.([rider]);
-      for (const u of joueurs) game.socket.emit(CANAL, { type: "serrureRefus", userId: u.id, vehicule: td.uuid, rider: rider.uuid, nom: td.name });
-      if (joueurs.some(u => u.id === game.user.id)) proposerOuverture({ vehicule: td.uuid, rider: rider.uuid, nom: td.name });
+      const auteur = game.users.get(_teDernierDeplaceur.get(rider.id));
+      const m = { vehicule: td.uuid, rider: rider.uuid, nom: td.name };
+      if (auteur?.isGM) { if (auteur.id === game.user.id) proposerOuverture(m); else game.socket.emit(CANAL, { type: "serrureRefus", userId: auteur.id, ...m }); }
+      else for (const u of joueurs) game.socket.emit(CANAL, { type: "serrureRefus", userId: u.id, ...m });
     }
   } catch (e) { console.warn("Torg-MJ | serrure", e); }
 });
@@ -5449,19 +5453,28 @@ async function proposerOuverture(msg) {
   const rider = await fromUuid(msg.rider), actor = rider?.actor ?? game.user.character; if (!actor) return;
   const choix = await D.wait({ window: { title: `${msg.nom} : verrouillé`, icon: "fa-solid fa-lock" },
     content: `<p>🔒 <b>Le véhicule est verrouillé.</b></p><p>Pour entrer, tu dois effectuer un jet de <b>Crochetage</b>, ou <b>forcer la portière</b> (Force). Le MJ décide du résultat.</p>`,
-    buttons: [{ action: "lockpicking", label: "Jet de Crochetage", icon: "fa-solid fa-key" }, { action: "force", label: "Forcer (Force)", icon: "fa-solid fa-hand-fist" }, { action: "non", label: "Renoncer", default: true }],
+    buttons: [{ action: "lockpicking", label: "Jet de Crochetage", icon: "fa-solid fa-key" }, { action: "force", label: "Forcer (Force)", icon: "fa-solid fa-hand-fist" },
+      ...(game.user.isGM ? [{ action: "mj", label: "Ouvrir sans jet (MJ)", icon: "fa-solid fa-lock-open" }] : []), { action: "non", label: "Renoncer", default: true }],
     rejectClose: false }).catch(() => null);
   if (!choix || choix === "non") return;
+  const vd = await fromUuid(msg.vehicule);
+  if (choix === "mj") { await majSerrure(vd, { verrouille: false }, `🔓 <b>${vd.name}</b> est ouvert.`); return remonter(rider, vd); }
   const ok = await tenterJet(actor, choix);
   if (ok === null) return;
+  if (game.user.isGM) {   // le MJ joue pour le personnage : le jet décide
+    if (ok) { await majSerrure(vd, { verrouille: false }, `🔓 <b>${vd.name}</b> est ouvert.`); return remonter(rider, vd); }
+    return ChatMessage.create({ content: `<p>🔒 <b>${vd.name}</b> résiste.</p>` });
+  }
   demanderAuMJSerrure("serrureTentative", { vehicule: msg.vehicule, mode: choix, reussi: ok, quoi: "ouvrir" });
   ui.notifications.info("Jet envoyé : le MJ décide si le véhicule s'ouvre.");
 }
 
-/* --- Démarrer : un véhicule éteint ne bouge pas quand un joueur le déplace (ou déplace son conducteur) --- */
+async function remonter(rider, vd) { try { if (rider && vd) await game.Rideable?.Mount?.([rider], vd); } catch (e) { console.warn("Torg-MJ | remonter", e); } }
+
+/* --- Démarrer : un véhicule éteint ne bouge pas (joueurs comme MJ) ; le MJ a en plus « Démarrer sans jet » --- */
 Hooks.on("preMoveToken", (td, movement) => {
   try {
-    if (game.user.isGM || !canvas.ready) return;
+    if (!canvas.ready || td._teLibre || td._tePercuEnCours) return;
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) vd = v.document; }
     if (!vd || serrureDe(vd).demarre) return;
@@ -5477,13 +5490,21 @@ async function proposerDemarrage(vd, actor) {
     const choix = await D.wait({ window: { title: `${vd.name} : moteur éteint`, icon: "fa-solid fa-power-off" },
       content: s.cles ? `<p>⚡ <b>Le moteur est éteint.</b> Les clés sont là : tu peux démarrer.</p>`
         : `<p>⚡ <b>Le moteur est éteint et tu n'as pas les clés.</b></p><p>Tu ne peux pas le démarrer facilement : fais un jet de <b>Science</b> ou de <b>Crochetage</b> pour trafiquer le contact. Le MJ décide du résultat.</p>`,
-      buttons: s.cles ? [{ action: "cles", label: "Démarrer", icon: "fa-solid fa-key", default: true }, { action: "non", label: "Pas maintenant" }]
-        : [{ action: "science", label: "Jet de Science", icon: "fa-solid fa-microchip" }, { action: "lockpicking", label: "Jet de Crochetage", icon: "fa-solid fa-screwdriver" }, { action: "non", label: "Renoncer", default: true }],
+      buttons: [...(s.cles ? [{ action: "cles", label: "Démarrer", icon: "fa-solid fa-key", default: true }]
+        : [{ action: "science", label: "Jet de Science", icon: "fa-solid fa-microchip" }, { action: "lockpicking", label: "Jet de Crochetage", icon: "fa-solid fa-screwdriver" }]),
+        ...(game.user.isGM && !s.cles ? [{ action: "mj", label: "Démarrer sans jet (MJ)", icon: "fa-solid fa-power-off" }] : []),
+        { action: "non", label: s.cles ? "Pas maintenant" : "Renoncer", default: !s.cles }],
       rejectClose: false }).catch(() => null);
     if (!choix || choix === "non") return;
-    if (choix === "cles") return demanderAuMJSerrure("serrureDemarrer", { vehicule: vd.uuid });
-    const ok = await tenterJet(actor, choix);
+    if (choix === "cles" || choix === "mj") return demanderAuMJSerrure("serrureDemarrer", { vehicule: vd.uuid, sansCles: choix === "mj" });
+    const pilote = actor?.type === "vehicle" ? (RIDE_API()?.RiderTokens?.(vd)?.[0]?.actor ?? game.user.character) : actor;
+    if (!pilote) return ui.notifications.warn("Personne au volant pour faire le jet.");
+    const ok = await tenterJet(pilote, choix);
     if (ok === null) return;
+    if (game.user.isGM) {
+      if (ok) return majSerrure(vd, { demarre: true }, `⚡ <b>${vd.name}</b> démarre sans les clés.`);
+      return ChatMessage.create({ content: `<p>⚡ <b>${vd.name}</b> tousse et cale.</p>` });
+    }
     demanderAuMJSerrure("serrureTentative", { vehicule: vd.uuid, mode: choix, reussi: ok, quoi: "demarrer" });
     ui.notifications.info("Jet envoyé : le MJ décide si le moteur démarre.");
   } finally { _teDemarrageOuvert = false; }
