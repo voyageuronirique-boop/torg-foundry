@@ -422,3 +422,4 @@ li.card .te-poser:hover i { color: #000; }
 /* Écran plus immersif */
 body.te-sans-outils #scene-controls { display: none !important; }
 #hotbar { transform: scale(var(--te-macros, 1)); transform-origin: bottom center; }
+body.te-sans-scenes #scene-navigation { display: none !important; }

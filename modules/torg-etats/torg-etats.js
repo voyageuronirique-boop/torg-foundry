@@ -5148,6 +5148,11 @@ Hooks.once("init", () => {
     hint: "Les joueurs n'en ont pas besoin pour jouer (déplacer, cibler, ouvrir la fiche marchent sans). Le MJ la garde.",
     scope: "world", config: true, type: Boolean, default: true, onChange: appliquerImmersion
   });
+  game.settings.register(MOD, "scenesJoueurs", {
+    name: "Masquer aux joueurs la barre des scènes (en haut à gauche)",
+    hint: "Les joueurs voient la scène que le MJ active ; la liste des scènes leur est inutile et chevauche leurs boutons.",
+    scope: "world", config: true, type: Boolean, default: true, onChange: appliquerImmersion
+  });
   game.settings.register(MOD, "tailleMacros", {
     name: "Taille de la barre de macros (%)", hint: "Réglage propre à chaque joueur.",
     scope: "client", config: true, type: Number, default: 100, range: { min: 60, max: 100, step: 5 }, onChange: appliquerImmersion
@@ -5156,6 +5161,7 @@ Hooks.once("init", () => {
 function appliquerImmersion() {
   try {
     document.body.classList.toggle("te-sans-outils", !game.user.isGM && game.settings.get(MOD, "outilsJoueurs"));
+    document.body.classList.toggle("te-sans-scenes", !game.user.isGM && game.settings.get(MOD, "scenesJoueurs"));
     document.body.style.setProperty("--te-macros", String((Number(game.settings.get(MOD, "tailleMacros")) || 100) / 100));
   } catch (e) {}
 }
