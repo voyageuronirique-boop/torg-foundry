@@ -5549,14 +5549,20 @@ async function recalculerOccupants(vd) {
   const voulus = new Set();
   if (chauffeur && joueursDuPion(chauffeur).length) for (const r of riders) for (const u of joueursDuPion(r)) voulus.add(u.id);
   const avant = new Set(vd.actor.getFlag?.(MOD, "proprioAuto") ?? []);
-  const OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER, DEL = globalThis._del ?? null;
-  const maj = {};
-  for (const id of voulus) if (!avant.has(id) && vd.actor.ownership?.[id] !== OWNER) maj[`ownership.${id}`] = OWNER;
-  for (const id of avant) if (!voulus.has(id)) { if (DEL) maj[`ownership.${id}`] = DEL; else maj[`ownership.-=${id}`] = null; }
-  const garder = [...voulus].filter(id => avant.has(id) || maj[`ownership.${id}`] === OWNER);
-  if (!Object.keys(maj).length && garder.length === avant.size) return;
-  maj[`flags.${MOD}.proprioAuto`] = garder;
-  try { await vd.actor.update(maj); } catch (e) { console.warn("Torg-MJ | propriétaires du véhicule", e); }
+  const OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+  // on réécrit la table des droits en entier (un pion non lié n'accepte pas les modifications clé par clé)
+  const own = { default: 0, ...foundry.utils.deepClone(vd.actor.ownership ?? {}) };
+  let change = false;
+  const ajoutes = new Set();
+  for (const id of voulus) { if (avant.has(id)) { ajoutes.add(id); continue; } if (own[id] !== OWNER) { own[id] = OWNER; ajoutes.add(id); change = true; } }
+  for (const id of avant) if (!voulus.has(id) && id in own) { delete own[id]; change = true; }
+  const garder = [...ajoutes];
+  const flagChange = garder.length !== avant.size || garder.some(id => !avant.has(id));
+  if (!change && !flagChange) return;
+  try {
+    if (change) await vd.actor.update({ ownership: own }, { recursive: false, diff: false });
+    if (flagChange) await vd.actor.setFlag(MOD, "proprioAuto", garder);
+  } catch (e) { console.warn("Torg-MJ | propriétaires du véhicule", e); }
 }
 Hooks.on("updateToken", (td, ch) => {
   if (!estResponsable() || !ch.flags?.Rideable) return;
