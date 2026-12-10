@@ -5036,15 +5036,13 @@ async function executerEmprunt(user, a) {
 }
 async function executerRendre(a, motif = "") {
   const e = empruntDe(a); if (!e) return;
-  // suppression d'une clé : opérateur _del depuis Foundry v14 (l'ancienne écriture « -= » ne fait plus rien), sinon « -= »
-  const DEL = globalThis._del ?? foundry.data?.operators?.ForcedDeletion?.create?.() ?? null;
-  const suppr = (chemin) => { if (DEL) maj[chemin] = DEL; else { const i = chemin.lastIndexOf("."); maj[`${chemin.slice(0, i)}.-=${chemin.slice(i + 1)}`] = null; } };
-  const maj = {};
-  suppr(`flags.${MOD}.emprunt`);
-  if (e.avant === null || e.avant === undefined) suppr(`ownership.${e.userId}`); else maj[`ownership.${e.userId}`] = e.avant;
-  await a.update(maj);
+  // la table des droits est réécrite en entier (Foundry v14 refuse la suppression clé par clé)
+  const own = { default: 0, ...foundry.utils.deepClone(a.ownership ?? {}) };
+  if (e.avant === null || e.avant === undefined) delete own[e.userId]; else own[e.userId] = e.avant;
+  await a.update({ ownership: own }, { recursive: false, diff: false });
+  await a.unsetFlag(MOD, "emprunt");
   ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === e.userId).map(u => u.id),
-    content: `<p>🎭 <b>${a.name}</b> est rendu à son joueur${motif ? ` (${motif})` : ""}.</p>` });
+    content: `<p>🎭 <b>${a.name}</b> est rendu${motif ? ` (${motif})` : ""} : ${e.nom} ne le joue plus.</p>` });
 }
 function demanderEmprunt(type, actorId) {
   if (game.user.isGM) { const a = game.actors.get(actorId); return type === "emprunter" ? executerEmprunt(game.user, a) : executerRendre(a); }
@@ -5591,3 +5589,23 @@ Hooks.on("updateToken", (td, ch) => {
   else { const v = porteurDe(td.object); if (estVehicule(v?.document)) setTimeout(() => recalculerOccupants(v.document), 300); }
 });
 Hooks.on("canvasReady", () => setTimeout(() => { if (estResponsable()) for (const t of canvas.tokens.placeables) if (estVehicule(t.document)) recalculerOccupants(t.document); }, 2500));
+
+
+/* ===== 66. MJ : libérer un personnage pris par quelqu'un (même si ce joueur est là) ===== */
+function optionLiberer(trouver) {
+  return { name: "Libérer ce personnage (fin du prêt)", icon: '<i class="fa-solid fa-unlock"></i>',
+    condition: (li) => game.user.isGM && !!empruntDe(trouver(li)),
+    callback: async (li) => { const a = trouver(li); if (!a) return;
+      const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Libérer ce personnage ?" },
+        content: `<p><b>${a.name}</b> est joué par <b>${empruntDe(a).nom}</b>. Le libérer ? Il n'est pas supprimé : il redevient disponible.</p>`,
+        yes: { label: "Libérer", icon: "fa-solid fa-unlock" }, no: { label: "Annuler", default: true } });
+      if (ok) executerRendre(a, "libéré par le MJ"); } };
+}
+Hooks.on("getActorContextOptions", (_app, options) => options.push(optionLiberer((li) => game.actors.get(idDe(li)))));
+Hooks.on("getActorDirectoryEntryContext", (_app, options) => options.push(optionLiberer((li) => game.actors.get(idDe(li)))));
+const acteurCombattant = (li) => { const el = li?.[0] ?? li; const c = game.combat?.combatants.get(el?.dataset?.combatantId); return c ? game.actors.get(c.actorId) : null; };
+Hooks.on("getCombatantContextOptions", (_app, options) => options.push(optionLiberer(acteurCombattant)));
+Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
+  const a = app.document; if (!game.user.isGM || !(a instanceof Actor) || !empruntDe(a) || !Array.isArray(controls) || controls.some(c => c.action === "teLiberer")) return;
+  controls.push({ action: "teLiberer", icon: "fa-solid fa-unlock", label: `Libérer (joué par ${empruntDe(a).nom})`, onClick: () => executerRendre(a, "libéré par le MJ") });
+});
