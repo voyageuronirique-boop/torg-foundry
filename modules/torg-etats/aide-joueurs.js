@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 5;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 6;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -162,7 +162,8 @@ export const PAGES_AIDE = [
   <li><b>Contradiction</b> : utiliser un objet ou un pouvoir au-dessus des axiomes du lieu ou de ta réalité. Le jet le dit tout seul.
     <ul><li><b>Cas 1</b> (au-dessus d'un seul des deux) : déconnecté sur un <b>1</b>.</li>
         <li><b>Cas 4</b> (au-dessus des deux) : déconnecté sur <b>1 à 4</b>.</li></ul></li>
-  <li><b>Déferlement</b> (Ligne de Conflit) : un simple d20 pour tous ceux qui sont concernés, avec le cas le plus défavorable.</li>
+  <li><b>Objet sans jet</b> (armure, implant qui réduit le Choc…) : bouton <i class="fa-solid fa-bolt"></i> à côté de l'objet sur ta fiche. Il est orange quand l'objet peut provoquer une Contradiction ici.</li>
+  <li><b>Déferlement</b> (Ligne de Conflit) : un simple d20 pour tous ceux qui sont concernés, avec le cas le plus défavorable. Sur ta fiche, menu en haut à droite → <b>Contradictions et Déferlement</b>.</li>
   <li><b>Déconnecté</b> : plus de Possibilités (ni d'annulation de dommages, ni de cartes Héros ou Drame), et ce qui contredit le lieu ne marche plus.</li>
   <li><b>Se reconnecter</b> : au début de ton tour, test de <b>Réalité</b> gratuit : sans malus en zone Mixte, −4 en zone Dominante, −8 en zone Pure. Un échec critique : se transformer, ou perdre un rang de Réalité.</li>
 </ul>

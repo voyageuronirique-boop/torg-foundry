@@ -5864,3 +5864,108 @@ Hooks.on("preMoveToken", (td) => {
     return false;
   } catch (e) {}
 });
+
+
+/* ===== 68. Test de contradiction à la demande (Règles p.178-179) =====
+   Le système Torg fait déjà le test quand on lance un jet AVEC l'objet (attaque, compétence liée).
+   Ce bouton sert pour tout le reste : armure ou implant qui agit sans jet (ex. réduction de Choc),
+   objet utilisé « à la main », ou Déferlement sur la Ligne de Conflit. Le cas (1 ou 4) est celui que
+   calcule le système (axiomes de l'objet contre ceux du personnage et de la zone de la scène active). */
+const TYPES_CONTRA = new Set(["armor", "shield", "gear", "implant", "firearm", "meleeweapon", "missileweapon", "heavyweapon",
+  "eternityshard", "enhancement", "vehicleAddOn", "perk", "spell", "miracle", "psionicpower", "customAttack", "ammunition"]);
+const casContra = (it) => { try { return String(it?.contradictionCase ?? ""); } catch (e) { return ""; } };
+const objetsContra = (a) => a.items.filter(i => TYPES_CONTRA.has(i.type) && !i.isDropped);
+
+async function demanderCas(titre, texte) {
+  return foundry.applications.api.DialogV2.wait({
+    window: { title: titre, icon: "fa-solid fa-bolt" },
+    content: `<p>${texte}</p><p>Quel cas s'applique ? (Règles p.178)</p>
+      <ul><li><b>Cas 1</b> : l'objet dépasse l'axiome du personnage <i>ou</i> celui de la zone → déconnecté sur un 1.</li>
+          <li><b>Cas 4</b> : il dépasse les <i>deux</i> → déconnecté sur 1 à 4.</li></ul>`,
+    buttons: [{ action: "1", label: "Cas 1" }, { action: "4", label: "Cas 4" }, { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
+    rejectClose: false
+  });
+}
+
+async function testContradiction(actor, item = null, casImpose = null, titre = null) {
+  try {
+    if (!actor?.isOwner) return ui.notifications.warn("Ce personnage n'est pas le tien.");
+    if (actor.isDisconnected) return ui.notifications.info(`${actor.name} est déjà Déconnecté : il ne peut plus provoquer de Contradiction.`);
+    let cas = casImpose ?? casContra(item);
+    if (!cas) {
+      const scene = game.scenes.active;
+      const sansCosm = !scene?.torg || scene.torg.cosm === "none";
+      const r = await demanderCas(`Contradiction : ${item?.name ?? actor.name}`,
+        sansCosm ? "La réalité de la scène active n'est pas réglée (configuration de la scène, onglet Torg) : le système ne peut pas calculer le cas tout seul."
+                 : `Le système ne voit pas de contradiction pour <b>${item?.name ?? `l'équipement de ${actor.name}`}</b> (ses axiomes ne dépassent ni ceux du personnage ni ceux de la zone, ou ils ne sont pas remplis sur l'objet).`);
+      if (!r || r === "non") return;
+      cas = r;
+    }
+    const seuil = cas === "4" ? 4 : 1;
+    const roll = await new Roll("1d20").evaluate();
+    const deco = roll.total <= seuil;
+    const quoi = titre ?? (item ? `utilise <b>${item.name}</b>` : "test de Contradiction");
+    await roll.toMessage({
+      speaker: ChatMessage.getSpeaker({ actor }),
+      flavor: `<div class="te-contra"><h3><i class="fa-solid fa-bolt"></i> Test de Contradiction — Cas ${cas}</h3>
+        <p>${actor.name} ${quoi}. Déconnecté sur ${seuil === 1 ? "un 1" : "1 à 4"}.</p>
+        <p class="te-contra-res ${deco ? "deco" : "ok"}">${deco ? `⚡ <b>${roll.total}</b> : la réalité réagit, ${actor.name} est <b>Déconnecté</b> !` : `<b>${roll.total}</b> : la réalité ne réagit pas.`}</p></div>`
+    });
+    if (deco) await actor.toggleStatusEffect("disconnected", { active: true });
+  } catch (e) { console.warn("Torg-MJ | test de contradiction", e); ui.notifications.error("Test de contradiction impossible (voir la console F12)."); }
+}
+
+/* Déferlement : un seul d20, avec le pire cas parmi tout ce que le personnage porte (Règles p.179) */
+async function deferlement(actor) {
+  const cas = objetsContra(actor).map(casContra);
+  const pire = cas.includes("4") ? "4" : cas.includes("1") ? "1" : null;
+  return testContradiction(actor, null, pire, "subit un <b>Déferlement</b> (pire cas de son équipement)");
+}
+
+/* Fenêtre récapitulative : tout l'équipement, son cas, un bouton par objet, et le Déferlement */
+function fenetreContradictions(actor) {
+  const objs = objetsContra(actor);
+  const ligne = (i) => { const c = casContra(i); return `<tr><td><img src="${i.img}" width="22" height="22" style="vertical-align:middle;border:0"> ${i.name}</td>
+    <td style="text-align:center">${c ? `<b style="color:#e8a33a">Cas ${c}</b>` : `<span style="opacity:.5">—</span>`}</td>
+    <td><button type="button" data-te-contra="${i.id}"><i class="fa-solid fa-bolt"></i> Tester</button></td></tr>`; };
+  const tri = [...objs].sort((a, b) => (casContra(b) || "0").localeCompare(casContra(a) || "0"));
+  const d = new foundry.applications.api.DialogV2({
+    window: { title: `Contradictions — ${actor.name}`, icon: "fa-solid fa-bolt" },
+    position: { width: 520 },
+    content: `<p style="margin-top:0">Cas calculé par le système d'après la réalité de la scène active. <i>—</i> : pas de contradiction détectée.</p>
+      <table class="te-contra-table"><tbody>${tri.map(ligne).join("") || "<tr><td>Aucun équipement.</td></tr>"}</tbody></table>`,
+    buttons: [{ action: "deferlement", label: "Déferlement (un seul jet, pire cas)", icon: "fa-solid fa-tornado", callback: () => deferlement(actor) },
+              { action: "fermer", label: "Fermer", default: true }]
+  });
+  d.render({ force: true }).then(() => {
+    d.element?.querySelectorAll("[data-te-contra]").forEach(b => b.addEventListener("click", (ev) => {
+      ev.preventDefault(); testContradiction(actor, actor.items.get(b.dataset.teContra));
+    }));
+  });
+}
+
+/* Bouton éclair à côté de chaque équipement sur la fiche */
+Hooks.on("renderActorSheetV2", (app, html) => {
+  try {
+    const actor = app.document; if (!(actor instanceof Actor) || !actor.isOwner || actor.type === "vehicle") return;
+    const racine = html instanceof HTMLElement ? html : html?.[0]; if (!racine) return;
+    for (const li of racine.querySelectorAll("li.item[data-item-id]")) {
+      if (li.querySelector(".te-contra-btn")) continue;
+      const it = actor.items.get(li.dataset.itemId); if (!it || !TYPES_CONTRA.has(it.type)) continue;
+      const c = casContra(it);
+      const b = document.createElement("a");
+      b.className = "item-control te-contra-btn" + (c ? " te-contra-actif" : "");
+      b.dataset.tooltip = c ? `Test de contradiction (Cas ${c} : déconnecté sur ${c === "4" ? "1 à 4" : "1"})` : "Test de contradiction";
+      b.innerHTML = `<i class="fa-solid fa-bolt"></i>`;
+      b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); testContradiction(actor, it); });
+      const ctl = li.querySelector(".item-controls");
+      if (ctl) ctl.prepend(b); else li.querySelector(".item-row, .flexrow")?.append(b);
+    }
+  } catch (e) { console.warn("Torg-MJ | boutons de contradiction", e); }
+});
+/* … et un bouton en haut de la fiche (menu de l'en-tête) pour la vue d'ensemble et le Déferlement */
+Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
+  const a = app.document; if (!(a instanceof Actor) || !a.isOwner || a.type === "vehicle" || !Array.isArray(controls) || controls.some(c => c.action === "teContra")) return;
+  controls.push({ action: "teContra", icon: "fa-solid fa-bolt", label: "Contradictions et Déferlement", onClick: () => fenetreContradictions(a) });
+});
+globalThis.TorgContradiction = { tester: testContradiction, deferlement, fenetre: fenetreContradictions };

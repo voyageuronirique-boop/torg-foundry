@@ -437,3 +437,13 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 #te-table-bonus td.te-actif { background: #e8c66a; font-weight: bold; outline: 2px solid #b0322a; }
 #te-table-bonus .te-tb-pied { padding: 2px 8px 5px; font-size: 11px; }
 #te-table-bonus .te-tb-jet { font-weight: bold; color: #b0322a; }
+
+/* 68. Contradictions */
+.te-contra-btn { opacity: .35; }
+.te-contra-btn:hover { opacity: 1; }
+.te-contra-btn.te-contra-actif { opacity: 1; color: #e8a33a; }
+.te-contra h3 { margin: 0 0 4px; }
+.te-contra-res.deco { color: #c0392b; font-size: 1.1em; }
+.te-contra-res.ok { color: #2e7d32; }
+.te-contra-table { width: 100%; }
+.te-contra-table td { padding: 3px 4px; }
