@@ -2364,6 +2364,15 @@ async function imageTournee(src, angle) {
   await FP.upload("data", dossier, new File([blob], nom, { type: "image/webp" }), {}, { notify: false });
   return `${dossier}/${nom}`;
 }
+const _teDimsImg = new Map();
+async function dimsImage(src) {
+  if (!src) return null;
+  if (_teDimsImg.has(src)) return _teDimsImg.get(src);
+  const img = new Image(); img.src = src; await img.decode();
+  const d = { w: img.naturalWidth, h: img.naturalHeight };
+  _teDimsImg.set(src, d);
+  return d;
+}
 /* Oriente un jeton rectangulaire : angle A (0/90/180/270) appliqué à l'image d'origine, rotation du jeton remise à 0,
    largeur/hauteur échangées selon l'angle. Les images de véhicules regardent vers le haut. */
 async function orienter(td, angle) {
@@ -2380,6 +2389,18 @@ async function orienter(td, angle) {
     if (imgPortrait === tokPortrait) { f.w0 = td.width; f.h0 = td.height; }
   }
   if (f.w0 == null) { const swap = (f.angle ?? 0) % 180 !== 0; f.w0 = swap ? td.height : td.width; f.h0 = swap ? td.width : td.height; }
+  // Le gabarit de base suit TOUJOURS le sens de l'image d'origine : image en longueur → gabarit en longueur.
+  // (Si le gabarit mémorisé était couché alors que l'image est debout, chaque quart de tour donnait une voiture écrasée.)
+  try {
+    const dim = await dimsImage(f.src);
+    if (dim && dim.w !== dim.h && f.w0 !== f.h0) {
+      const [court, long] = [Math.min(f.w0, f.h0), Math.max(f.w0, f.h0)];
+      const portrait = dim.h > dim.w;
+      const w0 = portrait ? court : long, h0 = portrait ? long : court;
+      if (w0 !== f.w0) console.log(`Torg-MJ | ${td.name} : gabarit de base remis dans le sens de l'image (${f.w0}×${f.h0} → ${w0}×${h0})`);
+      f.w0 = w0; f.h0 = h0;
+    }
+  } catch (e) {}
   angle = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
   const src = await imageTournee(f.src, angle);
   const g = td.parent.grid.size;
@@ -5022,7 +5043,16 @@ function verifierOrient(td) {
   clearTimeout(_teVerifOrient.get(td.id));
   _teVerifOrient.set(td.id, setTimeout(async () => {
     if (td.object?.animationContexts?.size) return verifierOrient(td);
-    const pb = orientIncoherente(td); if (!pb) return;
+    let pb = orientIncoherente(td);
+    if (!pb) {
+      // gabarit de base couché alors que l'image d'origine est debout (ou l'inverse) : à remettre d'aplomb aussi
+      const f = td.getFlag(MOD, "orient");
+      try {
+        const dim = f?.src && f.w0 != null && f.w0 !== f.h0 ? await dimsImage(f.src) : null;
+        if (dim && dim.w !== dim.h && (dim.h > dim.w) !== (f.h0 > f.w0)) pb = { imageOk: true, w: td.width, h: td.height, wA: "?", hA: "? (gabarit de base à l'envers de l'image)" };
+      } catch (e) {}
+    }
+    if (!pb) return;
     console.warn(`Torg-MJ | orientation désynchronisée, correction : ${td.name} — image ${pb.imageOk ? "ok" : "fausse"}, taille ${pb.w}×${pb.h} au lieu de ${pb.wA}×${pb.hA}. Dernier changement de taille : ${td._teDerniereTaille ?? "inconnu"}`);
     try { await orienter(td, td.getFlag(MOD, "orient").angle ?? 0); } catch (e) { console.warn("Torg-MJ | correction orientation", e); }
   }, 900));
