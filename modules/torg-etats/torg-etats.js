@@ -2553,8 +2553,9 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
               for (let i = pts.length - 1; i > 0 && cap === undefined; i--) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
               const libre = game.user.isGM || !(estVehicule(vd) && (!serrureDe(vd).demarre || estDetruit(vd.actor)));
               if (cap !== undefined && libre) {
-                const voulu = (((cap - avantDe(vd)) % 360) + 360) % 360;
+                let voulu = (((cap - avantDe(vd)) % 360) + 360) % 360;
                 const actuel = (((vd.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
+                if (marcheArriere(vd, voulu, actuel)) voulu = actuel;
                 if (voulu !== actuel || !vd.getFlag(MOD, "orient")) await orienter(vd, voulu);
               }
               const snap = (x) => Math.round(x / (g / 2)) * (g / 2);
@@ -2584,8 +2585,9 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
     let cap;
     for (let i = pts.length - 1; i > 0 && cap === undefined; i--) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
     if (cap === undefined) return;
-    const voulu = (((cap - avantDe(td)) % 360) + 360) % 360;
+    let voulu = (((cap - avantDe(td)) % 360) + 360) % 360;
     const actuel = (((td.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
+    if (marcheArriere(td, voulu, actuel)) voulu = actuel;          // au pas, il recule sans faire demi-tour
     if (voulu === actuel && td.getFlag(MOD, "orient")) return;   // déjà dans le bon sens : on roule tel quel
     // centres des étapes (indépendants de la taille), pour relancer le trajet après le quart de tour
     const g = td.parent.grid.size;
@@ -6638,10 +6640,16 @@ const GAB_PORTEE = { lente: 1, croisiere: 1, rapide: 1, max: 1 };            // 
 /* Portée en cases : au pas = comme un pion (8 cases, dans tous les sens) ; ensuite proportionnelle aux km/h
    (0,5 case par km/h par défaut), plafonnée (80 cases par défaut). Réglages du monde.
    Exemple : Ford Taurus 160 km/h → Lente 20, Croisière 40, Rapide 60, Maximale 80 cases. */
-const PAS_CASES = 8, GAB_PLANCHER = { lente: 10, croisiere: 12, rapide: 14, max: 16 };
+/* Au pas : éventail vert devant ET derrière (marche arrière), pas de pas de côté ; 6 cases (4 pour un gros véhicule) */
+const pasCases = (td) => classeVehicule(td).k === "gros" ? 4 : 6;
+function marcheArriere(td, voulu, actuel) {
+  if (!estVehicule(td) || estMonture(td) || allureDe(td) !== "pas") return false;
+  return Math.abs((((voulu - actuel) % 360) + 540) % 360 - 180) >= 135;
+}
+const PAS_CASES = 6, GAB_PLANCHER = { lente: 10, croisiere: 12, rapide: 14, max: 16 };
 const GAB_MIN_PART = { lente: 0, croisiere: 0.4, rapide: 0.55, max: 0.65 };   // distance minimum (sinon freinage d'urgence)
 function porteeDe(td, a = allureDe(td)) {
-  if (a === "pas") return PAS_CASES;
+  if (a === "pas") return pasCases(td);
   if (!GAB_PORTEE[a]) return 0;
   let cap = 80, taux = 0.5;
   try { cap = game.settings.get(MOD, "gabaritCases"); taux = game.settings.get(MOD, "gabaritTaux"); } catch (e) {}
@@ -6696,11 +6704,15 @@ function dessinerGabarit(tok) {
     const cont = new PIXI.Container(); cont.eventMode = "none"; cont._cle = cle;
     const gr = new PIXI.Graphics(); gr.eventMode = "none"; cont.addChild(gr);
     if (a === "pas") {
-      const gp = new PIXI.Graphics(); cont.addChild(gp); const r = (PAS_CASES + 0.5) * g;
-      if (V8()) gp.circle(cx, cy, r).fill({ color: 0x3ddc84, alpha: 0.1 }).stroke({ width: 3, color: 0x3ddc84, alpha: 0.8 });
-      else { gp.lineStyle(3, 0x3ddc84, 0.8); gp.beginFill(0x3ddc84, 0.1); gp.drawCircle(cx, cy, r); gp.endFill(); }
-      const t = new PIXI.Text(`Au pas : ${PAS_CASES} cases, dans tous les sens`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
-      t.anchor?.set?.(0.5, 0.5); t.position.set(cx, cy - r - g * 0.2); cont.addChild(t);
+      const gp = new PIXI.Graphics(); cont.addChild(gp); const n = pasCases(td), { f, l } = vecteursCap(cap);
+      const P = (k, j) => [cx + f.x * k * g + l.x * j * g, cy + f.y * k * g + l.y * j * g];
+      for (const sg of [1, -1]) {
+        const pts = [...P(0, -0.5), ...P(sg * (n + 0.5), -(n + 1)), ...P(sg * (n + 0.5), n + 1), ...P(0, 0.5)];
+        if (V8()) gp.poly(pts).fill({ color: 0x3ddc84, alpha: 0.18 }).stroke({ width: 2, color: 0x3ddc84, alpha: 0.8 });
+        else { gp.lineStyle(2, 0x3ddc84, 0.8); gp.beginFill(0x3ddc84, 0.18); gp.drawPolygon(pts); gp.endFill(); }
+      }
+      const t = new PIXI.Text(`Au pas : ${n} cases, en avant ou en arrière`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
+      t.anchor?.set?.(0.5, 0.5); const q = P(n + 1, 0); t.position.set(q[0], q[1]); cont.addChild(t);
     } else remplirGabarit(cont, td, cx, cy, cap, a);
     canvas.controls.addChild(cont); _teGab.set(td.id, cont);
   } catch (e) { console.warn("Torg-MJ | gabarit", e); }
@@ -6773,8 +6785,16 @@ function planTrajetJoueur(td, movement) {
   if (allureDe(td) === "pas" && !game.user.isGM) {
     const g = td.parent.grid.size, w = [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x))];
     if (w.length < 2 && movement.destination) w.push(movement.destination);
-    let lg = 0; for (let i = 1; i < w.length; i++) lg += Math.max(Math.abs(w[i].x - w[i - 1].x), Math.abs(w[i].y - w[i - 1].y)) / g;
-    if (lg > PAS_CASES + 0.5) { ui.notifications.warn(`${td.name} est au pas : ${PAS_CASES} cases maximum par tour (trajet de ${Math.round(lg)}).`); return false; }
+    let lg = 0, cap = _teCapAvant.get(td.id)?.cap ?? capVehicule(td);
+    for (let i = 1; i < w.length; i++) {
+      const dx = (w[i].x - w[i - 1].x) / g, dy = (w[i].y - w[i - 1].y) / g;
+      lg += Math.max(Math.abs(dx), Math.abs(dy));
+      const { f, l } = vecteursCap(cap), fwd = dx * f.x + dy * f.y, lat = dx * l.x + dy * l.y;
+      if (Math.abs(lat) > Math.abs(fwd) + 0.51) { ui.notifications.warn(`${td.name} est au pas : il avance ou recule (en biais s'il veut), mais pas de côté.`); return false; }
+      const c = capDepuis(w[i - 1].x, w[i - 1].y, w[i].x, w[i].y);
+      if (c != null) cap = fwd >= 0 ? c : (c + 180) % 360;
+    }
+    if (lg > pasCases(td) + 0.5) { ui.notifications.warn(`${td.name} est au pas : ${pasCases(td)} cases maximum par tour (trajet de ${Math.round(lg)}).`); return false; }
     return;
   }
   if (game.user.isGM) return;                    // le MJ déplace toujours librement (pour faire tester, il passe par « Planifier le trajet »)
