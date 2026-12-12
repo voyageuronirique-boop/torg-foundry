@@ -6621,16 +6621,18 @@ Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {
    Le MJ déplace toujours librement ; le contrôle ne vise que les déplacements faits par les joueurs. */
 // « Au pas » : aucun gabarit, il se déplace comme un pion (dans tous les sens). Le gabarit commence à la vitesse 2.
 const GAB_PORTEE = { lente: 1, croisiere: 1, rapide: 1, max: 1 };            // allures qui ont un gabarit
-/* Portée en cases : proportionnelle aux km/h de l'allure, ramenée à l'échelle du jeu de rôle.
-   Réglages du monde : « portée max. » (50 cases par défaut) atteinte à « vitesse de référence » (300 km/h).
-   Exemple : Ford Taurus 160 km/h → Lente 7, Croisière 13, Rapide 20, Maximale 27 cases. */
+/* Portée en cases : au pas = comme un pion (8 cases, dans tous les sens) ; ensuite proportionnelle aux km/h
+   (0,5 case par km/h par défaut), plafonnée (80 cases par défaut). Réglages du monde.
+   Exemple : Ford Taurus 160 km/h → Lente 20, Croisière 40, Rapide 60, Maximale 80 cases. */
+const PAS_CASES = 8, GAB_PLANCHER = { lente: 10, croisiere: 12, rapide: 14, max: 16 };
 const GAB_MIN_PART = { lente: 0, croisiere: 0.4, rapide: 0.55, max: 0.65 };   // distance minimum (sinon freinage d'urgence)
 function porteeDe(td, a = allureDe(td)) {
+  if (a === "pas") return PAS_CASES;
   if (!GAB_PORTEE[a]) return 0;
-  let cap = 50, ref = 300;
-  try { cap = game.settings.get(MOD, "gabaritCases"); ref = game.settings.get(MOD, "gabaritKmh"); } catch (e) {}
+  let cap = 80, taux = 0.5;
+  try { cap = game.settings.get(MOD, "gabaritCases"); taux = game.settings.get(MOD, "gabaritTaux"); } catch (e) {}
   const kmh = Number(td.actor?.system?.topSpeed?.kph) || 100;
-  return Math.max(2, Math.min(cap, Math.round(cap * kmhAllure(kmh, a) / Math.max(1, ref))));
+  return Math.min(cap, Math.max(GAB_PLANCHER[a], Math.round(kmhAllure(kmh, a) * taux)));
 }
 const minDe = (td, a = allureDe(td)) => Math.round(porteeDe(td, a) * (GAB_MIN_PART[a] ?? 0));
 const GAB_PENTE = { lente: 1, croisiere: 0.6, rapide: 0.4, max: 0.25 };      // écart latéral « vert » par case parcourue
@@ -6671,7 +6673,7 @@ function dessinerGabarit(tok) {
   try {
     const td = tok?.document;
     if (!td || tok.destroyed || !estVehicule(td) || estMonture(td) || !tok.controlled || !td.isOwner || !game.settings.get(MOD, "gabarit")) return effacerGabarit(td?.id);
-    const a = allureDe(td); if (!GAB_PORTEE[a]) return effacerGabarit(td.id);
+    const a = allureDe(td); if (!GAB_PORTEE[a] && a !== "pas") return effacerGabarit(td.id);
     const g = canvas.grid.size, cap = capVehicule(td), { f, l } = vecteursCap(cap);
     const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
     const cle = `${cx},${cy},${cap},${a},${td.width},${td.height}`;
@@ -6679,7 +6681,13 @@ function dessinerGabarit(tok) {
     effacerGabarit(td.id);
     const cont = new PIXI.Container(); cont.eventMode = "none"; cont._cle = cle;
     const gr = new PIXI.Graphics(); gr.eventMode = "none"; cont.addChild(gr);
-    remplirGabarit(cont, td, cx, cy, cap, a);
+    if (a === "pas") {
+      const gp = new PIXI.Graphics(); cont.addChild(gp); const r = (PAS_CASES + 0.5) * g;
+      if (V8()) gp.circle(cx, cy, r).fill({ color: 0x3ddc84, alpha: 0.1 }).stroke({ width: 3, color: 0x3ddc84, alpha: 0.8 });
+      else { gp.lineStyle(3, 0x3ddc84, 0.8); gp.beginFill(0x3ddc84, 0.1); gp.drawCircle(cx, cy, r); gp.endFill(); }
+      const t = new PIXI.Text(`Au pas : ${PAS_CASES} cases, dans tous les sens`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
+      t.anchor?.set?.(0.5, 0.5); t.position.set(cx, cy - r - g * 0.2); cont.addChild(t);
+    } else remplirGabarit(cont, td, cx, cy, cap, a);
     canvas.controls.addChild(cont); _teGab.set(td.id, cont);
   } catch (e) { console.warn("Torg-MJ | gabarit", e); }
 }
@@ -6689,13 +6697,24 @@ function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1, kmax = porteeDe(td,
   const g = canvas.grid.size, { f, l } = vecteursCap(cap), d = g * 0.42;
   const gr = new PIXI.Graphics(); gr.eventMode = "none"; gr.alpha = alpha; cont.addChild(gr);
   const p = GAB_PENTE[a] * classeVehicule(td).m;
-  for (let k = 1; k <= kmax; k++) { const jm = Math.ceil(k * p * 2.5 + 0.6); for (let j = -jm; j <= jm; j++) {
-    const z = zoneGabarit(td, k, j, a); if (!COUL_ZONE[z]) continue;
-    const px = cx + f.x * k * g + l.x * j * g, py = cy + f.y * k * g + l.y * j * g;
-    const frein = k + deja < minDe(td, a), col = frein ? 0x5dade2 : COUL_ZONE[z], al = frein ? 0.16 : 0.22;
-    if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: col, alpha: al }).stroke({ width: 1, color: COUL_ZONE[z], alpha: 0.6 });
-    else { gr.lineStyle(1, COUL_ZONE[z], 0.6); gr.beginFill(col, al); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
-  } }
+  if (kmax >= 1) {
+    const k0 = 0.5, k1 = kmax + 0.5;
+    const P = (k, j) => [cx + f.x * k * g + l.x * j * g, cy + f.y * k * g + l.y * j * g];
+    const wV = (k) => k * p + 0.5, wO = (k) => k * p * 1.75 + 1.01, wR = (k) => k * p * 2.5 + 1.01;
+    const bande = (int, ext, sens, coul, al) => {       // bande entre deux bords, d'un côté (sens = ±1) ou centrée (int = null)
+      const pts = int ? [...P(k0, sens * int(k0)), ...P(k1, sens * int(k1)), ...P(k1, sens * ext(k1)), ...P(k0, sens * ext(k0))]
+                      : [...P(k0, -ext(k0)), ...P(k1, -ext(k1)), ...P(k1, ext(k1)), ...P(k0, ext(k0))];
+      if (V8()) gr.poly(pts).fill({ color: coul, alpha: al }).stroke({ width: 2, color: coul, alpha: 0.7 });
+      else { gr.lineStyle(2, coul, 0.7); gr.beginFill(coul, al); gr.drawPolygon(pts); gr.endFill(); }
+    };
+    bande(null, wV, 0, COUL_ZONE.vert, 0.2);
+    for (const sg of [-1, 1]) { bande(wV, wO, sg, COUL_ZONE.orange, 0.2); bande(wO, wR, sg, COUL_ZONE.rouge, 0.2); }
+    const mf = minDe(td, a) - deja - 0.5;
+    if (mf > k0) {   // zone de freinage d'urgence (avant la distance minimum)
+      const pts = [...P(k0, -wR(k0)), ...P(mf, -wR(mf)), ...P(mf, wR(mf)), ...P(k0, wR(k0))];
+      if (V8()) gr.poly(pts).fill({ color: 0x5dade2, alpha: 0.18 }); else { gr.lineStyle(0); gr.beginFill(0x5dade2, 0.18); gr.drawPolygon(pts); gr.endFill(); }
+    }
+  }
   const lib = (txt, k, coul) => {
     const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
     t.anchor?.set?.(0.5, 0.5); t.alpha = alpha; t.position.set(cx + f.x * k * g + l.x * 3.5 * g, cy + f.y * k * g + l.y * 3.5 * g); cont.addChild(t);
@@ -6712,8 +6731,8 @@ function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1, kmax = porteeDe(td,
 }
 const majGabarits = () => { for (const id of [..._teGab.keys()]) if (!canvas.tokens.get(id)?.controlled) effacerGabarit(id); for (const t of canvas.tokens.controlled) dessinerGabarit(t); };
 Hooks.once("init", () => {
-  game.settings.register(MOD, "gabaritCases", { name: "Gabarit : portée maximale (cases)", hint: "Distance parcourue en un tour par un véhicule à la vitesse de référence (adaptation jeu de rôle : la vraie distance serait bien plus grande).", scope: "world", config: true, type: Number, default: 50, range: { min: 10, max: 200, step: 5 } });
-  game.settings.register(MOD, "gabaritKmh", { name: "Gabarit : vitesse de référence (km/h)", hint: "Vitesse qui donne la portée maximale ; les autres vitesses sont au prorata (et plafonnées).", scope: "world", config: true, type: Number, default: 300, range: { min: 50, max: 1000, step: 10 } });
+  game.settings.register(MOD, "gabaritCases", { name: "Gabarit : portée maximale (cases)", hint: "Plafond de distance par tour, quelle que soit la vitesse (adaptation jeu de rôle).", scope: "world", config: true, type: Number, default: 80, range: { min: 20, max: 200, step: 5 } });
+  game.settings.register(MOD, "gabaritTaux", { name: "Gabarit : cases par km/h", hint: "0,5 = une voiture en Lente (40 km/h) fait 20 cases par tour. « Au pas », le véhicule fait 8 cases, comme un pion.", scope: "world", config: true, type: Number, default: 0.5, range: { min: 0.1, max: 2, step: 0.05 } });
   game.settings.register(MOD, "gabarit", { name: "Gabarit de trajectoire des véhicules", hint: "Affiche devant le véhicule sélectionné les zones verte (sans test), orange et rouge (test de pilotage) selon l'allure.", scope: "client", config: true, type: Boolean, default: true, onChange: () => majGabarits() });
 });
 Hooks.on("controlToken", () => setTimeout(majGabarits, 0));
@@ -6737,6 +6756,13 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
 function planTrajetJoueur(td, movement) {
   if (!canvas.ready || td.parent !== canvas.scene || td._tePlan) return;
   if (!estVehicule(td) || estMonture(td) || td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
+  if (allureDe(td) === "pas" && !game.user.isGM) {
+    const g = td.parent.grid.size, w = [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x))];
+    if (w.length < 2 && movement.destination) w.push(movement.destination);
+    let lg = 0; for (let i = 1; i < w.length; i++) lg += Math.max(Math.abs(w[i].x - w[i - 1].x), Math.abs(w[i].y - w[i - 1].y)) / g;
+    if (lg > PAS_CASES + 0.5) { ui.notifications.warn(`${td.name} est au pas : ${PAS_CASES} cases maximum par tour (trajet de ${Math.round(lg)}).`); return false; }
+    return;
+  }
   if (game.user.isGM && !occupe(td)) return;                    // le MJ place librement un véhicule vide
   const a = allureDe(td); if (!GAB_PORTEE[a]) return;
   const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x));
