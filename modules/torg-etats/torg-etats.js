@@ -2378,12 +2378,13 @@ async function dimsImage(src) {
    largeur/hauteur échangées selon l'angle. Les images de véhicules regardent vers le haut. */
 /* Angle de l'image (quart de tour) : une diagonale (45°, 135°…) garde l'image et le gabarit du quart précédent */
 const angleBase = (a) => { a = (((Number(a) || 0) % 360) + 360) % 360; return a - (a % 90); };
-/* Taille du gabarit pour un angle : quart de tour = largeur/hauteur échangées ; diagonale = carré (image tournée à 45° dans le fichier) */
+/* Taille du gabarit pour un angle : quart de tour = largeur/hauteur échangées. Diagonale : le gabarit RESTE RECTANGULAIRE
+   (celui du quart de tour précédent) ; seule l'image, tournée à 45° dans le fichier, est agrandie pour garder sa vraie taille. */
 function dimsOrient(w0, h0, angle) {
-  const a = (((Number(angle) || 0) % 360) + 360) % 360;
-  if (a % 90) { const c = Math.max(1, Math.round((w0 + h0) / Math.SQRT2 * 2) / 2); return { w: c, h: c }; }
+  const a = angleBase(angle);
   return a % 180 ? { w: h0, h: w0 } : { w: w0, h: h0 };
 }
+const echelleDiag = (w0, h0, angle) => (((Number(angle) || 0) % 90) ? ((w0 + h0) / Math.SQRT2) / Math.min(w0, h0) : 1);
 async function orienter(td, angle) {
   let f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
   // image changée à la main (autre apparence, fiche du jeton) : elle devient la nouvelle image de base
@@ -2423,8 +2424,11 @@ async function orienter(td, angle) {
   const maj = { width: w, height: h, x: Math.round((cx - w * g / 2) * 100) / 100, y: Math.round((cy - h * g / 2) * 100) / 100, rotation: biais,
     "texture.src": src, [`flags.${MOD}.orient`]: { angle: angleTotal, src: f.src, w0: f.w0, h0: f.h0 } };
   // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
-  if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = angle % 90 ? "width" : swap ? "width" : "height";
-  appliquerDebord(td, maj, debordDe(td), angle % 90 ? 0 : angle);
+  const swapB = angleBase(angle) % 180 !== 0;
+  if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swapB ? "width" : "height";
+  appliquerDebord(td, maj, debordDe(td), angleBase(angle));
+  const k = echelleDiag(f.w0, f.h0, angle);
+  if (k !== 1) { maj["texture.scaleX"] *= k; maj["texture.scaleY"] *= k; maj["texture.anchorX"] = 0.5; maj["texture.anchorY"] = 0.5; maj["texture.fit"] = "contain"; }
   // passagers : leur place à bord tourne avec le véhicule (sinon le conducteur se retrouve à côté de la voiture)
   const delta = ((((angleTotal - (td.getFlag(MOD, "orient")?.angle ?? 0)) % 360) + 360) % 360);
   const quarts = delta;   // (non nul = il faut replacer les passagers)
@@ -7136,7 +7140,8 @@ Hooks.on("canvasTearDown", () => finPlanif());
 const _teMolette = new Map();
 window.addEventListener("wheel", (ev) => {
   try {
-    if (!(ev.ctrlKey || ev.shiftKey || ev.metaKey) || !canvas?.ready || ev.target !== canvas.app?.view) return;
+    // Maj + molette = huitième de tour ; Ctrl + molette reste « taille » (réglage du module), Alt = débord
+    if (!ev.shiftKey || ev.altKey || !canvas?.ready || document.elementFromPoint(ev.clientX, ev.clientY)?.id !== "board") return;
     if (!actif("orientation")) return;
     let toks = canvas.tokens.controlled.filter(t => estRect(t.document) && t.document.isOwner);
     if (!toks.length) { const h = canvas.tokens.hover; if (h && estRect(h.document) && h.document.isOwner) toks = [h]; }
@@ -7162,7 +7167,7 @@ window.addEventListener("wheel", (ev) => {
 /* Réparation unique : véhicules déformés par l'ancien Ctrl + molette → taille du prototype (fiche) */
 Hooks.once("ready", () => setTimeout(async () => {
   try {
-    if (!estMJActif() || game.settings.get(MOD, "repTaille115")) return;
+    if (!estMJActif() || game.settings.get(MOD, "repTaille124")) return;
     for (const sc of game.scenes) for (const td of sc.tokens) {
       const f = td.getFlag(MOD, "orient"); if (!f || !estVehicule(td)) continue;
       const pt = td.actor?.prototypeToken; if (!pt) continue;
@@ -7176,7 +7181,7 @@ Hooks.once("ready", () => setTimeout(async () => {
         await td.update({ width: w, height: h, x: cx - w * g / 2, y: cy - h * g / 2 }, { teOrient: true }); }
       console.log(`Torg-MJ | ${td.name} (${sc.name}) : taille remise à celle de la fiche (${a}×${b})`);
     }
-    await game.settings.set(MOD, "repTaille115", true);
+    await game.settings.set(MOD, "repTaille124", true);
   } catch (e) { console.warn("Torg-MJ | réparation des tailles", e); }
 }, 4000));
-Hooks.once("init", () => game.settings.register(MOD, "repTaille115", { scope: "world", config: false, type: Boolean, default: false }));
+Hooks.once("init", () => game.settings.register(MOD, "repTaille124", { scope: "world", config: false, type: Boolean, default: false }));
