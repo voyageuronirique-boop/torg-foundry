@@ -4588,18 +4588,24 @@ async function testCollision(tok, obstacle) {
         <option value="simple" selected>Succès Simple : ${vit} + 1 DB</option>
         <option value="superieur">Succès Supérieur : ${vit}, sans dé bonus</option>
         <option value="spectaculaire">Succès Spectaculaire : évité à la dernière seconde !</option></select></label>
-      <p class="te-note">Règles p.133. Passagers : mêmes dommages, −2 avec ceinture, −4 avec airbags.</p></div>`,
-    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => b.form.elements.res.value },
+      <p class="te-note">Règles p.133. Passagers : mêmes dommages, −2 avec ceinture, −4 avec airbags.</p>
+      <hr><p><b>Dégagement</b> (après un succès Spectaculaire, ou si tu coches la case) : le véhicule se replace dans une zone autour de lui ; les cases rouges sont infranchissables (murs, véhicules, pions).</p>
+      <label>Zone (cases) <input type="number" name="rayon" value="${RX_OUVERT.test(nomsVeh(td)) ? 6 : 4}" min="1" max="20" style="width:4em"></label>
+      <label>Qui le place ? <select name="qui"><option value="joueur" selected>Le joueur qui conduit (zone)</option><option value="mj">Le MJ, librement (saut, cascade…)</option><option value="aucun">Personne : il reste là</option></select></label>
+      <label><input type="checkbox" name="toujours"> Se dégager aussi après un Échec, Simple ou Supérieur</label></div>`,
+    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ res: b.form.elements.res.value, rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
   if (!r || r === "non") return { annule: true };
-  if (r === "spectaculaire") {
+  const deg = { rayon: r.rayon, qui: r.qui };
+  const fini = (out) => { if (deg.qui !== "aucun" && (r.res === "spectaculaire" || r.toujours)) lancerDegagement(td, deg); return out; };
+  if (r.res === "spectaculaire") {
     await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }),
       content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} évite ${obstacle} !</h3><p>Succès Spectaculaire : le conducteur évite l'obstacle à la dernière seconde. Aucun dommage.</p></div>` });
-    return { evite: true };
+    return fini({ evite: true });
   }
-  const n = r === "echec" ? 2 : r === "simple" ? 1 : 0;
+  const n = r.res === "echec" ? 2 : r.res === "simple" ? 1 : 0;
   const db = await lancerDB(n);
   const dmg = vit + db.total;
   const torgDamage = await fonctionDegats();
@@ -4611,8 +4617,101 @@ async function testCollision(tok, obstacle) {
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls: db.roll ? [db.roll] : [],
     flags: { [MOD]: { impact: { titre: `Collision avec ${obstacle}`, issue: "Collision", classe: "mishap", details: lignes.map(texteSeul) } } },
     content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} : collision avec ${obstacle}</h3><p>${lignes.join("</p><p>")}</p></div>` });
-  return { evite: false };
+  return fini({ evite: false });
 }
+
+/* ----- Dégagement : le véhicule se replace dans une zone de N cases, cases infranchissables en rouge ----- */
+function positionsDegagement(vd, rayon) {
+  const g = vd.parent.grid.size, W = vd.width * g, H = vd.height * g, e = g * 0.1;
+  const c0 = { x: vd.x + W / 2, y: vd.y + H / 2 };
+  let exclus = new Set([vd.id]);
+  try { for (const r of (RIDE_API()?.RiderTokenIDs?.(vd) ?? [])) exclus.add(r?.id ?? r); } catch (er) {}
+  const autres = canvas.tokens.placeables.filter(t => !exclus.has(t.id) && !t.document.hidden && t.bounds);
+  const murs = canvas.walls.placeables.filter(murBloquant);
+  const out = [];
+  for (let dy = -rayon; dy <= rayon; dy++) for (let dx = -rayon; dx <= rayon; dx++) {
+    if (Math.hypot(dx, dy) > rayon + 0.01) continue;
+    const c = { x: c0.x + dx * g, y: c0.y + dy * g };
+    const rect = { x: c.x - W / 2 + e, y: c.y - H / 2 + e, w: W - 2 * e, h: H - 2 * e };
+    let ok = !(dx === 0 && dy === 0);
+    if (ok && autres.some(t => rect.x < t.bounds.x + t.bounds.width && rect.x + rect.w > t.bounds.x && rect.y < t.bounds.y + t.bounds.height && rect.y + rect.h > t.bounds.y)) ok = false;
+    if (ok && murs.some(w => murCoupeRect(w.document.c, rect))) ok = false;
+    if (ok) { try { if (CONFIG.Canvas.polygonBackends.move.testCollision(c0, c, { type: "move", mode: "any" })) ok = false; } catch (er) {} }
+    out.push({ c, ok });
+  }
+  return out;
+}
+const _teZone = { g: null };
+function effacerZone() { try { _teZone.g?.destroy({ children: true }); } catch (e) {} _teZone.g = null; }
+function dessinerZone(vd, cases, survol) {
+  effacerZone();
+  const g = vd.parent.grid.size, gr = new PIXI.Graphics(), d = g * 0.42;
+  for (const k of cases) {
+    const col = k === survol ? 0xffffff : k.ok ? 0x3ddc84 : 0xe74c3c, a = k === survol ? 0.55 : k.ok ? 0.28 : 0.32;
+    if (V8()) gr.rect(k.c.x - d, k.c.y - d, 2 * d, 2 * d).fill({ color: col, alpha: a });
+    else { gr.beginFill(col, a); gr.drawRect(k.c.x - d, k.c.y - d, 2 * d, 2 * d); gr.endFill(); }
+  }
+  if (survol?.ok) {   // aperçu de l'emprise du véhicule
+    const W = vd.width * g, H = vd.height * g;
+    if (V8()) gr.rect(survol.c.x - W / 2, survol.c.y - H / 2, W, H).stroke({ width: 4, color: 0xffd34d, alpha: 0.95 });
+    else { gr.lineStyle(4, 0xffd34d, 0.95); gr.drawRect(survol.c.x - W / 2, survol.c.y - H / 2, W, H); }
+  }
+  gr.eventMode = "none"; canvas.controls.addChild(gr); _teZone.g = gr;
+}
+function placerDansZone(vd, rayon, libre = false) {
+  return new Promise((resolve) => {
+    const cases = libre ? [] : positionsDegagement(vd, rayon);
+    if (!libre && !cases.some(k => k.ok)) { ui.notifications.warn(`${vd.name} : aucune place libre à ${rayon} cases.`); return resolve(false); }
+    ui.notifications.info(libre ? `${vd.name} : clique où le poser (Échap pour laisser en place).` : `${vd.name} : clique une case verte pour le replacer (Échap pour rester).`);
+    const vue = canvas.app.view, g = vd.parent.grid.size;
+    const pt = (ev) => canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
+    const plusProche = (p) => cases.reduce((m, k) => { const d = Math.hypot(k.c.x - p.x, k.c.y - p.y); return d < g * 0.5 && (!m || d < m.d) ? { k, d } : m; }, null)?.k ?? null;
+    let survol = null;
+    if (!libre) dessinerZone(vd, cases, null);
+    const bouge = (ev) => { if (libre) return; const k = plusProche(pt(ev)); if (k !== survol) { survol = k; dessinerZone(vd, cases, survol); } };
+    const fin = (v) => { vue.removeEventListener("pointermove", bouge); vue.removeEventListener("pointerdown", clic, true); window.removeEventListener("keydown", touche, true); effacerZone(); resolve(v); };
+    const touche = (ev) => { if (ev.key === "Escape") fin(false); };
+    const clic = async (ev) => {
+      if (ev.button !== 0) return;
+      const p = pt(ev);
+      let c;
+      if (libre) c = p; else { const k = plusProche(p); if (!k?.ok) return; c = k.c; }
+      ev.preventDefault(); ev.stopPropagation();
+      const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
+      const W = vd.width * g, H = vd.height * g;
+      try { await deplacerLibre(vd, { x: snap(c.x - W / 2), y: snap(c.y - H / 2) }); } catch (e) { ui.notifications.warn("Déplacement refusé."); }
+      fin(true);
+    };
+    vue.addEventListener("pointermove", bouge); vue.addEventListener("pointerdown", clic, true); window.addEventListener("keydown", touche, true);
+  });
+}
+/* Qui place ? Le joueur du conducteur (sur son écran), sinon le MJ */
+function joueurConducteur(vd) {
+  const F = RIDE_API();
+  let ids = []; try { ids = (F?.RiderTokenIDs?.(vd) ?? []).map(x => x?.id ?? x); } catch (e) {}
+  const riders = ids.map(id => vd.parent.tokens.get(id)).filter(Boolean);
+  let pilote = null; try { pilote = riders.find(r => F?.isPilotedby?.(vd, r)); } catch (e) {}
+  for (const r of [pilote, ...riders].filter(Boolean)) {
+    const u = game.users.find(u => !u.isGM && u.active && r.actor?.testUserPermission?.(u, "OWNER"));
+    if (u) return u;
+  }
+  return null;
+}
+function lancerDegagement(vd, deg) {
+  if (deg.qui === "mj") return placerDansZone(vd, deg.rayon, true);
+  const u = joueurConducteur(vd);
+  if (!u) return placerDansZone(vd, deg.rayon, false);
+  game.socket.emit(CANAL, { type: "degagement", sceneId: vd.parent.id, vid: vd.id, rayon: deg.rayon, userId: u.id });
+  ui.notifications.info(`${u.name} replace ${vd.name} (zone de ${deg.rayon} cases).`);
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, (msg) => {
+    if (msg?.type !== "degagement" || msg.userId !== game.user.id || canvas.scene?.id !== msg.sceneId) return;
+    const vd = canvas.scene.tokens.get(msg.vid); if (!vd) return;
+    if (!vd.isOwner) return ui.notifications.warn(`Tu ne conduis pas ${vd.name} : le MJ doit le replacer.`);
+    placerDansZone(vd, msg.rayon, false);
+  });
+});
 
 function lancerPercussion(vd, hit, dest, positions) {
   if (vd._tePercuEnCours) return;
