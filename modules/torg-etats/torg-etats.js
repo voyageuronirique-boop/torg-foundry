@@ -4264,9 +4264,11 @@ async function percuterMur(tok, m) {
         <option value="echec">Échec : collision, le véhicule s'écrase contre le mur</option>
         <option value="simple" selected>Succès Simple : le mur et le véhicule prennent +1 DB</option>
         <option value="superieur">Succès Supérieur : le mur prend +1 DB</option>
-        <option value="spectaculaire">Succès Spectaculaire : le mur prend +2 DB</option></select></label></div>`,
+        <option value="spectaculaire">Succès Spectaculaire : le mur prend +2 DB</option></select></label>
+      <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
+      <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value }) },
+      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }
     ],
     rejectClose: false
@@ -4289,10 +4291,11 @@ async function percuterMur(tok, m) {
     const nMur = r.res === "spectaculaire" ? 2 : 1, nVeh = r.res === "simple" ? 1 : 0;
     const dbM = await lancerDB(nMur); if (dbM.roll) rolls.push(dbM.roll);
     const dbV = await lancerDB(nVeh); if (dbV.roll) rolls.push(dbV.roll);
-    const dmgMur = resV + dbM.total; dmgVeh = mat.res + dbV.total;
+    const P = r.plus || 0, txtP = P ? ` + ${P} (vitesse)` : "";
+    const dmgMur = resV + dbM.total + P; dmgVeh = mat.res + dbV.total + P;
     blessMur = calc(dmgMur, mat.res).wounds;
-    lignes.push(`Le mur (${mat.nom}, Résistance ${mat.res}) prend ${resV} (Résistance du véhicule) + ${nMur} DB (${dbM.total}) = <b>${dmgMur}</b> → <b>${blessMur} Blessure(s)</b>.`);
-    lignes.push(`Le véhicule prend ${mat.res} + ${nVeh ? `1 DB (${dbV.total})` : "0 DB"} = <b>${dmgVeh}</b> dommages.`);
+    lignes.push(`Le mur (${mat.nom}, Résistance ${mat.res}) prend ${resV} (Résistance du véhicule) + ${nMur} DB (${dbM.total})${txtP} = <b>${dmgMur}</b> → <b>${blessMur} Blessure(s)</b>.`);
+    lignes.push(`Le véhicule prend ${mat.res} + ${nVeh ? `1 DB (${dbV.total})` : "0 DB"}${txtP} = <b>${dmgVeh}</b> dommages.`);
   }
   // dommages au véhicule (Blessures seulement ; le Choc va aux passagers)
   const dv = calc(dmgVeh, resV);
@@ -4410,9 +4413,11 @@ async function percuterJeton(tok, cible) {
         <option value="echec">Échec : ${objet ? "collision, le véhicule s'écrase dessus" : "la cible esquive"}</option>
         <option value="simple" selected>Succès Simple : les deux prennent +1 DB</option>
         <option value="superieur">Succès Supérieur : la cible prend +1 DB</option>
-        <option value="spectaculaire">Succès Spectaculaire : la cible prend +2 DB</option></select></label></div>`,
+        <option value="spectaculaire">Succès Spectaculaire : la cible prend +2 DB</option></select></label>
+      <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
+      <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value }) },
+      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
@@ -4435,9 +4440,10 @@ async function percuterJeton(tok, cible) {
     const nC = r.res === "spectaculaire" ? 2 : 1, nV = r.res === "simple" ? 1 : 0;
     const dbC = await lancerDB(nC); if (dbC.roll) rolls.push(dbC.roll);
     const dbV = await lancerDB(nV); if (dbV.roll) rolls.push(dbV.roll);
-    dmgCible = resV + dbC.total; dmgVeh = resCible + dbV.total;
-    lignes.push(`${cible.name} prend ${resV} (Résistance du véhicule) + ${nC} DB (${dbC.total}) = <b>${dmgCible}</b> dommages.`);
-    lignes.push(`Le véhicule prend ${resCible} (Résistance de ${cible.name}) + ${nV ? `1 DB (${dbV.total})` : "0 DB"} = <b>${dmgVeh}</b> dommages.`);
+    const P = r.plus || 0, txtP = P ? ` + ${P} (vitesse)` : "";
+    dmgCible = resV + dbC.total + P; dmgVeh = resCible + dbV.total + P;
+    lignes.push(`${cible.name} prend ${resV} (Résistance du véhicule) + ${nC} DB (${dbC.total})${txtP} = <b>${dmgCible}</b> dommages.`);
+    lignes.push(`Le véhicule prend ${resCible} (Résistance de ${cible.name}) + ${nV ? `1 DB (${dbV.total})` : "0 DB"}${txtP} = <b>${dmgVeh}</b> dommages.`);
   }
   const blesser = async (a, nom, dmg, res, vehicule) => {
     if (!dmg) return;
