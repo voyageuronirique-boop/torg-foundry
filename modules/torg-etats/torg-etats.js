@@ -4695,7 +4695,7 @@ async function choixConducteur(vd, obstacle, passer = false) {
     window: { title: `${vd.name} : obstacle !`, icon: "fa-solid fa-triangle-exclamation" },
     position: { width: 520 },
     content: `<p><b>${vd.name}</b> arrive sur <b>${obstacle}</b>. Que fait le conducteur ?</p>
-      <ul><li><b>Éviter</b> : selon l'allure, pas de test (Lente), test Standard 10 (Croisière) ou Difficile 12 (Maximale). En cas d'échec, Collision : dommages selon la vitesse.</li>
+      <ul><li><b>Éviter</b> : faire un écart. Pas de test à allure Lente ; sinon ND 8 (Croisière) ou 10 (Maximale), ajusté selon le gabarit (deux-roues −1, gros véhicule +2) et la Maniabilité. En cas d'échec, Collision : dommages selon la vitesse.</li>
           <li><b>Percuter</b> : il fonce dessus exprès (test contre sa défense ; chacun prend la Résistance de l'autre).</li>
           ${passer ? "<li><b>Passer sans choc</b> : il passe au-dessus ou à côté (cible minuscule, personnage caché dessous, simple placement…).</li>" : ""}</ul>
       <p class="te-note">Règles p.133.</p>`,
@@ -4711,13 +4711,16 @@ async function choixConducteur(vd, obstacle, passer = false) {
 const ZONE_ALLURE = {
   arret: { coul: "vert", nd: null, txt: "Zone verte (à l'arrêt) : pas de test, il s'arrête à temps." },
   lente: { coul: "vert", nd: null, txt: "Zone verte (Lente) : pas de test, il contourne ou s'arrête à temps." },
-  croisiere: { coul: "orange", nd: 10, txt: "Zone orange (Croisière) : test nécessaire, ND Standard 10." },
-  max: { coul: "rouge", nd: 12, txt: "Zone rouge (Maximale) : test Difficile, ND 12." }
+  croisiere: { coul: "orange", nd: 8, txt: "Zone orange (Croisière) : un écart suffit, test ND 8." },
+  max: { coul: "rouge", nd: 10, txt: "Zone rouge (Maximale) : écart à pleine vitesse, test ND 10." }
 };
 async function testCollision(tok, obstacle) {
   const td = tok.document, actor = tok.actor;
   const resV = Number(actor?.system?.toughness) || 10;
-  const Z = ZONE_ALLURE[allureDe(td)] ?? ZONE_ALLURE.croisiere;
+  const Z = { ...(ZONE_ALLURE[allureDe(td)] ?? ZONE_ALLURE.croisiere) };
+  { const cl = classeVehicule(td), ma = Number(actor?.system?.maneuver) || 0;
+    if (Z.nd == null && cl.k === "gros") Z.nd = 8;
+    if (Z.nd != null) { Z.nd = Math.max(4, Z.nd + cl.adj - ma); Z.txt = `${Z.txt.replace(/ND.*$/, "")}ND ${Z.nd} (${cl.nom}${cl.adj ? ` ${cl.adj > 0 ? "+" : ""}${cl.adj}` : ""}, Maniabilité ${ma >= 0 ? "+" : ""}${ma}).`; } }
   const COUL = { vert: "#3ddc84", orange: "#f39c12", rouge: "#e74c3c" }[Z.coul];
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${tok.name} : Collision`, icon: "fa-solid fa-person-falling-burst" },
@@ -4748,7 +4751,7 @@ async function testCollision(tok, obstacle) {
       content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} évite ${obstacle}</h3><p>Allure lente : le conducteur contourne ou s'arrête à temps, sans test.</p></div>` });
     return { evite: true };
   }
-  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, r.nd, r.nd >= 12 ? "Difficile, allure Maximale" : r.nd === 10 ? "Standard, allure de Croisière" : ""); if (!r.res) return { annule: true }; }
+  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, r.nd, `allure ${NOM_ALLURE[allureDe(td)] ?? ""}`); if (!r.res) return { annule: true }; }
   const deg = { rayon: r.rayon, qui: r.qui };
   const fini = (out) => { if (deg.qui !== "aucun" && (r.res === "spectaculaire" || r.toujours)) lancerDegagement(td, deg); return out; };
   if (r.res === "spectaculaire") {
@@ -6603,3 +6606,125 @@ function majEtiquetteAllure(tok) {
   E.position.set(tok.w / 2 + Math.max(canvas.grid.size * 0.95, E.width * 0.5 + canvas.grid.size * 0.45), -canvas.grid.size * 0.42);
 }
 Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {} });
+
+
+/* ===== 73. Gabarit de trajectoire (façon Formule D) : zones verte / orange / rouge devant le véhicule =====
+   Plus on va vite, plus la zone se resserre ; un deux-roues tourne plus large qu'une voiture, un gros véhicule moins.
+   Verte : pas de test. Orange / rouge : test de pilotage (ND selon l'allure, ajusté par la Maniabilité), le MJ valide.
+   Le MJ déplace toujours librement ; le contrôle ne vise que les déplacements faits par les joueurs. */
+const GAB_PORTEE = { lente: 3, croisiere: 6, max: 9 };            // cases devant le véhicule
+const GAB_PENTE = { lente: 1, croisiere: 0.5, max: 0.25 };         // écart latéral « vert » par case parcourue
+const GAB_ND = { orange: { lente: 8, croisiere: 10, max: 12 }, rouge: { lente: 10, croisiere: 12, max: 14 } };
+function classeVehicule(td) {
+  const n = (() => { try { return nomsVeh(td); } catch (e) { return `${td.name} ${td.actor?.name ?? ""}`; } })();
+  const o = td.getFlag?.(MOD, "orient"), lg = Math.max(o?.w0 ?? td.width, o?.h0 ?? td.height), la = Math.min(o?.w0 ?? td.width, o?.h0 ?? td.height);
+  if (/v[ée]lo|bicyclette|\bbike\b/i.test(n)) return { k: "velo", nom: "vélo", m: 2, adj: -2 };
+  if (RX_OUVERT.test(n) || (la <= 1 && lg <= 2)) return { k: "deuxRoues", nom: "deux-roues", m: 1.5, adj: -1 };
+  if (lg >= 4 || /camion|bus\b|autocar|char\b|tank|blind[ée]|semi|poids lourd|tracteur/i.test(n)) return { k: "gros", nom: "gros véhicule", m: 0.5, adj: 2 };
+  return { k: "voiture", nom: "voiture", m: 1, adj: 0 };
+}
+const capVehicule = (td) => ((td.getFlag?.(MOD, "orient")?.angle ?? 0) + 360) % 360;
+/* zone d'un déplacement (en cases) relatif au cap : avant = fwd, côté = lat */
+function zoneGabarit(td, fwd, lat, allure = allureDe(td)) {
+  if (!GAB_PORTEE[allure]) return null;
+  const cl = classeVehicule(td), p = GAB_PENTE[allure] * cl.m, L = Math.abs(lat);
+  if (fwd < 0.5) return L < 0.5 && fwd > -0.5 ? "vert" : "hors";
+  if (fwd > GAB_PORTEE[allure] + 0.5) return "loin";
+  if (L <= fwd * p + 0.01) return "vert";
+  if (L <= fwd * p * 1.75 + 0.51) return "orange";
+  if (L <= fwd * p * 2.5 + 0.51) return "rouge";
+  return "hors";
+}
+function ndManoeuvre(td, zone, allure = allureDe(td)) {
+  const base = GAB_ND[zone]?.[allure]; if (base == null) return null;
+  const ma = Number(td.actor?.system?.maneuver) || 0;
+  return Math.max(4, base - ma);
+}
+function vecteursCap(cap) {
+  const r = cap * Math.PI / 180;
+  return { f: { x: Math.sin(r), y: -Math.cos(r) }, l: { x: Math.cos(r), y: Math.sin(r) } };
+}
+/* Dessin du gabarit devant le véhicule sélectionné (conducteur ou MJ), si l'allure n'est pas « arrêt » */
+const _teGab = new Map();
+function effacerGabarit(id) { const g = _teGab.get(id); if (g && !g.destroyed) g.destroy({ children: true }); _teGab.delete(id); }
+function dessinerGabarit(tok) {
+  try {
+    const td = tok?.document;
+    if (!td || tok.destroyed || !estVehicule(td) || estMonture(td) || !tok.controlled || !td.isOwner || !game.settings.get(MOD, "gabarit")) return effacerGabarit(td?.id);
+    const a = allureDe(td); if (!GAB_PORTEE[a]) return effacerGabarit(td.id);
+    const g = canvas.grid.size, cap = capVehicule(td), { f, l } = vecteursCap(cap);
+    const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
+    const cle = `${cx},${cy},${cap},${a},${td.width},${td.height}`;
+    const old = _teGab.get(td.id); if (old && !old.destroyed && old._cle === cle) return;
+    effacerGabarit(td.id);
+    const gr = new PIXI.Graphics(); gr.eventMode = "none"; gr._cle = cle;
+    const COUL = { vert: 0x3ddc84, orange: 0xf39c12, rouge: 0xe74c3c };
+    const demi = (cap % 180 === 0 ? td.height : td.width) / 2;     // de l'avant du véhicule au centre
+    const d = g * 0.4;
+    for (let k = 1; k <= GAB_PORTEE[a]; k++) for (let j = -12; j <= 12; j++) {
+      const z = zoneGabarit(td, k, j, a); if (!COUL[z]) continue;
+      const px = cx + f.x * (demi + k - 0.5) * g + l.x * j * g, py = cy + f.y * (demi + k - 0.5) * g + l.y * j * g;
+      if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: COUL[z], alpha: 0.22 }).stroke({ width: 1, color: COUL[z], alpha: 0.6 });
+      else { gr.lineStyle(1, COUL[z], 0.6); gr.beginFill(COUL[z], 0.22); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
+    }
+    canvas.controls.addChild(gr); _teGab.set(td.id, gr);
+  } catch (e) { console.warn("Torg-MJ | gabarit", e); }
+}
+const majGabarits = () => { for (const id of [..._teGab.keys()]) if (!canvas.tokens.get(id)?.controlled) effacerGabarit(id); for (const t of canvas.tokens.controlled) dessinerGabarit(t); };
+Hooks.once("init", () => {
+  game.settings.register(MOD, "gabarit", { name: "Gabarit de trajectoire des véhicules", hint: "Affiche devant le véhicule sélectionné les zones verte (sans test), orange et rouge (test de pilotage) selon l'allure.", scope: "client", config: true, type: Boolean, default: true, onChange: () => majGabarits() });
+});
+Hooks.on("controlToken", () => setTimeout(majGabarits, 0));
+Hooks.on("updateToken", (td) => { if (td.object?.controlled) setTimeout(() => dessinerGabarit(td.object), 50); });
+Hooks.on("refreshToken", (tok) => { if (tok.controlled && _teGab.has(tok.id)) dessinerGabarit(tok); });
+Hooks.on("canvasTearDown", () => { for (const id of [..._teGab.keys()]) effacerGabarit(id); });
+
+/* Cap avant la manœuvre : le véhicule est tourné AVANT de bouger, on garde donc le cap d'origine */
+const _teCapAvant = new Map();
+Hooks.on("preUpdateToken", (td, changes, options) => {
+  if (!options?.teOrient) return;
+  const prev = _teCapAvant.get(td.id);
+  if (!prev || Date.now() - prev.t > 4000) _teCapAvant.set(td.id, { cap: capVehicule(td), t: Date.now() });
+});
+/* Fin d'un déplacement fait par un joueur : zone du gabarit → test éventuel, demandé au MJ */
+Hooks.on("moveToken", (td, movement, operation, user) => {
+  try {
+    if (!user || user.id !== game.user.id || game.user.isGM) return;
+    if (!estVehicule(td) || estMonture(td) || movement?.pending?.waypoints?.length) return;
+    const a = allureDe(td); if (!GAB_PORTEE[a]) return;
+    const o = movement?.origin, dst = movement?.destination ?? { x: td.x, y: td.y, width: td.width, height: td.height };
+    if (!o) return;
+    const prev = _teCapAvant.get(td.id); _teCapAvant.delete(td.id);
+    const cap = prev && Date.now() - prev.t < 15000 ? prev.cap : capVehicule(td);
+    const g = td.parent.grid.size, { f, l } = vecteursCap(cap);
+    const c0 = { x: o.x + (o.width ?? td.width) * g / 2, y: o.y + (o.height ?? td.height) * g / 2 };
+    const c1 = { x: dst.x + (dst.width ?? td.width) * g / 2, y: dst.y + (dst.height ?? td.height) * g / 2 };
+    const dx = (c1.x - c0.x) / g, dy = (c1.y - c0.y) / g;
+    const fwd = dx * f.x + dy * f.y, lat = dx * l.x + dy * l.y;
+    const zone = zoneGabarit(td, fwd, lat, a);
+    if (!zone || zone === "vert") return;
+    game.socket.emit(CANAL, { type: "manoeuvre", tokenUuid: td.uuid, zone, allure: a, userName: game.user.name });
+    if (zone === "hors" || zone === "loin") ui.notifications.warn(`${td.name} : déplacement hors du gabarit (${zone === "loin" ? "trop loin pour l'allure" : "virage trop serré"}), le MJ tranche.`);
+    else ui.notifications.info(`${td.name} : manœuvre en zone ${zone}, test de pilotage demandé au MJ.`);
+  } catch (e) { console.warn("Torg-MJ | manœuvre", e); }
+});
+async function traiterManoeuvre(msg) {
+  const td = await fromUuid(msg.tokenUuid); if (!td) return;
+  const nomZ = { orange: "orange", rouge: "rouge", hors: "hors gabarit (virage trop serré)", loin: "hors gabarit (trop loin pour l'allure)" }[msg.zone];
+  const zoneTest = msg.zone === "orange" ? "orange" : "rouge";
+  const nd = ndManoeuvre(td, zoneTest, msg.allure) ?? 10;
+  const choix = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${td.name} : manœuvre`, icon: "fa-solid fa-route" },
+    content: `<p><b>${msg.userName}</b> a fait manœuvrer <b>${td.name}</b> en zone <b>${nomZ}</b> (allure ${NOM_ALLURE[msg.allure]}).</p>
+      <p>Test de pilotage conseillé : <b>ND ${nd}</b> (${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}). En cas d'échec : dérapage (Collision).</p>`,
+    buttons: [{ action: "jet", label: `Demander le test (ND ${nd})`, icon: "fa-solid fa-dice-d20", default: true },
+              { action: "ok", label: "Laisser passer", icon: "fa-solid fa-check" }],
+    rejectClose: false
+  });
+  if (choix !== "jet") return;
+  const res = await resultatViaJet(td, "manœuvre serrée", "simple", nd, `zone ${zoneTest}, allure ${NOM_ALLURE[msg.allure]}`);
+  if (!res) return;
+  if (res === "echec") { if (td.object) await testCollision(td.object, "un dérapage"); }
+  else await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name} passe la manœuvre</h3><p>Zone ${zoneTest} réussie.</p></div>` });
+}
+Hooks.once("ready", () => game.socket.on(CANAL, (msg) => { if (msg?.type === "manoeuvre" && estResponsable()) traiterManoeuvre(msg); }));
