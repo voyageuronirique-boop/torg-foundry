@@ -4148,30 +4148,40 @@ async function poserDehors(vd, riders) {
 
 /* ===== 47. « Définir l'avant » d'un véhicule ou d'une monture (clic droit sur le jeton) =====
    On clique sur le bouton, puis sur le côté du jeton qui est l'avant. Échap pour annuler. */
-function definirAvant(tok) {
-  ui.notifications.info(`${tok.name} : clique sur l'avant du véhicule (Échap pour annuler).`);
-  const vue = canvas.app.view;
-  const fin = () => { vue.removeEventListener("pointerdown", clic, true); window.removeEventListener("keydown", touche, true); };
-  const touche = (ev) => { if (ev.key === "Escape") { fin(); ui.notifications.info("Avant : annulé."); } };
-  const clic = async (ev) => {
-    if (ev.button !== 0) return;
-    ev.preventDefault(); ev.stopPropagation(); fin();
-    const p = canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY });
-    const td = tok.document, c = tok.center;
-    const dx = (p.x - c.x) / Math.max(1, tok.w), dy = (p.y - c.y) / Math.max(1, tok.h);
-    const ecran = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 90 : 270) : (dy > 0 ? 180 : 0);
-    const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
-    const avant = (((Math.round((ecran - angle) / 90) * 90) % 360) + 360) % 360;
-    try {
-      await td.setFlag(MOD, "avant", avant);
-      const base = game.actors.get(td.actorId);
-      if (base?.isOwner) await base.setFlag(MOD, "avant", avant);
-      const noms = { 0: "en haut", 90: "à droite", 180: "en bas", 270: "à gauche" };
-      ui.notifications.info(`${tok.name} : avant enregistré (${noms[ecran]} à l'écran). Il roulera dans ce sens.`);
-    } catch (e) { console.warn("Torg-MJ | avant", e); }
-  };
-  vue.addEventListener("pointerdown", clic, true);
-  window.addEventListener("keydown", touche, true);
+async function definirAvant(tok) {
+  // On montre l'image d'ORIGINE du véhicule (non tournée) avec 4 flèches : on choisit où est son avant.
+  const td = tok.document, f = td.getFlag(MOD, "orient");
+  const src = f?.src ?? td.texture.src, avantAvant = avantDe(td);
+  const fl = (v, ico, txt) => `<button type="button" data-v="${v}" class="te-av-btn" style="width:auto;padding:4px 10px"><i class="fa-solid ${ico}"></i> ${txt}</button>`;
+  const choix = await new Promise((res) => {
+    const d = new foundry.applications.api.DialogV2({
+      window: { title: `${td.name} : où est l'avant ?`, icon: "fa-solid fa-location-arrow" }, position: { width: 360 },
+      content: `<p style="text-align:center">Clique la flèche du côté où se trouve l'<b>avant</b> du véhicule sur son image.</p>
+        <div style="display:grid;grid-template-columns:1fr auto 1fr;grid-template-rows:auto auto auto;gap:6px;align-items:center;justify-items:center">
+          <div></div>${fl(0, "fa-arrow-up", "Haut")}<div></div>
+          ${fl(270, "fa-arrow-left", "Gauche")}<img src="${src}" style="max-width:140px;max-height:140px;border:none;background:#0004">${fl(90, "fa-arrow-right", "Droite")}
+          <div></div>${fl(180, "fa-arrow-down", "Bas")}<div></div></div>
+        <p class="te-note" style="text-align:center">Actuellement : ${({ 0: "haut", 90: "droite", 180: "bas", 270: "gauche" })[avantAvant] ?? avantAvant}.</p>`,
+      buttons: [{ action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
+      rejectClose: false, submit: () => res(null)
+    });
+    Hooks.once("renderDialogV2", (app, el) => {
+      if (app !== d) return;
+      (el instanceof HTMLElement ? el : el?.[0])?.querySelectorAll(".te-av-btn").forEach(b => b.addEventListener("click", () => { res(Number(b.dataset.v)); d.close(); }));
+    });
+    d.addEventListener?.("close", () => res(null));
+    d.render({ force: true });
+  });
+  if (choix == null) return;
+  try {
+    // le véhicule garde le sens dans lequel il roulait, avec le bon avant
+    const cap = (((f?.angle ?? 0) + avantAvant) % 360 + 360) % 360;
+    await td.setFlag(MOD, "avant", choix);
+    const base = game.actors.get(td.actorId);
+    if (base?.isOwner) await base.setFlag(MOD, "avant", choix);
+    await orienter(td, cap - choix);
+    ui.notifications.info(`${td.name} : avant enregistré (${({ 0: "haut", 90: "droite", 180: "bas", 270: "gauche" })[choix]} de l'image).`);
+  } catch (e) { console.warn("Torg-MJ | avant", e); }
 }
 Hooks.on("renderTokenHUD", (hud, html) => {
   if (!actif("orientation")) return;
@@ -4181,7 +4191,7 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   const col = el?.querySelector(".col.right") ?? el?.querySelector(".col.left");
   if (!col || col.querySelector('[data-action="te-avant"]')) return;
   const b = document.createElement("button"); b.type = "button"; b.className = "control-icon"; b.dataset.action = "te-avant";
-  b.dataset.tooltip = "Définir l'avant (puis clique sur l'avant du jeton)";
+  b.dataset.tooltip = "Définir l'avant du véhicule";
   b.innerHTML = `<i class="fa-solid fa-location-arrow"></i>`;
   b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); definirAvant(tok); });
   col.appendChild(b);
@@ -6866,7 +6876,7 @@ async function rouler(td, c) {
   return arriveA(td, c);
 }
 /* Un seul jet du conducteur ; le MJ voit le total et peut le corriger */
-async function totalConduite(vd, titre) {
+async function totalConduite(vd, titre, nds = []) {
   const c = conducteurDe(vd), comp = competenceConduite(vd);
   let total = null, mishap = false;
   if (c) {
@@ -6885,10 +6895,11 @@ async function totalConduite(vd, titre) {
   }
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${titre} : total`, icon: "fa-solid fa-dice-d20" },
-    content: `<div class="te-aura-form"><p>${total != null ? `Total du test : <b>${total}</b>${mishap ? " — <b>échec critique (1)</b> !" : ""}.` : "Pas de jet reçu : indique le total."} Tu peux le corriger.</p>
-      <label>Total <input type="number" name="t" value="${total ?? 10}" style="width:5em"></label>
-      <label><input type="checkbox" name="m" ${mishap ? "checked" : ""}> Échec critique (rate la première manœuvre)</label></div>`,
-    buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ total: Number(b.form.elements.t.value) || 0, mishap: b.form.elements.m.checked }) },
+    content: `<div class="te-aura-form"><p>${total != null ? `Total du test : <b>${total}</b>${mishap ? " — <b>échec critique (1 au dé)</b> : la première manœuvre est ratée !" : ""}` : "Pas de jet reçu : indique le total."}</p>
+      ${nds.length ? `<p>À battre : ${nds.map((n, i) => `manœuvre ${i + 1} <b>ND ${n}</b>${total != null ? (!(mishap && i === 0) && total >= n ? " ✅" : " ❌") : ""}`).join(" · ")}</p>` : ""}
+      <p class="te-note">Le journal de combat compare au ND 10 par défaut du système : ici, ce sont les ND des manœuvres qui comptent.</p>
+      <label>Total (corrigeable) <input type="number" name="t" value="${total ?? 10}" style="width:5em"></label></div>`,
+    buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ total: Number(b.form.elements.t.value) || 0, mishap }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
@@ -6922,7 +6933,7 @@ async function executerPlanSuite(td, msg) {
   });
   if (!choix || choix === "non") return;
   let jet = null;
-  if (choix === "jet") { jet = await totalConduite(td, `${td.name} : manœuvres`); if (!jet) return; }
+  if (choix === "jet") { jet = await totalConduite(td, `${td.name} : manœuvres`, tests.map(t => t.nd + malus)); if (!jet) return; }
   const res = [];
   let k = 0;
   for (const t of plan.troncons) {
@@ -7013,6 +7024,7 @@ function demarrerPlanif(td) {
     const q = caler(versCarte(ev)), der = P.pts.at(-1);
     if (Math.hypot(q.x - der.x, q.y - der.y) < g / 2) return;
     const essai = jugerTrajet(P.td, [...P.pts, q], P.cap0, P.a);
+    if (["hors"].includes(essai.troncons.at(-1)?.zone)) return ui.notifications.warn("Hors gabarit : le véhicule ne peut pas tourner aussi serré à cette vitesse.");
     if (essai.long > porteeDe(P.td, P.a) + 0.5) return ui.notifications.warn(`Portée atteinte : ${porteeDe(P.td, P.a)} cases en ${NOM_ALLURE[P.a]} (il reste ${Math.max(0, Math.round(porteeDe(P.td, P.a) - jugerTrajet(P.td, P.pts, P.cap0, P.a).long))}).`);
     P.pts.push(q); dessinerPlanif();
   };
