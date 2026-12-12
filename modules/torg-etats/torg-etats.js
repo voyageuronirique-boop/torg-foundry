@@ -6044,18 +6044,21 @@ async function proposerDemarrage(vd, actor) {
 /* --- MJ : réglages du véhicule dans le menu du pion --- */
 Hooks.on("renderTokenHUD", (hud, html) => {
   const td = hud.object?.document; if (!game.user.isGM || !estVehicule(td)) return;
-  const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.right"); if (!col || col.querySelector(".te-serrure")) return;
+  const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.right"); if (!col) return;
+  col.querySelectorAll(".te-serrure").forEach(x => x.remove());
   const s = serrureDe(td), mont = estMonture(td);
   const bm = document.createElement("button"); bm.type = "button"; bm.className = `control-icon te-serrure${mont ? " active" : ""}`;
-  bm.dataset.tooltip = mont ? "Monture animale : ni serrure ni moteur (clic : c'est un véhicule)" : "Véhicule (clic : c'est une monture animale)";
+  bm.dataset.tooltip = (mont ? "Monture animale : ni serrure ni moteur (clic : c'est un véhicule)" : "Véhicule (clic : c'est une monture animale)") + "<br><small>clic droit : réglage automatique</small>";
   bm.innerHTML = `<i class="fa-solid ${mont ? "fa-horse" : "fa-car"}"></i>`;
-  bm.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await td.setFlag(MOD, "monture", !mont); hud.render?.(); });
+  // valeur relue au moment du clic (le menu n'est pas toujours redessiné entre deux clics) ; clic droit : retour au réglage automatique
+  bm.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await td.setFlag(MOD, "monture", !estMonture(td)); hud.render?.({ force: true }); });
+  bm.addEventListener("contextmenu", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await td.unsetFlag(MOD, "monture"); hud.render?.({ force: true }); ui.notifications.info(`${td.name} : monture ou véhicule, réglage automatique.`); });
   col.append(bm);
   if (mont || RX_SANS_MOTEUR.test(nomsVeh(td))) return;
   const b = (cle, on, iconOn, iconOff, titre) => {
     const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-serrure${on ? " active" : ""}`;
     x.dataset.tooltip = titre; x.innerHTML = `<i class="fa-solid ${on ? iconOn : iconOff}"></i>`;
-    x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await majSerrure(td, { [cle]: !serrureDe(td)[cle] }); hud.render?.(); });
+    x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await majSerrure(td, { [cle]: !serrureDe(td)[cle] }); hud.render?.({ force: true }); });
     col.append(x);
   };
   if (!RX_OUVERT.test(nomsVeh(td))) b("verrouille", s.verrouille, "fa-lock", "fa-lock-open", s.verrouille ? "Verrouillé (clic : ouvrir)" : "Ouvert (clic : verrouiller)");
