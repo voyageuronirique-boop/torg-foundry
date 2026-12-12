@@ -4559,6 +4559,61 @@ async function deplacerLibre(vd, p) {
   try { await vd.update({ x: p.x, y: p.y }); } catch (e) {} finally { vd._teLibre = false; }
   for (let i = 0; i < 40 && vd.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
 }
+/* ----- Obstacle sur la route : le conducteur l'évite (Collision) ou le percute exprès (Percussion) — Règles p.133 ----- */
+async function choixConducteur(vd, obstacle) {
+  const r = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${vd.name} : obstacle !`, icon: "fa-solid fa-triangle-exclamation" },
+    position: { width: 520 },
+    content: `<p><b>${vd.name}</b> arrive sur <b>${obstacle}</b>. Que fait le conducteur ?</p>
+      <ul><li><b>Éviter</b> : test de <b>Collision</b> (Véhicules, action gratuite). Les dommages viennent de la vitesse ; un succès Spectaculaire évite tout.</li>
+          <li><b>Percuter</b> : il fonce dessus exprès (test contre sa défense ; chacun prend la Résistance de l'autre).</li></ul>
+      <p class="te-note">Règles p.133.</p>`,
+    buttons: [{ action: "eviter", label: "Éviter (Collision)", icon: "fa-solid fa-person-falling-burst", default: true },
+              { action: "percuter", label: "Percuter volontairement", icon: "fa-solid fa-car-burst" },
+              { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
+    rejectClose: false
+  });
+  return r ?? "non";
+}
+async function testCollision(tok, obstacle) {
+  const td = tok.document, actor = tok.actor;
+  const vit = Number(actor?.system?.topSpeed?.value) || 10, resV = Number(actor?.system?.toughness) || 10;
+  const r = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${tok.name} : Collision`, icon: "fa-solid fa-person-falling-burst" },
+    position: { width: 560 },
+    content: `<div class="te-aura-form">
+      <p>Le conducteur fait un test de <b>Véhicules</b> (action gratuite), ND standard 10 sauf circonstances, puis indique le résultat. Vitesse maximale du véhicule : <b>${vit}</b>.</p>
+      <label>Résultat du test <select name="res">
+        <option value="echec">Échec : ${vit} + 2 DB</option>
+        <option value="simple" selected>Succès Simple : ${vit} + 1 DB</option>
+        <option value="superieur">Succès Supérieur : ${vit}, sans dé bonus</option>
+        <option value="spectaculaire">Succès Spectaculaire : évité à la dernière seconde !</option></select></label>
+      <p class="te-note">Règles p.133. Passagers : mêmes dommages, −2 avec ceinture, −4 avec airbags.</p></div>`,
+    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => b.form.elements.res.value },
+              { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
+    rejectClose: false
+  });
+  if (!r || r === "non") return { annule: true };
+  if (r === "spectaculaire") {
+    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }),
+      content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} évite ${obstacle} !</h3><p>Succès Spectaculaire : le conducteur évite l'obstacle à la dernière seconde. Aucun dommage.</p></div>` });
+    return { evite: true };
+  }
+  const n = r === "echec" ? 2 : r === "simple" ? 1 : 0;
+  const db = await lancerDB(n);
+  const dmg = vit + db.total;
+  const torgDamage = await fonctionDegats();
+  const d = torgDamage ? torgDamage(dmg, resV, {}) : { wounds: Math.max(0, Math.floor((dmg - resV) / 5)), shocks: 0 };
+  try { if (d.wounds && typeof actor.system?.wounds?.value === "number") await actor.update({ "system.wounds.value": actor.system.wounds.value + d.wounds }); } catch (e) {}
+  const lignes = [`${vit} (vitesse max.)${n ? ` + ${n} DB (${db.total})` : ""} = <b>${dmg}</b> dommages.`,
+    `→ ${tok.name} : <b>${d.wounds} Blessure(s)</b>${d.shocks ? `, ${d.shocks} Choc pour chaque passager` : ""}.`,
+    `Passagers : <b>${dmg}</b> dommages (−2 avec ceinture : ${dmg - 2} ; −4 avec airbags : ${dmg - 4}).`];
+  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls: db.roll ? [db.roll] : [],
+    flags: { [MOD]: { impact: { titre: `Collision avec ${obstacle}`, issue: "Collision", classe: "mishap", details: lignes.map(texteSeul) } } },
+    content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} : collision avec ${obstacle}</h3><p>${lignes.join("</p><p>")}</p></div>` });
+  return { evite: false };
+}
+
 function lancerPercussion(vd, hit, dest, positions) {
   if (vd._tePercuEnCours) return;
   vd._tePercuEnCours = true;
@@ -4571,8 +4626,11 @@ function lancerPercussion(vd, hit, dest, positions) {
       // 1) le véhicule roule jusqu'au mur et s'y arrête
       await deplacerLibre(vd, arretAvantMur(vd, positions, hit));
       allumerMur(hit.w);
-      // 2) test de percussion
-      breche = await percuterMur(tok, { w: hit.w, r });
+      // 2) éviter (Collision) ou percuter exprès
+      const choix = await choixConducteur(vd, "un mur");
+      if (choix === "eviter") { eteindreMur(); await testCollision(tok, "le mur"); }
+      else if (choix === "percuter") breche = await percuterMur(tok, { w: hit.w, r });
+      else eteindreMur();
     } catch (e) { console.warn("Torg-MJ | percussion", e); }
     finally { vd._tePercuEnCours = false; }
     // 3) mur brisé : il poursuit sa route (un autre mur plus loin reposera la question) ; sinon il reste bloqué contre l'obstacle
@@ -4586,7 +4644,7 @@ Hooks.on("preMoveToken", (td, movement) => {
     if (!game.user.isGM || !actif("percussion") || !canvas.ready || td.parent !== canvas.scene) return;
     // 1) on déplace le véhicule lui-même
     if (td.actor?.type === "vehicle") {
-      if (td._teLibre) return;                 // avance jusqu'à l'obstacle, déjà vérifiée
+      if (td._teLibre || estMonture(td)) return;   // avance jusqu'à l'obstacle, déjà vérifiée ; une monture ne « percute » pas un mur
       if (td._tePercuEnCours) return false;
       const pos = etapes(td, movement);
       const hit = murSurTrajet(td, pos); if (!hit) return;
@@ -6079,6 +6137,11 @@ function jetonSurTrajet(vd, positions) {
   }
   return null;
 }
+async function obstacleJeton(v, c) {
+  const choix = await choixConducteur(v.document, c.name);
+  if (choix === "eviter") return testCollision(v, c.name);
+  if (choix === "percuter") return percuterJeton(v, c);
+}
 async function arreterEtPercuter(vd, hit) {
   if (vd._tePercuEnCours) return;
   vd._tePercuEnCours = true;
@@ -6086,7 +6149,7 @@ async function arreterEtPercuter(vd, hit) {
     const g = vd.parent.grid.size, L = Math.hypot(hit.B.x - hit.A.x, hit.B.y - hit.A.y) || 1;
     const t = Math.max(0, hit.t - (g * 0.05) / L);
     await deplacerLibre(vd, { x: Math.round(hit.A.x + (hit.B.x - hit.A.x) * t), y: Math.round(hit.A.y + (hit.B.y - hit.A.y) * t) });
-    if (game.user.isGM) await percuterJeton(vd.object, hit.tok);
+    if (game.user.isGM) await obstacleJeton(vd.object, hit.tok);
     else {
       game.socket.emit(CANAL, { type: "percuJeton", sceneId: vd.parent.id, vid: vd.id, cid: hit.tok.id, userId: game.user.id });
       ui.notifications.info(`${vd.name} percute ${hit.tok.name} : le MJ décide de la suite.`);
@@ -6113,6 +6176,6 @@ Hooks.once("ready", () => {
     if (msg?.type !== "percuJeton" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
     if (canvas.scene?.id !== msg.sceneId) return ui.notifications.info("Percussion signalée sur une autre scène.");
     const v = canvas.tokens.get(msg.vid), c = canvas.tokens.get(msg.cid);
-    if (v && c) percuterJeton(v, c);
+    if (v && c) obstacleJeton(v, c);
   });
 });
