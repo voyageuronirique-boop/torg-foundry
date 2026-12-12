@@ -7060,3 +7060,51 @@ function dessinerPlanif() {
 }
 globalThis.TorgPlanifierTrajet = demarrerPlanif;
 Hooks.on("canvasTearDown", () => finPlanif());
+
+/* ===== 74. Molette sur un véhicule : Maj/Ctrl + molette = un huitième de tour (molette vers le haut = sens des aiguilles d'une montre)
+   On prend la main avant Foundry : sinon Ctrl + molette change la TAILLE du jeton et Maj + molette tourne par 15°,
+   et le véhicule se déformait ou se décalait. Le centre reste fixe. */
+const _teMolette = new Map();
+window.addEventListener("wheel", (ev) => {
+  try {
+    if (!(ev.ctrlKey || ev.shiftKey || ev.metaKey) || !canvas?.ready || ev.target !== canvas.app?.view) return;
+    if (!actif("orientation")) return;
+    let toks = canvas.tokens.controlled.filter(t => estRect(t.document) && t.document.isOwner);
+    if (!toks.length) { const h = canvas.tokens.hover; if (h && estRect(h.document) && h.document.isOwner) toks = [h]; }
+    if (!toks.length) return;
+    ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
+    const pas = ev.deltaY < 0 ? 45 : -45;
+    for (const t of toks) {
+      const td = t.document, e = _teMolette.get(td.id) ?? { n: 0, h: null };
+      e.n += pas; clearTimeout(e.h);
+      e.h = setTimeout(async () => {
+        _teMolette.delete(td.id);
+        const a = td.getFlag(MOD, "orient")?.angle ?? 0;
+        try { await orienter(td, a + e.n); } catch (er) { console.warn("Torg-MJ | molette", er); }
+      }, 180);
+      _teMolette.set(td.id, e);
+    }
+  } catch (e) {}
+}, { capture: true, passive: false });
+
+/* Réparation unique : véhicules déformés par l'ancien Ctrl + molette → taille du prototype (fiche) */
+Hooks.once("ready", () => setTimeout(async () => {
+  try {
+    if (!estMJActif() || game.settings.get(MOD, "repTaille115")) return;
+    for (const sc of game.scenes) for (const td of sc.tokens) {
+      const f = td.getFlag(MOD, "orient"); if (!f || !estVehicule(td)) continue;
+      const pt = td.actor?.prototypeToken; if (!pt) continue;
+      const [a, b] = [Math.min(pt.width, pt.height), Math.max(pt.width, pt.height)], [c, d] = [Math.min(f.w0, f.h0), Math.max(f.w0, f.h0)];
+      if (Math.abs(a - c) < 0.01 && Math.abs(b - d) < 0.01) continue;
+      const portrait = (f.h0 ?? 1) >= (f.w0 ?? 1);
+      await td.update({ [`flags.${MOD}.orient.w0`]: portrait ? a : b, [`flags.${MOD}.orient.h0`]: portrait ? b : a }, { teOrient: true });
+      if (sc.id === canvas.scene?.id) try { await orienter(td, f.angle ?? 0); } catch (e) {}
+      else { const swap = ((f.angle ?? 0) - ((f.angle ?? 0) % 90)) % 180 !== 0, w = swap ? (portrait ? b : a) : (portrait ? a : b), h = swap ? (portrait ? a : b) : (portrait ? b : a);
+        const g = sc.grid.size, cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
+        await td.update({ width: w, height: h, x: cx - w * g / 2, y: cy - h * g / 2 }, { teOrient: true }); }
+      console.log(`Torg-MJ | ${td.name} (${sc.name}) : taille remise à celle de la fiche (${a}×${b})`);
+    }
+    await game.settings.set(MOD, "repTaille115", true);
+  } catch (e) { console.warn("Torg-MJ | réparation des tailles", e); }
+}, 4000));
+Hooks.once("init", () => game.settings.register(MOD, "repTaille115", { scope: "world", config: false, type: Boolean, default: false }));
