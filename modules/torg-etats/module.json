@@ -2,7 +2,7 @@
   "id": "torg-etats",
   "title": "Torg – États lisibles",
   "description": "Retire Déstabilisé / Vulnérable (et Très…) à la fin du prochain tour de la cible, et affiche les états actifs en grand, avec une explication courte. Palette d'états rapides pour le MJ.",
-  "version": "1.97.1",
+  "version": "1.98.0",
   "compatibility": {
     "minimum": "12",
     "verified": "14"

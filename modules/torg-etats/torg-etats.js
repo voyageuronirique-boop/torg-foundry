@@ -6029,3 +6029,74 @@ Hooks.on("getHeaderControlsActorSheetV2", (app, controls) => {
   controls.push({ action: "teContra", icon: "fa-solid fa-bolt", label: "Contradictions et Déferlement", onClick: () => fenetreContradictions(a) });
 });
 globalThis.TorgContradiction = { tester: testContradiction, deferlement, fenetre: fenetreContradictions };
+
+
+/* ===== 69. Un véhicule qui fonce dans un autre véhicule, une monture, un personnage ou un objet posé =====
+   Même logique que les murs : le véhicule s'arrête au contact et la fenêtre de Percussion s'ouvre chez le MJ
+   (Règles p.133 : test de Véhicules contre la défense de la cible, chacun prend la Résistance de l'autre + DB).
+   Une monture qui se déplace ne percute pas (ce n'est pas une règle de Torg) ; elle peut en revanche être percutée. */
+function jetonSurTrajet(vd, positions) {
+  const g = vd.parent.grid.size, W = vd.width * g, H = vd.height * g, e = g * 0.15;
+  let exclus = new Set([vd.id]);
+  try { for (const r of (RIDE_API()?.RiderTokenIDs?.(vd) ?? [])) exclus.add(r?.id ?? r); } catch (er) {}
+  const A0 = positions[0];
+  const recouvre = (x, y, b) => x < b.x + b.width - e && x + W > b.x + e && y < b.y + b.height - e && y + H > b.y + e;
+  const cibles = canvas.tokens.placeables.filter(t => !exclus.has(t.id) && !t.document.hidden && t.bounds && !recouvre(A0.x, A0.y, t.bounds)
+    && !(RIDE_API()?.isRider?.(t.document) && exclus.has(RIDE_API()?.RiddenToken?.(t.document)?.id)));
+  for (let i = 1; i < positions.length; i++) {
+    const A = positions[i - 1], B = positions[i], dx = B.x - A.x, dy = B.y - A.y;
+    let best = null;
+    for (const t of cibles) {
+      const b = t.bounds;
+      const inter = (p, d, lo, hi) => {             // t pour lesquels lo < p + d·t < hi
+        if (Math.abs(d) < 1e-9) return (p > lo && p < hi) ? [-Infinity, Infinity] : null;
+        const t1 = (lo - p) / d, t2 = (hi - p) / d; return [Math.min(t1, t2), Math.max(t1, t2)];
+      };
+      const ix = inter(A.x, dx, b.x - W + e, b.x + b.width - e), iy = inter(A.y, dy, b.y - H + e, b.y + b.height - e);
+      if (!ix || !iy) continue;
+      const tin = Math.max(ix[0], iy[0]), tout = Math.min(ix[1], iy[1]);
+      if (tin > tout || tin > 1 || tout < 0) continue;
+      const tt = Math.max(0, tin);
+      if (!best || tt < best.t) best = { t: tt, tok: t };
+    }
+    if (best) return { ...best, i, A, B };
+  }
+  return null;
+}
+async function arreterEtPercuter(vd, hit) {
+  if (vd._tePercuEnCours) return;
+  vd._tePercuEnCours = true;
+  try {
+    const g = vd.parent.grid.size, L = Math.hypot(hit.B.x - hit.A.x, hit.B.y - hit.A.y) || 1;
+    const t = Math.max(0, hit.t - (g * 0.05) / L);
+    await deplacerLibre(vd, { x: Math.round(hit.A.x + (hit.B.x - hit.A.x) * t), y: Math.round(hit.A.y + (hit.B.y - hit.A.y) * t) });
+    if (game.user.isGM) await percuterJeton(vd.object, hit.tok);
+    else {
+      game.socket.emit(CANAL, { type: "percuJeton", sceneId: vd.parent.id, vid: vd.id, cid: hit.tok.id, userId: game.user.id });
+      ui.notifications.info(`${vd.name} percute ${hit.tok.name} : le MJ décide de la suite.`);
+    }
+  } catch (e) { console.warn("Torg-MJ | percussion d'un jeton", e); }
+  finally { vd._tePercuEnCours = false; }
+}
+Hooks.on("preMoveToken", (td, movement) => {
+  try {
+    if (!canvas.ready || td.parent !== canvas.scene || !actif("percussion")) return;
+    if (!estVehicule(td) || estMonture(td) || td._teLibre || _teReorient.has(td.id)) return;
+    if (td._tePercuEnCours) return false;
+    const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
+    if (!wps.length && movement.destination) wps.push(movement.destination);
+    const pos = [{ x: td.x, y: td.y }, ...wps.filter(p => p && Number.isFinite(p.x)).map(p => ({ x: p.x, y: p.y }))];
+    if (pos.length < 2) return;
+    const hit = jetonSurTrajet(td, pos); if (!hit) return;
+    setTimeout(() => arreterEtPercuter(td, hit), 0);
+    return false;
+  } catch (e) { console.warn("Torg-MJ | trajet du véhicule", e); }
+});
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, async (msg) => {
+    if (msg?.type !== "percuJeton" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
+    if (canvas.scene?.id !== msg.sceneId) return ui.notifications.info("Percussion signalée sur une autre scène.");
+    const v = canvas.tokens.get(msg.vid), c = canvas.tokens.get(msg.cid);
+    if (v && c) percuterJeton(v, c);
+  });
+});
