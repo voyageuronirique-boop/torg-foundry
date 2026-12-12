@@ -2354,9 +2354,10 @@ async function imageTournee(src, angle) {
   } catch (e) { try { await FP.createDirectory("data", dossier); } catch (e2) {} }
   const img = new Image();
   img.src = src; await img.decode();
-  const swap = angle % 180 !== 0;
+  const swap = angle % 180 !== 0, diag = angle % 90 !== 0;
   const c = document.createElement("canvas");
-  c.width = swap ? img.naturalHeight : img.naturalWidth; c.height = swap ? img.naturalWidth : img.naturalHeight;
+  if (diag) { const cote = Math.ceil((img.naturalWidth + img.naturalHeight) / Math.SQRT2); c.width = cote; c.height = cote; }   // diagonale : image carrée
+  else { c.width = swap ? img.naturalHeight : img.naturalWidth; c.height = swap ? img.naturalWidth : img.naturalHeight; }
   const ctx = c.getContext("2d");
   ctx.translate(c.width / 2, c.height / 2); ctx.rotate(angle * Math.PI / 180);
   ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
@@ -2377,6 +2378,12 @@ async function dimsImage(src) {
    largeur/hauteur échangées selon l'angle. Les images de véhicules regardent vers le haut. */
 /* Angle de l'image (quart de tour) : une diagonale (45°, 135°…) garde l'image et le gabarit du quart précédent */
 const angleBase = (a) => { a = (((Number(a) || 0) % 360) + 360) % 360; return a - (a % 90); };
+/* Taille du gabarit pour un angle : quart de tour = largeur/hauteur échangées ; diagonale = carré (image tournée à 45° dans le fichier) */
+function dimsOrient(w0, h0, angle) {
+  const a = (((Number(angle) || 0) % 360) + 360) % 360;
+  if (a % 90) { const c = Math.max(1, Math.round((w0 + h0) / Math.SQRT2 * 2) / 2); return { w: c, h: c }; }
+  return a % 180 ? { w: h0, h: w0 } : { w: w0, h: h0 };
+}
 async function orienter(td, angle) {
   let f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
   // image changée à la main (autre apparence, fiche du jeton) : elle devient la nouvelle image de base
@@ -2403,22 +2410,21 @@ async function orienter(td, angle) {
       f.w0 = w0; f.h0 = h0;
     }
   } catch (e) {}
-  // 8 directions : l'image est tournée par quarts de tour (gabarit inchangé), les diagonales ajoutent 45° de rotation au jeton
+  // 8 directions : l'image elle-même est tournée (fichier), la rotation du jeton reste à 0 (Rideable et Foundry restent tranquilles)
   angle = ((Math.round(angle / 45) * 45) % 360 + 360) % 360;
-  const biais = angle % 90, angleTotal = angle;
-  angle -= biais;
+  const angleTotal = angle, biais = 0;
   const src = await imageTournee(f.src, angle);
   const g = td.parent.grid.size;
   const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
   const swap = angle % 180 !== 0;
-  const w = swap ? f.h0 : f.w0, h = swap ? f.w0 : f.h0;
+  const { w, h } = dimsOrient(f.w0, f.h0, angle);
   const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
   // centre conservé au pixel près (pas de calage sur la grille : sinon chaque rotation décale le véhicule)
   const maj = { width: w, height: h, x: Math.round((cx - w * g / 2) * 100) / 100, y: Math.round((cy - h * g / 2) * 100) / 100, rotation: biais,
     "texture.src": src, [`flags.${MOD}.orient`]: { angle: angleTotal, src: f.src, w0: f.w0, h0: f.h0 } };
   // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
-  if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swap ? "width" : "height";
-  appliquerDebord(td, maj, debordDe(td), angle);
+  if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = angle % 90 ? "width" : swap ? "width" : "height";
+  appliquerDebord(td, maj, debordDe(td), angle % 90 ? 0 : angle);
   // passagers : leur place à bord tourne avec le véhicule (sinon le conducteur se retrouve à côté de la voiture)
   const delta = ((((angleTotal - (td.getFlag(MOD, "orient")?.angle ?? 0)) % 360) + 360) % 360);
   const quarts = delta;   // (non nul = il faut replacer les passagers)
@@ -5423,9 +5429,9 @@ for (const h of ["canvasReady", "createWall", "updateWall", "deleteWall"]) Hooks
 const dec = (x) => { try { return decodeURIComponent(String(x ?? "")); } catch (e) { return String(x ?? ""); } };
 function orientIncoherente(td) {
   const f = td.getFlag(MOD, "orient"); if (!f?.src || f.w0 == null) return false;
-  const a = angleBase(f.angle), swap = a % 180 !== 0;
+  const a = (((f.angle ?? 0) % 360) + 360) % 360;
   const srcAttendue = a ? `torg-donnees/rotations/${nomRotation(f.src, a)}` : f.src;
-  const wA = swap ? f.h0 : f.w0, hA = swap ? f.w0 : f.h0;
+  const { w: wA, h: hA } = dimsOrient(f.w0, f.h0, a);
   const cur = dec(td.texture.src);
   const imageOk = cur === dec(srcAttendue) || cur.endsWith("/" + dec(srcAttendue).split("/").pop());
   const tailleOk = Math.abs(td.width - wA) < 0.01 && Math.abs(td.height - hA) < 0.01;
