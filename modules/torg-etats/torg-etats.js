@@ -5631,7 +5631,17 @@ function estMonture(vd) {
   const tech = Number(a.system?.axioms?.tech);
   return (Number.isFinite(tech) && tech > 0 && tech <= 7) || RX_MONTURE.test(a.name ?? "") || RX_MONTURE.test(vd.name ?? "");
 }
-const serrureDe = (vd) => estMonture(vd) ? { verrouille: false, cles: true, demarre: true } : ({ ...SERRURE_DEF, ...(vd?.getFlag?.(MOD, "serrure") ?? {}) });
+/* Deux-roues et engins sans portières : jamais verrouillés (on monte dessus), mais il faut les clés ou les démarrer.
+   Engins sans moteur (vélo, charrette, barque…) : ni serrure ni démarrage. */
+const RX_OUVERT = /moto|scooter|mobylette|cyclomoteur|side-?car|quad|jet-?ski|motoneige|hoverboard|bike/i;
+const RX_SANS_MOTEUR = /vélo|velo|bicyclette|charrette|calèche|carriole|chariot|diligence|barque|canoë|canoe|kayak|radeau|pirogue|traîneau|bicycle|cart|wagon/i;
+const nomsVeh = (vd) => `${vd?.actor?.name ?? ""} ${vd?.name ?? ""}`;
+const serrureDe = (vd) => {
+  if (estMonture(vd) || RX_SANS_MOTEUR.test(nomsVeh(vd))) return { verrouille: false, cles: true, demarre: true };
+  const s = { ...SERRURE_DEF, ...(vd?.getFlag?.(MOD, "serrure") ?? {}) };
+  if (RX_OUVERT.test(nomsVeh(vd))) s.verrouille = false;
+  return s;
+};
 const estVehicule = (vd) => vd?.actor?.type === "vehicle";
 async function majSerrure(vd, maj, texte) {
   await vd.setFlag(MOD, "serrure", { ...serrureDe(vd), ...maj });
@@ -5787,14 +5797,14 @@ Hooks.on("renderTokenHUD", (hud, html) => {
   bm.innerHTML = `<i class="fa-solid ${mont ? "fa-horse" : "fa-car"}"></i>`;
   bm.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await td.setFlag(MOD, "monture", !mont); hud.render?.(); });
   col.append(bm);
-  if (mont) return;
+  if (mont || RX_SANS_MOTEUR.test(nomsVeh(td))) return;
   const b = (cle, on, iconOn, iconOff, titre) => {
     const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-serrure${on ? " active" : ""}`;
     x.dataset.tooltip = titre; x.innerHTML = `<i class="fa-solid ${on ? iconOn : iconOff}"></i>`;
     x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await majSerrure(td, { [cle]: !serrureDe(td)[cle] }); hud.render?.(); });
     col.append(x);
   };
-  b("verrouille", s.verrouille, "fa-lock", "fa-lock-open", s.verrouille ? "Verrouillé (clic : ouvrir)" : "Ouvert (clic : verrouiller)");
+  if (!RX_OUVERT.test(nomsVeh(td))) b("verrouille", s.verrouille, "fa-lock", "fa-lock-open", s.verrouille ? "Verrouillé (clic : ouvrir)" : "Ouvert (clic : verrouiller)");
   b("cles", s.cles, "fa-key", "fa-key", s.cles ? "Clés présentes (clic : pas de clés)" : "Pas de clés (clic : clés présentes)");
   b("demarre", s.demarre, "fa-power-off", "fa-power-off", s.demarre ? "Moteur allumé (clic : éteindre)" : "Moteur éteint (clic : allumer)");
 });
