@@ -6422,6 +6422,7 @@ async function arreterEtPercuter(vd, hit) {
   } catch (e) { console.warn("Torg-MJ | percussion d'un jeton", e); }
   finally { vd._tePercuEnCours = false; }
 }
+Hooks.on("preMoveToken", (td, movement) => { try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
 Hooks.on("preMoveToken", (td, movement) => {
   try {
     if (!canvas.ready || td.parent !== canvas.scene || !actif("percussion")) return;
@@ -6613,6 +6614,7 @@ Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {
    Verte : pas de test. Orange / rouge : test de pilotage (ND selon l'allure, ajusté par la Maniabilité), le MJ valide.
    Le MJ déplace toujours librement ; le contrôle ne vise que les déplacements faits par les joueurs. */
 const GAB_PORTEE = { lente: 3, croisiere: 6, max: 9 };            // cases devant le véhicule
+const GAB_MIN = { lente: 0, croisiere: 3, max: 6 };               // distance minimum à parcourir (sinon freinage d'urgence)
 const GAB_PENTE = { lente: 1, croisiere: 0.5, max: 0.25 };         // écart latéral « vert » par case parcourue
 const GAB_ND = { orange: { lente: 8, croisiere: 10, max: 12 }, rouge: { lente: 10, croisiere: 12, max: 14 } };
 function classeVehicule(td) {
@@ -6657,17 +6659,33 @@ function dessinerGabarit(tok) {
     const cle = `${cx},${cy},${cap},${a},${td.width},${td.height}`;
     const old = _teGab.get(td.id); if (old && !old.destroyed && old._cle === cle) return;
     effacerGabarit(td.id);
-    const gr = new PIXI.Graphics(); gr.eventMode = "none"; gr._cle = cle;
+    const cont = new PIXI.Container(); cont.eventMode = "none"; cont._cle = cle;
+    const gr = new PIXI.Graphics(); gr.eventMode = "none"; cont.addChild(gr);
     const COUL = { vert: 0x3ddc84, orange: 0xf39c12, rouge: 0xe74c3c };
     const demi = (cap % 180 === 0 ? td.height : td.width) / 2;     // de l'avant du véhicule au centre
     const d = g * 0.4;
     for (let k = 1; k <= GAB_PORTEE[a]; k++) for (let j = -12; j <= 12; j++) {
       const z = zoneGabarit(td, k, j, a); if (!COUL[z]) continue;
       const px = cx + f.x * (demi + k - 0.5) * g + l.x * j * g, py = cy + f.y * (demi + k - 0.5) * g + l.y * j * g;
-      if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: COUL[z], alpha: 0.22 }).stroke({ width: 1, color: COUL[z], alpha: 0.6 });
-      else { gr.lineStyle(1, COUL[z], 0.6); gr.beginFill(COUL[z], 0.22); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
+      const frein = k <= GAB_MIN[a], col = frein ? 0x5dade2 : COUL[z], al = frein ? 0.16 : 0.22;
+      if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: col, alpha: al }).stroke({ width: 1, color: COUL[z], alpha: 0.6 });
+      else { gr.lineStyle(1, COUL[z], 0.6); gr.beginFill(col, al); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
     }
-    canvas.controls.addChild(gr); _teGab.set(td.id, gr);
+    const lib = (txt, k, coul) => {
+      const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
+      t.anchor?.set?.(0.5, 0.5); t.position.set(cx + f.x * (demi + k) * g, cy + f.y * (demi + k) * g); cont.addChild(t);
+    };
+    if (GAB_MIN[a]) {
+      // ligne de distance minimum, en travers de la trajectoire
+      const m = demi + GAB_MIN[a], L = 4;
+      const x1 = cx + f.x * m * g - l.x * L * g, y1 = cy + f.y * m * g - l.y * L * g, x2 = cx + f.x * m * g + l.x * L * g, y2 = cy + f.y * m * g + l.y * L * g;
+      if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 4, color: 0x5dade2, alpha: 0.95 });
+      else { gr.lineStyle(4, 0x5dade2, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
+      lib(`Freinage d'urgence (avant ${GAB_MIN[a]} cases)`, GAB_MIN[a] / 2, 0x9fd8ff);
+      lib(`Distance minimum : ${GAB_MIN[a]} cases`, GAB_MIN[a] + 0.15, 0xffffff);
+    }
+    lib(`Portée ${NOM_ALLURE[a]} : ${GAB_PORTEE[a]} cases`, GAB_PORTEE[a] + 0.4, 0xffffff);
+    canvas.controls.addChild(cont); _teGab.set(td.id, cont);
   } catch (e) { console.warn("Torg-MJ | gabarit", e); }
 }
 const majGabarits = () => { for (const id of [..._teGab.keys()]) if (!canvas.tokens.get(id)?.controlled) effacerGabarit(id); for (const t of canvas.tokens.controlled) dessinerGabarit(t); };
@@ -6686,45 +6704,161 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
   const prev = _teCapAvant.get(td.id);
   if (!prev || Date.now() - prev.t > 4000) _teCapAvant.set(td.id, { cap: capVehicule(td), t: Date.now() });
 });
-/* Fin d'un déplacement fait par un joueur : zone du gabarit → test éventuel, demandé au MJ */
-Hooks.on("moveToken", (td, movement, operation, user) => {
-  try {
-    if (!user || user.id !== game.user.id || game.user.isGM) return;
-    if (!estVehicule(td) || estMonture(td) || movement?.pending?.waypoints?.length) return;
-    const a = allureDe(td); if (!GAB_PORTEE[a]) return;
-    const o = movement?.origin, dst = movement?.destination ?? { x: td.x, y: td.y, width: td.width, height: td.height };
-    if (!o) return;
-    const prev = _teCapAvant.get(td.id); _teCapAvant.delete(td.id);
-    const cap = prev && Date.now() - prev.t < 15000 ? prev.cap : capVehicule(td);
-    const g = td.parent.grid.size, { f, l } = vecteursCap(cap);
-    const c0 = { x: o.x + (o.width ?? td.width) * g / 2, y: o.y + (o.height ?? td.height) * g / 2 };
-    const c1 = { x: dst.x + (dst.width ?? td.width) * g / 2, y: dst.y + (dst.height ?? td.height) * g / 2 };
-    const dx = (c1.x - c0.x) / g, dy = (c1.y - c0.y) / g;
+
+/* ----- 73 b. Trajet planifié par un joueur (Actions multiples, Règles p.122) -----
+   Le joueur trace son trajet avec des étapes (virages). Chaque tronçon est jugé sur le gabarit, par rapport au cap
+   qu'a le véhicule à ce moment-là. S'il y a des tronçons orange ou rouges : UN seul jet de pilotage pour tout le trajet,
+   −2 par test en plus (Actions multiples), comparé au ND de chaque zone, dans l'ordre. Le véhicule avance tronçon par
+   tronçon ; au premier échec, le MJ reprend la main (tout droit, dérapage, placement, arrêt). */
+function planTrajetJoueur(td, movement) {
+  if (game.user.isGM || !canvas.ready || td.parent !== canvas.scene) return;
+  if (!estVehicule(td) || estMonture(td) || td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
+  const a = allureDe(td); if (!GAB_PORTEE[a]) return;
+  const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x));
+  if (!wps.length && movement.destination) wps.push(movement.destination);
+  const g = td.parent.grid.size;
+  const pts = [{ x: td.x + td.width * g / 2, y: td.y + td.height * g / 2 }, ...wps.map(p => ({ x: p.x + (p.width ?? td.width) * g / 2, y: p.y + (p.height ?? td.height) * g / 2 }))];
+  if (pts.length < 2) return;
+  const prev = _teCapAvant.get(td.id);
+  const cap0 = prev && Date.now() - prev.t < 15000 ? prev.cap : capVehicule(td);
+  const plan = jugerTrajet(td, pts, cap0, a);
+  if (!plan.troncons.some(t => t.test) && !plan.loin && !plan.court) return;          // tout en vert : il roule normalement
+  _teCapAvant.delete(td.id);
+  game.socket.emit(CANAL, { type: "planTrajet", tokenUuid: td.uuid, pts, cap0, userName: game.user.name });
+  ui.notifications.info(plan.court ? `${td.name} : trajet trop court pour l'allure (minimum ${GAB_MIN[a]} cases) : freinage d'urgence ou distance minimum, le MJ tranche.` : `${td.name} : trajet avec ${plan.troncons.filter(t => t.test).length} manœuvre(s) à risque, le MJ fait lancer le test.`);
+  return false;
+}
+function jugerTrajet(td, pts, cap0, a = allureDe(td)) {
+  const g = td.parent.grid.size, troncons = [];
+  let cap = cap0, long = 0;
+  for (let i = 1; i < pts.length; i++) {
+    const { f, l } = vecteursCap(cap);
+    const dx = (pts[i].x - pts[i - 1].x) / g, dy = (pts[i].y - pts[i - 1].y) / g;
+    if (Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1) continue;
     const fwd = dx * f.x + dy * f.y, lat = dx * l.x + dy * l.y;
-    const zone = zoneGabarit(td, fwd, lat, a);
-    if (!zone || zone === "vert") return;
-    game.socket.emit(CANAL, { type: "manoeuvre", tokenUuid: td.uuid, zone, allure: a, userName: game.user.name });
-    if (zone === "hors" || zone === "loin") ui.notifications.warn(`${td.name} : déplacement hors du gabarit (${zone === "loin" ? "trop loin pour l'allure" : "virage trop serré"}), le MJ tranche.`);
-    else ui.notifications.info(`${td.name} : manœuvre en zone ${zone}, test de pilotage demandé au MJ.`);
-  } catch (e) { console.warn("Torg-MJ | manœuvre", e); }
-});
-async function traiterManoeuvre(msg) {
-  const td = await fromUuid(msg.tokenUuid); if (!td) return;
-  const nomZ = { orange: "orange", rouge: "rouge", hors: "hors gabarit (virage trop serré)", loin: "hors gabarit (trop loin pour l'allure)" }[msg.zone];
-  const zoneTest = msg.zone === "orange" ? "orange" : "rouge";
-  const nd = ndManoeuvre(td, zoneTest, msg.allure) ?? 10;
-  const choix = await foundry.applications.api.DialogV2.wait({
-    window: { title: `${td.name} : manœuvre`, icon: "fa-solid fa-route" },
-    content: `<p><b>${msg.userName}</b> a fait manœuvrer <b>${td.name}</b> en zone <b>${nomZ}</b> (allure ${NOM_ALLURE[msg.allure]}).</p>
-      <p>Test de pilotage conseillé : <b>ND ${nd}</b> (${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}). En cas d'échec : dérapage (Collision).</p>`,
-    buttons: [{ action: "jet", label: `Demander le test (ND ${nd})`, icon: "fa-solid fa-dice-d20", default: true },
-              { action: "ok", label: "Laisser passer", icon: "fa-solid fa-check" }],
+    let zone = zoneGabarit(td, fwd, lat, a);
+    if (zone === "loin") zone = Math.abs(lat) <= fwd * GAB_PENTE[a] * classeVehicule(td).m + 0.01 ? "vert" : "orange";   // la longueur est jugée sur tout le trajet
+    const test = zone === "orange" || zone === "rouge" || zone === "hors";
+    const nd = test ? (ndManoeuvre(td, zone === "orange" ? "orange" : "rouge", a) + (zone === "hors" ? 2 : 0)) : null;
+    troncons.push({ de: pts[i - 1], vers: pts[i], cap, zone, test, nd, len: Math.hypot(dx, dy) });
+    long += Math.hypot(dx, dy);
+    cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) ?? cap;
+  }
+  return { troncons, loin: long > GAB_PORTEE[a] + 0.5, court: long < (GAB_MIN[a] ?? 0) - 0.5, long, capFin: cap };
+}
+async function arriveA(td, c, delai = 8000) {
+  const g = td.parent.grid.size, t0 = Date.now();
+  await new Promise(r => setTimeout(r, 150));
+  while (Date.now() - t0 < delai) {
+    const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
+    if (Math.hypot(cx - c.x, cy - c.y) < g * 0.5 && !td.object?.animationContexts?.size && !_teReorient.has(td.id)) return true;
+    if (td._tePercuEnCours) return false;
+    await new Promise(r => setTimeout(r, 120));
+  }
+  return false;
+}
+async function rouler(td, c) {
+  const g = td.parent.grid.size, snap = (v) => Math.round(v / (g / 2)) * (g / 2);
+  try { await td.move([{ x: snap(c.x - td.width * g / 2), y: snap(c.y - td.height * g / 2) }]); } catch (e) {}
+  return arriveA(td, c);
+}
+/* Un seul jet du conducteur ; le MJ voit le total et peut le corriger */
+async function totalConduite(vd, titre) {
+  const c = conducteurDe(vd), comp = competenceConduite(vd);
+  let total = null, mishap = false;
+  if (c) {
+    const att = attendreJetConduite(c.actor, comp);
+    let lance = true;
+    if (c.user) {
+      game.socket.emit(CANAL, { type: "jetConduite", userId: c.user.id, actorUuid: c.actor.uuid, comp, titre });
+      ui.notifications.info(`${c.user.name} lance le test de ${NOM_COMP[comp]} de ${c.actor.name}…`);
+    } else {
+      lance = await foundry.applications.api.DialogV2.confirm({ window: { title: titre },
+        content: `<p>Le conducteur est <b>${c.actor.name}</b> (sans joueur connecté). Lancer son test de <b>${NOM_COMP[comp]}</b> ?</p>`,
+        yes: { label: "Lancer le test", icon: "fa-solid fa-dice-d20" }, no: { label: "Saisir le total" } });
+      if (lance) c.actor.rollSkill(comp);
+    }
+    if (lance) { const sm = await att; if (sm) { total = Number(sm.skillValue || 0) + Number(sm.bonus || 0) + Number(sm.modifiers || 0); mishap = Number(sm.rollTotal) === 1; } }
+  }
+  const r = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${titre} : total`, icon: "fa-solid fa-dice-d20" },
+    content: `<div class="te-aura-form"><p>${total != null ? `Total du test : <b>${total}</b>${mishap ? " — <b>échec critique (1)</b> !" : ""}.` : "Pas de jet reçu : indique le total."} Tu peux le corriger.</p>
+      <label>Total <input type="number" name="t" value="${total ?? 10}" style="width:5em"></label>
+      <label><input type="checkbox" name="m" ${mishap ? "checked" : ""}> Échec critique (rate la première manœuvre)</label></div>`,
+    buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ total: Number(b.form.elements.t.value) || 0, mishap: b.form.elements.m.checked }) },
+              { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
-  if (choix !== "jet") return;
-  const res = await resultatViaJet(td, "manœuvre serrée", "simple", nd, `zone ${zoneTest}, allure ${NOM_ALLURE[msg.allure]}`);
-  if (!res) return;
-  if (res === "echec") { if (td.object) await testCollision(td.object, "un dérapage"); }
-  else await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name} passe la manœuvre</h3><p>Zone ${zoneTest} réussie.</p></div>` });
+  return r && r !== "non" ? r : null;
 }
-Hooks.once("ready", () => game.socket.on(CANAL, (msg) => { if (msg?.type === "manoeuvre" && estResponsable()) traiterManoeuvre(msg); }));
+async function executerPlan(msg) {
+  const td = await fromUuid(msg.tokenUuid); if (!td?.object) return;
+  const a = allureDe(td), plan = jugerTrajet(td, msg.pts, msg.cap0, a);
+  const tests = plan.troncons.filter(t => t.test), n = tests.length, malus = Math.max(0, n - 1) * 2;
+  const NOMZ = { vert: "🟢 verte", orange: "🟠 orange", rouge: "🔴 rouge", hors: "⛔ hors gabarit" };
+  const lignes = plan.troncons.map((t, i) => `<li>Tronçon ${i + 1} : ${NOMZ[t.zone] ?? t.zone}${t.test ? ` — ND ${t.nd}` : ""}</li>`).join("");
+  const choix = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${td.name} : trajet planifié`, icon: "fa-solid fa-route" }, position: { width: 520 },
+    content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${NOM_ALLURE[a]}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
+      ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? `, <b>−${malus}</b> (Actions multiples, −2 par test en plus)` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
+      ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${GAB_PORTEE[a]}).</p>` : ""}
+      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${GAB_MIN[a]} cases en ${NOM_ALLURE[a]}). ${a === "croisiere" ? "Pour s'arrêter là : <b>freinage d'urgence</b> (test ND 10). Sinon il prolonge tout droit." : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
+      <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
+    buttons: [...(n ? [{ action: "jet", label: "Faire lancer le test", icon: "fa-solid fa-dice-d20", default: true }] : []),
+              { action: "libre", label: n ? "Laisser passer sans test" : "Laisser rouler", icon: "fa-solid fa-check", default: !n },
+              { action: "non", label: "Refuser le trajet", icon: "fa-solid fa-xmark" }],
+    rejectClose: false
+  });
+  if (!choix || choix === "non") return;
+  let jet = null;
+  if (choix === "jet") { jet = await totalConduite(td, `${td.name} : manœuvres`); if (!jet) return; }
+  const res = [];
+  let k = 0;
+  for (const t of plan.troncons) {
+    if (t.test && jet) {
+      const tot = jet.total - malus, ok = !(jet.mishap && k === 0) && tot >= t.nd; k++;
+      res.push(`Manœuvre ${k} (${NOMZ[t.zone]}) : ${tot} contre ND ${t.nd} → <b>${ok ? "réussie" : "ratée"}</b>`);
+      if (!ok) {
+        await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name} : manœuvre ratée !</h3><p>${res.join("<br>")}</p><p>Le MJ reprend la main.</p></div>` });
+        return reprendreMain(td, t);
+      }
+    }
+    if (!(await rouler(td, t.vers))) { if (res.length) await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name}</h3><p>${res.join("<br>")}</p><p>Trajet interrompu (obstacle).</p></div>` }); return; }
+  }
+  if (res.length) await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name} passe ses manœuvres</h3><p>${res.join("<br>")}</p></div>` });
+  if (plan.court) await distanceMinimum(td, plan, a);
+}
+/* Trajet plus court que la distance minimum de l'allure : freinage d'urgence (Croisière) ou il prolonge tout droit */
+async function distanceMinimum(td, plan, a) {
+  let c = "prolonger";
+  if (a === "croisiere") c = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${td.name} : distance minimum`, icon: "fa-solid fa-hand" },
+    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${GAB_MIN[a]} minimum en Croisière.</p>`,
+    buttons: [{ action: "frein", label: "Freinage d'urgence (test)", icon: "fa-solid fa-hand", default: true },
+              { action: "prolonger", label: `Prolonger tout droit (${GAB_MIN[a]} cases)`, icon: "fa-solid fa-arrow-up" },
+              { action: "rien", label: "Laisser là", icon: "fa-solid fa-check" }],
+    rejectClose: false
+  });
+  if (c === "frein") return freinageUrgence(td);
+  if (c !== "prolonger") return;
+  const g = td.parent.grid.size, { f } = vecteursCap(plan.capFin), reste = GAB_MIN[a] - plan.long;
+  const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
+  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<p>🚗 <b>${td.name}</b> est lancé : il parcourt au moins ${GAB_MIN[a]} cases (${NOM_ALLURE[a]}).</p>` });
+  return rouler(td, { x: cx + f.x * reste * g, y: cy + f.y * reste * g });
+}
+async function reprendreMain(td, t) {
+  const g = td.parent.grid.size, { f } = vecteursCap(t.cap);
+  const c = await foundry.applications.api.DialogV2.wait({
+    window: { title: `${td.name} : manœuvre ratée`, icon: "fa-solid fa-car-burst" },
+    content: `<p>Le conducteur rate sa manœuvre. Que se passe-t-il ?</p>`,
+    buttons: [{ action: "droit", label: "Il continue tout droit", icon: "fa-solid fa-arrow-up", default: true },
+              { action: "derapage", label: "Dérapage (Collision)", icon: "fa-solid fa-person-falling-burst" },
+              { action: "placer", label: "Je le place moi-même", icon: "fa-solid fa-hand-pointer" },
+              { action: "stop", label: "Il s'arrête là", icon: "fa-solid fa-stop" }],
+    rejectClose: false
+  });
+  if (c === "droit") return rouler(td, { x: t.de.x + f.x * t.len * g, y: t.de.y + f.y * t.len * g });
+  if (c === "derapage") return testCollision(td.object, "un dérapage");
+  if (c === "placer") return placerDansZone(td, 0, true);
+}
+Hooks.once("ready", () => game.socket.on(CANAL, (msg) => { if (msg?.type === "planTrajet" && estResponsable()) executerPlan(msg); }));
