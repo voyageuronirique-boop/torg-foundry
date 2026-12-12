@@ -7093,15 +7093,18 @@ window.addEventListener("wheel", (ev) => {
     if (!toks.length) { const h = canvas.tokens.hover; if (h && estRect(h.document) && h.document.isOwner) toks = [h]; }
     if (!toks.length) return;
     ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
-    const pas = ev.deltaY < 0 ? 45 : -45;
+    // une molette « douce » envoie plusieurs petits événements par cran : on additionne le défilement
+    // et on compte un huitième de tour par cran (≈100 px), jamais un par événement
+    const dy = ev.deltaY * (ev.deltaMode === 1 ? 33 : ev.deltaMode === 2 ? 100 : 1);
     for (const t of toks) {
-      const td = t.document, e = _teMolette.get(td.id) ?? { n: 0, h: null };
-      e.n += pas; clearTimeout(e.h);
+      const td = t.document, e = _teMolette.get(td.id) ?? { s: 0, h: null };
+      e.s += dy; clearTimeout(e.h);
       e.h = setTimeout(async () => {
         _teMolette.delete(td.id);
+        const crans = Math.max(1, Math.round(Math.abs(e.s) / 100)), pas = (e.s < 0 ? 45 : -45) * Math.min(crans, 7);
         const a = td.getFlag(MOD, "orient")?.angle ?? 0;
-        try { await orienter(td, a + e.n); } catch (er) { console.warn("Torg-MJ | molette", er); }
-      }, 180);
+        try { await orienter(td, a + pas); } catch (er) { console.warn("Torg-MJ | molette", er); }
+      }, 220);
       _teMolette.set(td.id, e);
     }
   } catch (e) {}
