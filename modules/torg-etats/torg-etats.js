@@ -2565,7 +2565,8 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
               if (cap !== undefined && libre) {
                 let voulu = (((cap - avantDe(vd)) % 360) + 360) % 360;
                 const actuel = (((vd.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
-                if (marcheArriere(vd, voulu, actuel)) voulu = actuel;
+                let lgP = 0; for (let i = 1; i < pts.length; i++) lgP += Math.max(Math.abs(pts[i].x - pts[i - 1].x), Math.abs(pts[i].y - pts[i - 1].y)) / g;
+                if (marcheArriere(vd, voulu, actuel, lgP)) voulu = actuel;
                 if (voulu !== actuel || !vd.getFlag(MOD, "orient")) await orienter(vd, voulu);
               }
               const snap = (x) => Math.round(x / (g / 2)) * (g / 2);
@@ -2597,7 +2598,8 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
     if (cap === undefined) return;
     let voulu = (((cap - avantDe(td)) % 360) + 360) % 360;
     const actuel = (((td.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
-    if (marcheArriere(td, voulu, actuel)) voulu = actuel;          // au pas, il recule sans faire demi-tour
+    { const gg = td.parent.grid.size; let lgP = 0; for (let i = 1; i < pts.length; i++) lgP += Math.max(Math.abs(pts[i].x - pts[i - 1].x), Math.abs(pts[i].y - pts[i - 1].y)) / gg;
+      if (marcheArriere(td, voulu, actuel, lgP)) voulu = actuel; }          // au pas, il recule sans faire demi-tour
     if (voulu === actuel && td.getFlag(MOD, "orient")) return;   // déjà dans le bon sens : on roule tel quel
     // centres des étapes (indépendants de la taille), pour relancer le trajet après le quart de tour
     const g = td.parent.grid.size;
@@ -6629,6 +6631,7 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     };
     const ICO = { arret: "fa-stop", pas: "fa-person-walking", lente: "fa-gauge-simple", croisiere: "fa-gauge", rapide: "fa-gauge-simple-high", max: "fa-gauge-high" };
     for (const k of ALLURES) b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${k === a ? " (actuelle)" : ""}`, () => choisirAllure(td, k), k === a ? "active" : "");
+    b("fa-rotate", "<b>Demi-tour sur place</b><br><small>au pas ou à l'arrêt ; se replace à 2 cases au plus</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demiTour(td), 50); return "fermer"; }, ["pas", "arret"].includes(a) ? "" : "te-inactif");
     b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] ? "te-plan" : "te-inactif");
     b("fa-hand", "Freinage d'urgence (action gratuite)<br><small>−2 crans ; ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>", () => freinageUrgence(td), ND_FREIN[a] ? "te-frein" : "te-inactif");
   } catch (e) {}
@@ -6668,9 +6671,23 @@ const GAB_PORTEE = { lente: 1, croisiere: 1, rapide: 1, max: 1 };            // 
    Exemple : Ford Taurus 160 km/h → Lente 20, Croisière 40, Rapide 60, Maximale 80 cases. */
 /* Au pas : éventail vert devant ET derrière (marche arrière), pas de pas de côté ; 6 cases (4 pour un gros véhicule) */
 const pasCases = (td) => classeVehicule(td).k === "gros" ? 4 : 6;
-function marcheArriere(td, voulu, actuel) {
-  if (!estVehicule(td) || estMonture(td) || allureDe(td) !== "pas") return false;
-  return Math.abs((((voulu - actuel) % 360) + 540) % 360 - 180) >= 135;
+/* Marche arrière : moitié de la distance « au pas » pour les deux-roues (pas de vraie marche arrière) et les montures */
+const reculMax = (td) => (estMonture(td) || ["deuxRoues", "velo"].includes(classeVehicule(td).k)) ? Math.floor(pasCases(td) / 2) : pasCases(td);
+function marcheArriere(td, voulu, actuel, longueur = 0) {
+  const arriere = Math.abs((((voulu - actuel) % 360) + 540) % 360 - 180) >= 135;
+  if (!arriere) return false;
+  if (estMonture(td)) return longueur <= reculMax(td) + 0.5;     // une bête recule de quelques pas ; plus loin, elle se retourne
+  return estVehicule(td) && allureDe(td) === "pas";
+}
+/* Demi-tour sur place (au pas ou à l'arrêt) : le véhicule se retourne et peut se replacer à 2 cases au plus */
+async function demiTour(td) {
+  const a = allureDe(td);
+  if (!["pas", "arret"].includes(a)) return ui.notifications.warn(`${td.name} : demi-tour sur place seulement au pas ou à l'arrêt (sinon, le gabarit).`);
+  const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
+  try { await orienter(td, angle + 180); } catch (e) { return ui.notifications.warn("Demi-tour impossible (voir la console F12)."); }
+  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<p>↩️ <b>${td.name}</b> fait demi-tour sur place.</p>` });
+  await new Promise(r => setTimeout(r, 300));
+  await placerDansZone(td, 2);
 }
 const PAS_CASES = 6, GAB_PLANCHER = { lente: 10, croisiere: 12, rapide: 14, max: 16 };
 const GAB_MIN_PART = { lente: 0, croisiere: 0.4, rapide: 0.55, max: 0.65 };   // distance minimum (sinon freinage d'urgence)
@@ -6741,11 +6758,12 @@ function dessinerGabarit(tok) {
       const gp = new PIXI.Graphics(); cont.addChild(gp); const n = pasCases(td), { f, l } = vecteursCap(cap);
       const P = (k, j) => [cx + f.x * k * g + l.x * j * g, cy + f.y * k * g + l.y * j * g];
       for (const sg of [1, -1]) {
-        const pts = [...P(0, -0.5), ...P(sg * (n + 0.5), -(n + 1)), ...P(sg * (n + 0.5), n + 1), ...P(0, 0.5)];
+        const m = sg > 0 ? n : reculMax(td);
+        const pts = [...P(0, -0.5), ...P(sg * (m + 0.5), -(m + 1)), ...P(sg * (m + 0.5), m + 1), ...P(0, 0.5)];
         if (V8()) gp.poly(pts).fill({ color: 0x3ddc84, alpha: 0.18 }).stroke({ width: 2, color: 0x3ddc84, alpha: 0.8 });
         else { gp.lineStyle(2, 0x3ddc84, 0.8); gp.beginFill(0x3ddc84, 0.18); gp.drawPolygon(pts); gp.endFill(); }
       }
-      const t = new PIXI.Text(`Au pas : ${n} cases, en avant ou en arrière`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
+      const t = new PIXI.Text(`Au pas : ${n} cases en avant, ${reculMax(td)} en arrière`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
       t.anchor?.set?.(0.5, 0.5); const q = P(n + 1, 0); t.position.set(q[0], q[1]); cont.addChild(t);
     } else remplirGabarit(cont, td, cx, cy, cap, a);
     canvas.controls.addChild(cont); _teGab.set(td.id, cont);
@@ -6833,11 +6851,13 @@ function planTrajetJoueur(td, movement) {
   if (allureDe(td) === "pas" && !game.user.isGM) {
     const g = td.parent.grid.size, w = [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x))];
     if (w.length < 2 && movement.destination) w.push(movement.destination);
-    let lg = 0, cap = _teCapAvant.get(td.id)?.cap ?? capVehicule(td);
+    let lg = 0, recul = 0, cap = _teCapAvant.get(td.id)?.cap ?? capVehicule(td);
     for (let i = 1; i < w.length; i++) {
       const dx = (w[i].x - w[i - 1].x) / g, dy = (w[i].y - w[i - 1].y) / g;
       lg += Math.max(Math.abs(dx), Math.abs(dy));
       const { f, l } = vecteursCap(cap), fwd = dx * f.x + dy * f.y, lat = dx * l.x + dy * l.y;
+      if (fwd < 0) recul += Math.max(Math.abs(dx), Math.abs(dy));
+      if (recul > reculMax(td) + 0.5) { ui.notifications.warn(`${td.name} : marche arrière limitée à ${reculMax(td)} cases.`); return false; }
       if (Math.abs(lat) > Math.abs(fwd) + 0.51) { ui.notifications.warn(`${td.name} est au pas : il avance ou recule (en biais s'il veut), mais pas de côté.`); return false; }
       const c = capDepuis(w[i - 1].x, w[i - 1].y, w[i].x, w[i].y);
       if (c != null) cap = fwd >= 0 ? c : (c + 180) % 360;
