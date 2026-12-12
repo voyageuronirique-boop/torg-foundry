@@ -2812,7 +2812,9 @@ function tuileTrace(scene, type, cx, cy, tailleCases, angleRad = Math.random() *
   const src = texture(type);
   if (!src) return null;
   const g = scene.grid.size, w = Math.round(tailleCases * g);
-  const d = { texture: { src }, x: Math.round(cx - w / 2), y: Math.round(cy - w / 2), width: w, height: w,
+  // Foundry v14 : x/y d'une tuile = son CENTRE (texture ancrée au milieu) ; avant : coin haut-gauche
+  const auCentre = (game.release?.generation ?? 0) >= 14;
+  const d = { texture: { src }, x: Math.round(auCentre ? cx : cx - w / 2), y: Math.round(auCentre ? cy : cy - w / 2), width: w, height: w,
     rotation: Math.round((angleRad * 180) / Math.PI) % 360, alpha, locked: true, flags: { [MOD]: { trace: type, t: Date.now() } } };
   if (tint) d.texture.tint = tint;
   if (type === "fumee") d.elevation = 1;   // flotte au-dessus des jetons, qu'on voit à travers
@@ -6371,4 +6373,28 @@ Hooks.once("ready", () => {
     const v = canvas.tokens.get(msg.vid), c = canvas.tokens.get(msg.cid);
     if (v && c) obstacleJeton(v, c);
   });
+});
+
+
+/* ===== 70. Monture ou véhicule retiré alors que quelqu'un est dessus =====
+   Rideable ne fait pas descendre les passagers proprement : ils restaient « montés » et sous le sol (altitude négative),
+   donc presque invisibles. On les fait descendre et on les remet à l'altitude du sol où était la monture. */
+Hooks.on("deleteToken", (td) => {
+  try {
+    if (!estResponsable() || td.parent !== canvas.scene) return;
+    const F = RIDE_API(); if (!F) return;
+    let ids = []; try { ids = (F.RiderTokenIDs?.(td) ?? []).map(x => x?.id ?? x); } catch (e) {}
+    if (!ids.length) ids = (td.flags?.Rideable?.RidersFlag ?? []).map(x => x?.id ?? x);
+    if (!ids.length) return;
+    const sol = Math.max(0, Number(td.elevation) || 0), sc = td.parent;
+    setTimeout(async () => {
+      for (const id of ids) {
+        const r = sc.tokens.get(id); if (!r) continue;
+        try { if (F.isRider?.(r)) await game.Rideable?.UnMount?.([r]); } catch (e) {}
+        try { if (r.flags?.Rideable?.RidingFlag) await r.update({ "flags.Rideable.RidingFlag": false, "flags.Rideable.addRiderHeightFlag": 0 }); } catch (e) {}
+        try { if ((Number(r.elevation) || 0) !== sol) await r.move([{ x: r.x, y: r.y, elevation: sol }], { RidingMovement: true }); } catch (e) {
+          try { await r.update({ elevation: sol }); } catch (e2) {} }
+      }
+    }, 800);
+  } catch (e) { console.warn("Torg-MJ | passagers d'une monture retirée", e); }
 });
