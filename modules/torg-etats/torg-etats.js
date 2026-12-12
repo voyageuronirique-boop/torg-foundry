@@ -4269,13 +4269,14 @@ async function percuterMur(tok, m) {
       <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
       <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
+      { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-car-burst", callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }
     ],
     rejectClose: false
   });
+  if (!r || r === "non") { eteindreMur(); return; }
+  if (r.jet) { r.res = await resultatViaJet(td, `percute un mur`, r.res); if (!r.res) { eteindreMur(); return; } }
   eteindreMur();
-  if (!r || r === "non") return;
   if (!canvas.scene?.walls.has(wd.id)) return ui.notifications.warn("Ce mur a déjà été modifié entre-temps.");
   etat.bles = wd.getFlag(MOD, "degatsMur")?.bles ?? 0;
   const mat = MATERIAUX_MUR[r.mat], resV = Number(actor.system?.toughness) || 10, vit = r.vit;
@@ -4419,12 +4420,13 @@ async function percuterJeton(tok, cible) {
       <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
       <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
+      { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-car-burst", callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
   eteindreMur();
   if (!r || r === "non") return;
+  if (r.jet) { r.res = await resultatViaJet(td, `percute ${cible.name}`, r.res); if (!r.res) return; }
   const mat = objet ? MATERIAUX_MUR[r.mat] : null, resCible = objet ? mat.res : resC;
   const resV = Number(actor.system?.toughness) || 10, vit = r.vit;
   const torgDamage = await fonctionDegats();
@@ -4580,6 +4582,71 @@ function champAllure(actor, defaut = "lente") {
 }
 const allureChoisie = (actor, form) => allures(actor)[form?.elements?.allure?.value] ?? allures(actor).lente;
 
+/* ----- Le test de conduite est lancé par le conducteur (son joueur, ou le MJ pour un PNJ), puis le MJ valide ----- */
+const competenceConduite = (vd) => estMonture(vd) ? "beastRiding" : ({ air: "airVehicles", water: "waterVehicles" }[vd?.actor?.system?.type] ?? "landVehicles");
+const NOM_COMP = { landVehicles: "Véhicules terrestres", airVehicles: "Véhicules aériens", waterVehicles: "Véhicules aquatiques", beastRiding: "Équitation" };
+const CODE_RES = { 1: "echec", 2: "echec", 3: "simple", 4: "superieur", 5: "spectaculaire" };
+const TXT_RES = { echec: "Échec", simple: "Succès Simple", superieur: "Succès Supérieur", spectaculaire: "Succès Spectaculaire" };
+function conducteurDe(vd) {
+  const F = RIDE_API();
+  let ids = []; try { ids = (F?.RiderTokenIDs?.(vd) ?? []).map(x => x?.id ?? x); } catch (e) {}
+  const riders = ids.map(id => vd.parent.tokens.get(id)).filter(Boolean);
+  let pilote = null; try { pilote = riders.find(r => F?.isPilotedby?.(vd, r)); } catch (e) {}
+  const tok = pilote ?? riders[0] ?? null; if (!tok?.actor) return null;
+  const user = game.users.find(u => !u.isGM && u.active && tok.actor.testUserPermission?.(u, "OWNER")) ?? null;
+  return { tok, actor: tok.actor, user };
+}
+function attendreJetConduite(actor, comp, delai = 300000) {
+  return new Promise(res => {
+    let fini = false;
+    const id = Hooks.on("createChatMessage", (msg) => {
+      const s = msg.system; if (!s?.testType || s.skillName !== comp) return;
+      const aid = (s.actor ?? "").split(".").pop(); if (aid !== actor.id && msg.speaker?.actor !== actor.id) return;
+      fini = true; Hooks.off("createChatMessage", id); res(Number(s.result) || null);
+    });
+    setTimeout(() => { if (!fini) { Hooks.off("createChatMessage", id); res(null); } }, delai);
+  });
+}
+async function resultatViaJet(vd, quoi, defaut = "simple") {
+  const c = conducteurDe(vd), comp = competenceConduite(vd);
+  let code = null;
+  if (c) {
+    const att = attendreJetConduite(c.actor, comp);
+    if (c.user) {
+      game.socket.emit(CANAL, { type: "jetConduite", userId: c.user.id, actorUuid: c.actor.uuid, comp, titre: `${vd.name} ${quoi}` });
+      ui.notifications.info(`${c.user.name} lance le test de ${NOM_COMP[comp]} de ${c.actor.name}…`);
+    } else {
+      const go = await foundry.applications.api.DialogV2.confirm({ window: { title: `${vd.name} ${quoi}` },
+        content: `<p>Le conducteur est <b>${c.actor.name}</b> (sans joueur connecté). Lancer son test de <b>${NOM_COMP[comp]}</b> ?</p>`,
+        yes: { label: "Lancer le test", icon: "fa-solid fa-dice-d20" }, no: { label: "Choisir à la main" } });
+      if (go) c.actor.rollSkill(comp); else code = defaut;
+    }
+    if (!code) { const r = await att; code = r ? CODE_RES[r] : null; }
+  } else ui.notifications.warn(`${vd.name} : personne à bord, choisis le résultat.`);
+  // le MJ valide (ou corrige) le résultat
+  const opts = Object.entries(TXT_RES).map(([k, t]) => `<option value="${k}" ${k === (code ?? defaut) ? "selected" : ""}>${t}</option>`).join("");
+  return foundry.applications.api.DialogV2.wait({
+    window: { title: `${vd.name} ${quoi} : résultat`, icon: "fa-solid fa-dice-d20" },
+    content: `<div class="te-aura-form"><p>${code ? `Le test donne : <b>${TXT_RES[code]}</b>.` : "Pas de jet reçu."} Tu peux le corriger avant d'appliquer.</p><label>Résultat <select name="res">${opts}</select></label></div>`,
+    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => b.form.elements.res.value },
+              { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
+    rejectClose: false
+  }).then(v => (v && v !== "non") ? v : null);
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, async (msg) => {
+    if (msg?.type !== "jetConduite" || msg.userId !== game.user.id) return;
+    const actor = await fromUuid(msg.actorUuid); if (!actor) return;
+    const go = await foundry.applications.api.DialogV2.wait({
+      window: { title: msg.titre, icon: "fa-solid fa-car-burst" },
+      content: `<p><b>${msg.titre}</b> !</p><p>Lance ton test de <b>${NOM_COMP[msg.comp] ?? msg.comp}</b> (${actor.name}).</p>`,
+      buttons: [{ action: "ok", label: "Lancer le test", icon: "fa-solid fa-dice-d20", default: true }],
+      rejectClose: false
+    });
+    if (go) actor.rollSkill(msg.comp);
+  });
+});
+
 /* ----- Obstacle sur la route : le conducteur l'évite (Collision) ou le percute exprès (Percussion) — Règles p.133 ----- */
 async function choixConducteur(vd, obstacle) {
   const r = await foundry.applications.api.DialogV2.wait({
@@ -4615,11 +4682,12 @@ async function testCollision(tok, obstacle) {
       <label>Zone (cases) <input type="number" name="rayon" value="${RX_OUVERT.test(nomsVeh(td)) ? 6 : 4}" min="1" max="20" style="width:4em"></label>
       <label>Qui le place ? <select name="qui"><option value="joueur" selected>Le joueur qui conduit (zone)</option><option value="mj">Le MJ, librement (saut, cascade…)</option><option value="aucun">Personne : il reste là</option></select></label>
       <label><input type="checkbox" name="toujours"> Se dégager aussi après un Échec, Simple ou Supérieur</label></div>`,
-    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
+    buttons: [{ action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-check", callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
   if (!r || r === "non") return { annule: true };
+  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res); if (!r.res) return { annule: true }; }
   const deg = { rayon: r.rayon, qui: r.qui };
   const fini = (out) => { if (deg.qui !== "aucun" && (r.res === "spectaculaire" || r.toujours)) lancerDegagement(td, deg); return out; };
   if (r.res === "spectaculaire") {
