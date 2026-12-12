@@ -4709,7 +4709,8 @@ Hooks.once("ready", () => {
     const actor = await fromUuid(msg.actorUuid); if (!actor) return;
     const go = await foundry.applications.api.DialogV2.wait({
       window: { title: msg.titre, icon: "fa-solid fa-car-burst" },
-      content: `<p><b>${msg.titre}</b> !</p><p>Lance ton test de <b>${NOM_COMP[msg.comp] ?? msg.comp}</b> (${actor.name}).</p>`,
+      content: `<p><b>${msg.titre}</b> !</p><p>Lance ton test de <b>${NOM_COMP[msg.comp] ?? msg.comp}</b> (${actor.name}).</p>
+        ${msg.multi > 1 ? `<p style="border-left:4px solid #f39c12;padding-left:6px">⚠️ <b>${msg.multi} manœuvres = Actions multiples.</b><br>Dans la fenêtre du jet, règle <b>Actions multiples sur ${msg.multi}</b> (malus −${(msg.multi - 1) * 2}).</p>` : ""}`,
       buttons: [{ action: "ok", label: "Lancer le test", icon: "fa-solid fa-dice-d20", default: true }],
       rejectClose: false
     });
@@ -6877,29 +6878,36 @@ async function rouler(td, c) {
 }
 /* Un seul jet du conducteur ; le MJ voit le total et peut le corriger */
 async function totalConduite(vd, titre, nds = []) {
+  const multi = nds.length;
   const c = conducteurDe(vd), comp = competenceConduite(vd);
-  let total = null, mishap = false;
+  let total = null, mishap = false, regle = null, ma = 0;
   if (c) {
     const att = attendreJetConduite(c.actor, comp);
     let lance = true;
     if (c.user) {
-      game.socket.emit(CANAL, { type: "jetConduite", userId: c.user.id, actorUuid: c.actor.uuid, comp, titre });
-      ui.notifications.info(`${c.user.name} lance le test de ${NOM_COMP[comp]} de ${c.actor.name}…`);
+      game.socket.emit(CANAL, { type: "jetConduite", userId: c.user.id, actorUuid: c.actor.uuid, comp, titre, multi });
+      ui.notifications.info(`${c.user.name} lance le test de ${NOM_COMP[comp]} de ${c.actor.name}${multi > 1 ? ` (Actions multiples : ${multi})` : ""}…`);
     } else {
       lance = await foundry.applications.api.DialogV2.confirm({ window: { title: titre },
-        content: `<p>Le conducteur est <b>${c.actor.name}</b> (sans joueur connecté). Lancer son test de <b>${NOM_COMP[comp]}</b> ?</p>`,
+        content: `<p>Le conducteur est <b>${c.actor.name}</b> (sans joueur connecté). Lancer son test de <b>${NOM_COMP[comp]}</b> ?</p>${multi > 1 ? `<p>⚠️ Règle <b>Actions multiples sur ${multi}</b> dans la fenêtre du jet.</p>` : ""}`,
         yes: { label: "Lancer le test", icon: "fa-solid fa-dice-d20" }, no: { label: "Saisir le total" } });
       if (lance) c.actor.rollSkill(comp);
     }
-    if (lance) { const sm = await att; if (sm) { total = Number(sm.skillValue || 0) + Number(sm.bonus || 0) + Number(sm.modifiers || 0); mishap = Number(sm.rollTotal) === 1; } }
+    if (lance) { const sm = await att; if (sm) { total = Number(sm.skillValue || 0) + Number(sm.bonus || 0) + Number(sm.modifiers || 0); mishap = Number(sm.rollTotal) === 1; regle = Number(sm.multiModifier) || 0; ma = Number(sm.maneuverModifier) || 0; } }
   }
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${titre} : total`, icon: "fa-solid fa-dice-d20" },
     content: `<div class="te-aura-form"><p>${total != null ? `Total du test : <b>${total}</b>${mishap ? " — <b>échec critique (1 au dé)</b> : la première manœuvre est ratée !" : ""}` : "Pas de jet reçu : indique le total."}</p>
-      ${nds.length ? `<p>À battre : ${nds.map((n, i) => `manœuvre ${i + 1} <b>ND ${n}</b>${total != null ? (!(mishap && i === 0) && total >= n ? " ✅" : " ❌") : ""}`).join(" · ")}</p>` : ""}
+      ${(() => {
+        if (!nds.length) return "";
+        const attendu = (multi - 1) * 2, deja = regle == null ? 0 : -regle, reste = attendu - deja;
+        const ndE = (n) => n + reste + ma;
+        const info = multi > 1 ? `<p>Actions multiples : <b>−${attendu}</b> attendu ; ${regle == null ? "jet saisi à la main" : deja ? `réglé dans le jet (−${deja})` : "<b>pas réglé dans le jet</b>"}${reste ? `, donc ${reste > 0 ? "+" : ""}${reste} aux ND` : ""}.</p>` : "";
+        return info + `<p>À battre : ${nds.map((n, i) => `manœuvre ${i + 1} <b>ND ${ndE(n)}</b>${total != null ? (!(mishap && i === 0) && total >= ndE(n) ? " ✅" : " ❌") : ""}`).join(" · ")}</p>`;
+      })()}
       <p class="te-note">Le journal de combat compare au ND 10 par défaut du système : ici, ce sont les ND des manœuvres qui comptent.</p>
       <label>Total (corrigeable) <input type="number" name="t" value="${total ?? 10}" style="width:5em"></label></div>`,
-    buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ total: Number(b.form.elements.t.value) || 0, mishap }) },
+    buttons: [{ action: "ok", label: "Valider", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ total: Number(b.form.elements.t.value) || 0, mishap, ajust: ((multi - 1) * 2 - (regle == null ? 0 : -regle)) + ma }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
@@ -6922,7 +6930,7 @@ async function executerPlanSuite(td, msg) {
   const choix = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : trajet planifié`, icon: "fa-solid fa-route" }, position: { width: 520 },
     content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${NOM_ALLURE[a]}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
-      ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? ` en Actions multiples (−2 par test en plus, soit <b>+${malus} à chaque ND</b>)` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
+      ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? ` en <b>Actions multiples : ${n}</b> (−${malus}). Le joueur est prévenu de régler « Actions multiples » sur ${n} dans son jet ; s'il l'oublie, le malus est ajouté aux ND` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
       ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${porteeDe(td, a)}).</p>` : ""}
       ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${minDe(td, a)} cases en ${NOM_ALLURE[a]}). ${["croisiere", "rapide"].includes(a) ? `Pour s'arrêter là : <b>freinage d'urgence</b> (test ND ${a === "rapide" ? 12 : 10}). Sinon il prolonge tout droit.` : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
       <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
@@ -6933,13 +6941,13 @@ async function executerPlanSuite(td, msg) {
   });
   if (!choix || choix === "non") return;
   let jet = null;
-  if (choix === "jet") { jet = await totalConduite(td, `${td.name} : manœuvres`, tests.map(t => t.nd + malus)); if (!jet) return; }
+  if (choix === "jet") { jet = await totalConduite(td, `${td.name} : manœuvres`, tests.map(t => t.nd)); if (!jet) return; }
   const res = [];
   let k = 0;
   for (const t of plan.troncons) {
     if (t.test && jet) {
-      const ndE = t.nd + malus, ok = !(jet.mishap && k === 0) && jet.total >= ndE; k++;
-      res.push(`Manœuvre ${k} (${NOMZ[t.zone]}) : ${jet.total} contre ND ${ndE}${malus ? ` (${t.nd} + ${malus})` : ""} → <b>${ok ? "réussie" : "ratée"}</b>`);
+      const ndE = t.nd + (jet.ajust ?? malus), ok = !(jet.mishap && k === 0) && jet.total >= ndE; k++;
+      res.push(`Manœuvre ${k} (${NOMZ[t.zone]}) : ${jet.total} contre ND ${ndE}${ndE !== t.nd ? ` (${t.nd} ${ndE > t.nd ? "+" : "−"} ${Math.abs(ndE - t.nd)})` : ""} → <b>${ok ? "réussie" : "ratée"}</b>`);
       if (!ok) {
         await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name} : manœuvre ratée !</h3><p>${res.join("<br>")}</p><p>Le MJ reprend la main.</p></div>` });
         return reprendreMain(td, t);
@@ -7084,7 +7092,7 @@ function dessinerPlanif() {
     fleche(t.de, t.vers, COUL[t.zone] ?? 0xffffff);
     silhouette(t.vers, capDepuis(t.de.x, t.de.y, t.vers.x, t.vers.y) ?? t.cap, COUL[t.zone] ?? 0xffffff);
     if (t.test) {
-      const tx = new PIXI.Text(`ND ${t.nd + malus}`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(12, g * 0.22), fill: 0xffffff, stroke: 0x000000, strokeThickness: 4 });
+      const tx = new PIXI.Text(`ND ${t.nd}`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(12, g * 0.22), fill: 0xffffff, stroke: 0x000000, strokeThickness: 4 });
       tx.anchor?.set?.(0.5, 0.5); tx.position.set((t.de.x + t.vers.x) / 2, (t.de.y + t.vers.y) / 2 - g * 0.3); P.cont.addChild(tx);
     }
   });
@@ -7094,10 +7102,10 @@ function dessinerPlanif() {
     if (p2) fleche(der, P.survol, e2.long > porteeDe(td, a) + 0.5 ? 0x777777 : (COUL[p2.zone] ?? 0xffffff), 3);
   }
   const NOMZ = { vert: "🟢", orange: "🟠", rouge: "🔴", hors: "⛔" };
-  const liste = plan.troncons.map((t, i) => `${NOMZ[t.zone] ?? "·"}${t.test ? ` ND ${t.nd + malus}` : ""}`).join(" → ") || "—";
+  const liste = plan.troncons.map((t, i) => `${NOMZ[t.zone] ?? "·"}${t.test ? ` ND ${t.nd}` : ""}`).join(" → ") || "—";
   P.panel.innerHTML = `<b><i class="fa-solid fa-route"></i> Trajet de ${td.name}</b> (${NOM_ALLURE[a]}, ${Math.round(plan.long)}/${porteeDe(td, a)} cases${minDe(td, a) ? `, minimum ${minDe(td, a)}` : ""})<br>
     ${liste}<br>
-    ${n ? `<b>${n} manœuvre(s)</b> : un seul jet${n > 1 ? `, Actions multiples (+${malus} à chaque ND)` : ""}.` : "Aucune manœuvre à risque."}
+    ${n ? `<b>${n} manœuvre(s)</b> : un seul jet${n > 1 ? `, <b>Actions multiples : ${n}</b> (à régler dans le jet, −${malus})` : ""}.` : "Aucune manœuvre à risque."}
     ${plan.court && P.pts.length > 1 ? `<br>⚠️ Moins que le minimum : freinage d'urgence ou il prolonge.` : ""}${plan.loin ? `<br>⚠️ Plus long que la portée de l'allure.` : ""}
     <div style="margin-top:6px;display:flex;gap:6px;justify-content:center">
       <button type="button" data-a="ok" style="width:auto"><i class="fa-solid fa-check"></i> Valider (Entrée)</button>
