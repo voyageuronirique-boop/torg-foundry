@@ -1242,3 +1242,46 @@ async function creerCreaturesSeules(pack, docs, data, dossier, imgs) {
   }
   return n;
 }
+
+
+/* ===== Montures-créatures : Choc, Déplacement et Blessures du livre =====
+   Le système Torg calcule Choc = Esprit et Déplacement = Dextérité pour toutes les créatures ; les livres donnent
+   souvent d'autres valeurs. Données privées : torg-donnees/vehicules/montures-livre.json (valeurs et pages).
+   À chaque démarrage (MJ) : un effet « Valeurs du livre » corrige l'écart (compendiums du monde + acteurs du monde),
+   et le nombre de Blessures est remis à la valeur du livre. Idempotent : rien ne change si c'est déjà juste. */
+const NOM_EFFET_LIVRE = "Valeurs du livre (Choc, Déplacement)";
+async function corrigerMontures() {
+  let data; try { data = await chargerDonnee(["torg-donnees/vehicules/montures-livre.json"]); } catch (e) { return; }
+  const table = data?.creatures ?? {};
+  const ADD = CONST.ACTIVE_EFFECT_MODES.ADD;
+  const corriger = async (a) => {
+    const v = table[a.name]; if (!v || a.type !== "threat") return 0;
+    const src = a.toObject().system;
+    const esprit = Number(src.attributes?.spirit?.base) || 0, dex = Number(src.attributes?.dexterity?.base) || 0;
+    const changes = [];
+    if (Number.isFinite(v.choc) && v.choc !== esprit) changes.push({ key: "system.shock.max", mode: ADD, value: String(v.choc - esprit) });
+    if (Number.isFinite(v.deplacement) && v.deplacement !== dex) changes.push({ key: "system.other.moveMod", mode: ADD, value: String(v.deplacement - dex) });
+    let n = 0;
+    const eff = a.effects.find(e => e.getFlag(MOD, "livre"));
+    const pareil = eff && JSON.stringify(eff.changes.map(c => [c.key, Number(c.value)])) === JSON.stringify(changes.map(c => [c.key, Number(c.value)]));
+    if (!changes.length && eff) { await eff.delete(); n++; }
+    else if (changes.length && !eff) {
+      await a.createEmbeddedDocuments("ActiveEffect", [{ name: NOM_EFFET_LIVRE, img: "icons/svg/book.svg", changes, transfer: false,
+        description: `${v.source} : Choc ${v.choc}, Déplacement ${v.deplacement}.`, flags: { [MOD]: { livre: true } } }]); n++;
+    } else if (changes.length && !pareil) { await eff.update({ changes, description: `${v.source} : Choc ${v.choc}, Déplacement ${v.deplacement}.` }); n++; }
+    if (Number.isFinite(v.blessures) && Number(src.wounds?.max) !== v.blessures) { await a.update({ "system.wounds.max": v.blessures }); n++; }
+    return n;
+  };
+  let total = 0;
+  for (const pack of game.packs.filter(p => p.documentName === "Actor" && p.metadata?.packageType === "world")) {
+    let docs; try { docs = await pack.getDocuments(); } catch (e) { continue; }
+    const cibles = docs.filter(d => table[d.name] && d.type === "threat"); if (!cibles.length) continue;
+    const verrou = pack.locked;
+    try { if (verrou) await pack.configure({ locked: false }); for (const d of cibles) total += await corriger(d); }
+    catch (e) { console.warn("Torg-MJ | montures du livre", pack.collection, e); }
+    finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+  }
+  for (const a of game.actors) try { total += await corriger(a); } catch (e) {}
+  if (total) console.log(`Torg-MJ | montures : ${total} correction(s) d'après les livres (Choc, Déplacement, Blessures).`);
+}
+Hooks.once("ready", () => { if (estResponsable()) setTimeout(() => corrigerMontures(), 20000); });
