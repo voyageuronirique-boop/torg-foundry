@@ -4260,6 +4260,7 @@ async function percuterMur(tok, m) {
       ${etat.bles ? `<p><b>Mur déjà fissuré :</b> ${etat.bles} Blessure(s).</p>` : ""}
       ${vehiculeLeger(actor) ? `<p class="te-alerte"><b>Véhicule léger :</b> contre un mur aussi solide que lui (Résistance ${Number(actor.system?.toughness) || "?"} ou plus), il sera détruit, sans réparation possible.</p>` : ""}
       <p class="te-note">Le conducteur fait un test de <b>Véhicules</b> contre <b>ND 6</b> (objet immobile, Règles p.125) puis indique le résultat. Percussion : Règles p.133.</p>
+      ${champAllure(actor)}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : collision, le véhicule s'écrase contre le mur</option>
         <option value="simple" selected>Succès Simple : le mur et le véhicule prennent +1 DB</option>
@@ -4268,7 +4269,7 @@ async function percuterMur(tok, m) {
       <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
       <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
+      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }
     ],
     rejectClose: false
@@ -4277,7 +4278,7 @@ async function percuterMur(tok, m) {
   if (!r || r === "non") return;
   if (!canvas.scene?.walls.has(wd.id)) return ui.notifications.warn("Ce mur a déjà été modifié entre-temps.");
   etat.bles = wd.getFlag(MOD, "degatsMur")?.bles ?? 0;
-  const mat = MATERIAUX_MUR[r.mat], resV = Number(actor.system?.toughness) || 10, vit = Number(actor.system?.topSpeed?.value) || 10;
+  const mat = MATERIAUX_MUR[r.mat], resV = Number(actor.system?.toughness) || 10, vit = r.vit;
   const torgDamage = await fonctionDegats();
   const calc = (dmg, res) => torgDamage ? torgDamage(dmg, res, {}) : { wounds: Math.max(0, Math.floor((dmg - res) / 5)), shocks: 0 };
   const rolls = [], lignes = [];
@@ -4285,7 +4286,7 @@ async function percuterMur(tok, m) {
   if (r.res === "echec") {
     const db = await lancerDB(2); if (db.roll) rolls.push(db.roll);
     dmgVeh = vit + db.total;
-    lignes.push(`<b>Collision !</b> Le véhicule s'écrase contre le mur et s'arrête : ${vit} (vitesse max.) + 2 DB (${db.total}) = <b>${dmgVeh}</b> dommages au véhicule.`);
+    lignes.push(`<b>Collision !</b> Le véhicule s'écrase contre le mur et s'arrête : ${vit} (allure) + 2 DB (${db.total}) = <b>${dmgVeh}</b> dommages au véhicule.`);
     lignes.push(`Passagers : mêmes dommages (${dmgVeh}), −2 avec ceinture, −4 avec airbags (Règles p.133).`);
   } else {
     const nMur = r.res === "spectaculaire" ? 2 : 1, nVeh = r.res === "simple" ? 1 : 0;
@@ -4409,6 +4410,7 @@ async function percuterJeton(tok, cible) {
       ${objet ? `<label>De quoi est fait « ${cible.name} » ? <select name="mat">${optsMat}</select></label>
         <p class="te-note">Objet immobile : test de <b>Véhicules</b> du conducteur contre <b>ND 6</b> (Règles p.125).</p>`
         : `<p><b>${cible.name}</b> : Résistance ${resC}. Test de <b>Véhicules</b> du conducteur contre sa <b>défense</b> (Esquive, ou Véhicules + MA de son pilote). Règles p.133.</p>`}
+      ${objet ? champAllure(actor) : ""}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : ${objet ? "collision, le véhicule s'écrase dessus" : "la cible esquive"}</option>
         <option value="simple" selected>Succès Simple : les deux prennent +1 DB</option>
@@ -4417,14 +4419,14 @@ async function percuterJeton(tok, cible) {
       <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
       <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
+      { action: "ok", label: "Percuter", icon: "fa-solid fa-car-burst", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
   eteindreMur();
   if (!r || r === "non") return;
   const mat = objet ? MATERIAUX_MUR[r.mat] : null, resCible = objet ? mat.res : resC;
-  const resV = Number(actor.system?.toughness) || 10, vit = Number(actor.system?.topSpeed?.value) || 10;
+  const resV = Number(actor.system?.toughness) || 10, vit = r.vit;
   const torgDamage = await fonctionDegats();
   const calc = (dmg, res) => torgDamage ? torgDamage(dmg, res, {}) : { wounds: Math.max(0, Math.floor((dmg - res) / 5)), shocks: 0 };
   const rolls = [], lignes = [];
@@ -4433,7 +4435,7 @@ async function percuterJeton(tok, cible) {
     if (objet) {
       const db = await lancerDB(2); if (db.roll) rolls.push(db.roll);
       dmgVeh = vit + db.total;
-      lignes.push(`<b>Collision !</b> ${vit} (vitesse max.) + 2 DB (${db.total}) = <b>${dmgVeh}</b> dommages au véhicule (Règles p.133).`);
+      lignes.push(`<b>Collision !</b> ${vit} (allure) + 2 DB (${db.total}) = <b>${dmgVeh}</b> dommages au véhicule (Règles p.133).`);
       lignes.push(`Passagers : mêmes dommages, −2 avec ceinture, −4 avec airbags.`);
     } else lignes.push(`<b>${cible.name} esquive !</b> Personne n'est touché.`);
   } else {
@@ -4559,6 +4561,23 @@ async function deplacerLibre(vd, p) {
   try { await vd.update({ x: p.x, y: p.y }); } catch (e) {} finally { vd._teLibre = false; }
   for (let i = 0; i < 40 && vd.object?.animationContexts?.size; i++) await new Promise(r => setTimeout(r, 100));
 }
+/* ----- Allure du véhicule au moment du choc (règle maison) -----
+   Les Règles (p.133) prennent la Vitesse Maximale pour une Collision, ce qui ne colle pas à une petite carte de combat.
+   Le MJ choisit l'allure : lente (20 km/h, manœuvres en ville), croisière (moitié de la vitesse max.), maximale.
+   Valeur = Table des Valeurs sur les km/h + 2, comme le calcule le système pour la vitesse max. */
+const valeurKmh = (kmh) => kmh > 0 ? Math.round(5 * Math.log10(kmh)) + 2 : 0;
+function allures(actor) {
+  const kmh = Number(actor?.system?.topSpeed?.kph) || 0;
+  const max = Number(actor?.system?.topSpeed?.value) || valeurKmh(kmh) || 10;
+  return { lente: Math.min(max, valeurKmh(Math.min(20, kmh || 20))), croisiere: Math.min(max, kmh ? valeurKmh(kmh / 2) : max - 2), max, kmh };
+}
+function champAllure(actor, defaut = "lente") {
+  const a = allures(actor);
+  const o = (k, t) => `<option value="${k}" ${k === defaut ? "selected" : ""}>${t} — valeur ${a[k]}</option>`;
+  return `<label>Allure au moment du choc <select name="allure">${o("lente", "Lente (≈20 km/h)")}${o("croisiere", `Croisière (≈${Math.round((a.kmh || 0) / 2)} km/h)`)}${o("max", `Maximale (${a.kmh || "?"} km/h)`)}</select></label>`;
+}
+const allureChoisie = (actor, form) => allures(actor)[form?.elements?.allure?.value] ?? allures(actor).lente;
+
 /* ----- Obstacle sur la route : le conducteur l'évite (Collision) ou le percute exprès (Percussion) — Règles p.133 ----- */
 async function choixConducteur(vd, obstacle) {
   const r = await foundry.applications.api.DialogV2.wait({
@@ -4577,23 +4596,24 @@ async function choixConducteur(vd, obstacle) {
 }
 async function testCollision(tok, obstacle) {
   const td = tok.document, actor = tok.actor;
-  const vit = Number(actor?.system?.topSpeed?.value) || 10, resV = Number(actor?.system?.toughness) || 10;
+  const resV = Number(actor?.system?.toughness) || 10;
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${tok.name} : Collision`, icon: "fa-solid fa-person-falling-burst" },
     position: { width: 560 },
     content: `<div class="te-aura-form">
-      <p>Le conducteur fait un test de <b>Véhicules</b> (action gratuite), ND standard 10 sauf circonstances, puis indique le résultat. Vitesse maximale du véhicule : <b>${vit}</b>.</p>
+      <p>Le conducteur fait un test de <b>Véhicules</b> (action gratuite), ND standard 10 sauf circonstances, puis indique le résultat. Dommages = valeur de l'allure + dés bonus.</p>
+      ${champAllure(actor)}
       <label>Résultat du test <select name="res">
-        <option value="echec">Échec : ${vit} + 2 DB</option>
-        <option value="simple" selected>Succès Simple : ${vit} + 1 DB</option>
-        <option value="superieur">Succès Supérieur : ${vit}, sans dé bonus</option>
+        <option value="echec">Échec : allure + 2 DB</option>
+        <option value="simple" selected>Succès Simple : allure + 1 DB</option>
+        <option value="superieur">Succès Supérieur : allure, sans dé bonus</option>
         <option value="spectaculaire">Succès Spectaculaire : évité à la dernière seconde !</option></select></label>
       <p class="te-note">Règles p.133. Passagers : mêmes dommages, −2 avec ceinture, −4 avec airbags.</p>
       <hr><p><b>Dégagement</b> (après un succès Spectaculaire, ou si tu coches la case) : le véhicule se replace dans une zone autour de lui ; les cases rouges sont infranchissables (murs, véhicules, pions).</p>
       <label>Zone (cases) <input type="number" name="rayon" value="${RX_OUVERT.test(nomsVeh(td)) ? 6 : 4}" min="1" max="20" style="width:4em"></label>
       <label>Qui le place ? <select name="qui"><option value="joueur" selected>Le joueur qui conduit (zone)</option><option value="mj">Le MJ, librement (saut, cascade…)</option><option value="aucun">Personne : il reste là</option></select></label>
       <label><input type="checkbox" name="toujours"> Se dégager aussi après un Échec, Simple ou Supérieur</label></div>`,
-    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ res: b.form.elements.res.value, rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
+    buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
@@ -4606,12 +4626,13 @@ async function testCollision(tok, obstacle) {
     return fini({ evite: true });
   }
   const n = r.res === "echec" ? 2 : r.res === "simple" ? 1 : 0;
+  const vit = r.vit;
   const db = await lancerDB(n);
   const dmg = vit + db.total;
   const torgDamage = await fonctionDegats();
   const d = torgDamage ? torgDamage(dmg, resV, {}) : { wounds: Math.max(0, Math.floor((dmg - resV) / 5)), shocks: 0 };
   try { if (d.wounds && typeof actor.system?.wounds?.value === "number") await actor.update({ "system.wounds.value": actor.system.wounds.value + d.wounds }); } catch (e) {}
-  const lignes = [`${vit} (vitesse max.)${n ? ` + ${n} DB (${db.total})` : ""} = <b>${dmg}</b> dommages.`,
+  const lignes = [`${vit} (allure)${n ? ` + ${n} DB (${db.total})` : ""} = <b>${dmg}</b> dommages.`,
     `→ ${tok.name} : <b>${d.wounds} Blessure(s)</b>${d.shocks ? `, ${d.shocks} Choc pour chaque passager` : ""}.`,
     `Passagers : <b>${dmg}</b> dommages (−2 avec ceinture : ${dmg - 2} ; −4 avec airbags : ${dmg - 4}).`];
   await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), rolls: db.roll ? [db.roll] : [],
