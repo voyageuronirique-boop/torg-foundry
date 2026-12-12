@@ -4277,7 +4277,7 @@ async function percuterMur(tok, m) {
     rejectClose: false
   });
   if (!r || r === "non") { eteindreMur(); return; }
-  if (r.jet) { r.res = await resultatViaJet(td, `percute un mur`, r.res); if (!r.res) { eteindreMur(); return; } }
+  if (r.jet) { r.res = await resultatViaJet(td, `percute un mur`, r.res, 6, "objet immobile, Règles p.125"); if (!r.res) { eteindreMur(); return; } }
   eteindreMur();
   if (!canvas.scene?.walls.has(wd.id)) return ui.notifications.warn("Ce mur a déjà été modifié entre-temps.");
   etat.bles = wd.getFlag(MOD, "degatsMur")?.bles ?? 0;
@@ -4399,6 +4399,16 @@ async function approcher(td, c) {
   if (!Number.isFinite(t) || t <= 1) return;
   await deplacerLibre(td, { x: Math.round(td.x + ux * t), y: Math.round(td.y + uy * t) });
 }
+/* Défense de la cible contre une percussion : Esquive (avec sa Défense active si elle l'a déclarée, Règles p.115),
+   défense du véhicule (Véhicules du pilote + MA) pour un véhicule, ND 6 pour un objet immobile. */
+function defenseCible(cible, objet) {
+  if (objet) return { nd: 6, texte: "objet immobile, Règles p.125" };
+  const a = cible.actor, d = a?.system?.defenses ?? {};
+  if (a?.type === "vehicle") { const v = Number(d.vehicle?.value ?? d.vehicle); return Number.isFinite(v) && v > 0 ? { nd: v, texte: "défense du véhicule" } : { nd: 10, texte: "défense du véhicule inconnue, ND 10" }; }
+  const esq = Number(d.dodge?.value ?? d.dodge) || Number(a?.system?.attributes?.dexterity?.value) || 10;
+  const act = Number(d.activeDefense) || 0;
+  return { nd: esq + act, texte: act ? `Esquive ${esq} + Défense active ${act}` : `Esquive ${esq}` };
+}
 /* Percussion d'un jeton (Règles p.133) ; objet sans fiche : objet immobile, ND 6 (p.125) */
 async function percuterJeton(tok, cible) {
   const td = tok.document, actor = tok.actor, ca = cible.actor;
@@ -4412,7 +4422,7 @@ async function percuterJeton(tok, cible) {
     content: `<div class="te-aura-form">
       ${objet ? `<label>De quoi est fait « ${cible.name} » ? <select name="mat">${optsMat}</select></label>
         <p class="te-note">Objet immobile : test de <b>Véhicules</b> du conducteur contre <b>ND 6</b> (Règles p.125).</p>`
-        : `<p><b>${cible.name}</b> : Résistance ${resC}. Test de <b>Véhicules</b> du conducteur contre sa <b>défense</b> (Esquive, ou Véhicules + MA de son pilote). Règles p.133.</p>`}
+        : `<p><b>${cible.name}</b> : Résistance ${resC}. Test de <b>Véhicules</b> du conducteur contre sa <b>défense : ${defenseCible(cible, false).nd}</b> (${defenseCible(cible, false).texte}). Si la cible a déclaré une Défense active à son tour, elle compte déjà. Règles p.133.</p>`}
       ${objet ? champAllure(actor) : ""}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : ${objet ? "collision, le véhicule s'écrase dessus" : "la cible esquive"}</option>
@@ -4428,7 +4438,10 @@ async function percuterJeton(tok, cible) {
   });
   eteindreMur();
   if (!r || r === "non") return;
-  if (r.jet) { r.res = await resultatViaJet(td, `percute ${cible.name}`, r.res); if (!r.res) return; }
+  if (r.jet) {
+    const def = defenseCible(cible, objet);
+    r.res = await resultatViaJet(td, `percute ${cible.name}`, r.res, def.nd, def.texte); if (!r.res) return;
+  }
   const mat = objet ? MATERIAUX_MUR[r.mat] : null, resCible = objet ? mat.res : resC;
   const resV = Number(actor.system?.toughness) || 10, vit = r.vit;
   const torgDamage = await fonctionDegats();
@@ -4604,12 +4617,20 @@ function attendreJetConduite(actor, comp, delai = 300000) {
     const id = Hooks.on("createChatMessage", (msg) => {
       const s = msg.system; if (!s?.testType || s.skillName !== comp) return;
       const aid = (s.actor ?? "").split(".").pop(); if (aid !== actor.id && msg.speaker?.actor !== actor.id) return;
-      fini = true; Hooks.off("createChatMessage", id); res(Number(s.result) || null);
+      fini = true; Hooks.off("createChatMessage", id); res(s);
     });
     setTimeout(() => { if (!fini) { Hooks.off("createChatMessage", id); res(null); } }, delai);
   });
 }
-async function resultatViaJet(vd, quoi, defaut = "simple") {
+/* nd : difficulté à battre (défense de la cible, 6 pour un objet, 10 par défaut) ; le résultat est recalculé sur ce ND */
+function niveauContre(s, nd) {
+  if (!s) return null;
+  const total = Number(s.skillValue || 0) + Number(s.bonus || 0) + Number(s.modifiers || 0);
+  if (Number(s.rollTotal) === 1) return { code: "echec", total };
+  const d = total - nd;
+  return { code: d < 0 ? "echec" : d < 5 ? "simple" : d < 10 ? "superieur" : "spectaculaire", total };
+}
+async function resultatViaJet(vd, quoi, defaut = "simple", nd = null, ndTexte = "") {
   const c = conducteurDe(vd), comp = competenceConduite(vd);
   let code = null;
   if (c) {
@@ -4623,13 +4644,17 @@ async function resultatViaJet(vd, quoi, defaut = "simple") {
         yes: { label: "Lancer le test", icon: "fa-solid fa-dice-d20" }, no: { label: "Choisir à la main" } });
       if (go) c.actor.rollSkill(comp); else code = defaut;
     }
-    if (!code) { const r = await att; code = r ? CODE_RES[r] : null; }
+    if (!code) {
+      const sm = await att;
+      if (sm && nd != null) { const n = niveauContre(sm, nd); code = n?.code ?? null; ndTexte = `Total ${n?.total} contre ${nd}${ndTexte ? ` (${ndTexte})` : ""}. ` ; }
+      else { code = sm ? CODE_RES[Number(sm.result)] : null; ndTexte = ""; }
+    }
   } else ui.notifications.warn(`${vd.name} : personne à bord, choisis le résultat.`);
   // le MJ valide (ou corrige) le résultat
   const opts = Object.entries(TXT_RES).map(([k, t]) => `<option value="${k}" ${k === (code ?? defaut) ? "selected" : ""}>${t}</option>`).join("");
   return foundry.applications.api.DialogV2.wait({
     window: { title: `${vd.name} ${quoi} : résultat`, icon: "fa-solid fa-dice-d20" },
-    content: `<div class="te-aura-form"><p>${code ? `Le test donne : <b>${TXT_RES[code]}</b>.` : "Pas de jet reçu."} Tu peux le corriger avant d'appliquer.</p><label>Résultat <select name="res">${opts}</select></label></div>`,
+    content: `<div class="te-aura-form"><p>${code ? `${ndTexte || ""}Le test donne : <b>${TXT_RES[code]}</b>.` : "Pas de jet reçu."} Tu peux le corriger avant d'appliquer.</p><label>Résultat <select name="res">${opts}</select></label></div>`,
     buttons: [{ action: "ok", label: "Appliquer", icon: "fa-solid fa-check", default: true, callback: (ev, b) => b.form.elements.res.value },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
@@ -4650,17 +4675,19 @@ Hooks.once("ready", () => {
 });
 
 /* ----- Obstacle sur la route : le conducteur l'évite (Collision) ou le percute exprès (Percussion) — Règles p.133 ----- */
-async function choixConducteur(vd, obstacle) {
+async function choixConducteur(vd, obstacle, passer = false) {
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${vd.name} : obstacle !`, icon: "fa-solid fa-triangle-exclamation" },
     position: { width: 520 },
     content: `<p><b>${vd.name}</b> arrive sur <b>${obstacle}</b>. Que fait le conducteur ?</p>
       <ul><li><b>Éviter</b> : test de <b>Collision</b> (Véhicules, action gratuite). Les dommages viennent de la vitesse ; un succès Spectaculaire évite tout.</li>
-          <li><b>Percuter</b> : il fonce dessus exprès (test contre sa défense ; chacun prend la Résistance de l'autre).</li></ul>
+          <li><b>Percuter</b> : il fonce dessus exprès (test contre sa défense ; chacun prend la Résistance de l'autre).</li>
+          ${passer ? "<li><b>Passer sans choc</b> : il passe au-dessus ou à côté (cible minuscule, personnage caché dessous, simple placement…).</li>" : ""}</ul>
       <p class="te-note">Règles p.133.</p>`,
     buttons: [{ action: "eviter", label: "Éviter (Collision)", icon: "fa-solid fa-person-falling-burst", default: true },
               { action: "percuter", label: "Percuter volontairement", icon: "fa-solid fa-car-burst" },
-              { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
+              ...(passer ? [{ action: "passer", label: "Passer sans choc", icon: "fa-solid fa-forward" }] : []),
+              { action: "non", label: "S'arrêter là", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
   return r ?? "non";
@@ -4689,7 +4716,7 @@ async function testCollision(tok, obstacle) {
     rejectClose: false
   });
   if (!r || r === "non") return { annule: true };
-  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res); if (!r.res) return { annule: true }; }
+  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, 10, "ND standard"); if (!r.res) return { annule: true }; }
   const deg = { rayon: r.rayon, qui: r.qui };
   const fini = (out) => { if (deg.qui !== "aucun" && (r.res === "spectaculaire" || r.toujours)) lancerDegagement(td, deg); return out; };
   if (r.res === "spectaculaire") {
@@ -5987,10 +6014,12 @@ async function proposerOuverture(msg) {
   const choix = await D.wait({ window: { title: `${msg.nom} : verrouillé`, icon: "fa-solid fa-lock" },
     content: `<p>🔒 <b>Le véhicule est verrouillé.</b></p><p>Pour entrer, tu dois effectuer un jet de <b>Crochetage</b>, ou <b>forcer la portière</b> (Force). Le MJ décide du résultat.</p>`,
     buttons: [{ action: "lockpicking", label: "Jet de Crochetage", icon: "fa-solid fa-key" }, { action: "force", label: "Forcer (Force)", icon: "fa-solid fa-hand-fist" },
-      ...(game.user.isGM ? [{ action: "mj", label: "Ouvrir sans jet (MJ)", icon: "fa-solid fa-lock-open" }] : []), { action: "non", label: "Renoncer", default: true }],
+      ...(game.user.isGM ? [{ action: "mj", label: "Ouvrir sans jet (MJ)", icon: "fa-solid fa-lock-open" }] : []),
+      { action: "dessous", label: "Se glisser dessous", icon: "fa-solid fa-person-arrow-down-to-line" }, { action: "non", label: "Renoncer", default: true }],
     rejectClose: false }).catch(() => null);
   if (!choix || choix === "non") return;
   const vd = await fromUuid(msg.vehicule);
+  if (choix === "dessous") return demanderCacher(rider, vd);
   if (choix === "mj") { await majSerrure(vd, { verrouille: false }, `🔓 <b>${vd.name}</b> est ouvert.`); return remonter(rider, vd); }
   const ok = await tenterJet(actor, choix);
   if (ok === null) return;
@@ -6332,8 +6361,9 @@ function jetonSurTrajet(vd, positions) {
   }
   return null;
 }
-async function obstacleJeton(v, c) {
-  const choix = await choixConducteur(v.document, c.name);
+async function obstacleJeton(v, c, dest = null) {
+  const choix = await choixConducteur(v.document, c.name, true);
+  if (choix === "passer") { if (dest) { if (v.document.isOwner) await deplacerLibre(v.document, dest); } return; }
   if (choix === "eviter") return testCollision(v, c.name);
   if (choix === "percuter") return percuterJeton(v, c);
 }
@@ -6344,9 +6374,10 @@ async function arreterEtPercuter(vd, hit) {
     const g = vd.parent.grid.size, L = Math.hypot(hit.B.x - hit.A.x, hit.B.y - hit.A.y) || 1;
     const t = Math.max(0, hit.t - (g * 0.05) / L);
     await deplacerLibre(vd, { x: Math.round(hit.A.x + (hit.B.x - hit.A.x) * t), y: Math.round(hit.A.y + (hit.B.y - hit.A.y) * t) });
-    if (game.user.isGM) await obstacleJeton(vd.object, hit.tok);
+    const dest = hit.dest ?? null;
+    if (game.user.isGM) await obstacleJeton(vd.object, hit.tok, dest);
     else {
-      game.socket.emit(CANAL, { type: "percuJeton", sceneId: vd.parent.id, vid: vd.id, cid: hit.tok.id, userId: game.user.id });
+      game.socket.emit(CANAL, { type: "percuJeton", sceneId: vd.parent.id, vid: vd.id, cid: hit.tok.id, dest, userId: game.user.id });
       ui.notifications.info(`${vd.name} percute ${hit.tok.name} : le MJ décide de la suite.`);
     }
   } catch (e) { console.warn("Torg-MJ | percussion d'un jeton", e); }
@@ -6362,6 +6393,7 @@ Hooks.on("preMoveToken", (td, movement) => {
     const pos = [{ x: td.x, y: td.y }, ...wps.filter(p => p && Number.isFinite(p.x)).map(p => ({ x: p.x, y: p.y }))];
     if (pos.length < 2) return;
     const hit = jetonSurTrajet(td, pos); if (!hit) return;
+    hit.dest = pos.at(-1);
     setTimeout(() => arreterEtPercuter(td, hit), 0);
     return false;
   } catch (e) { console.warn("Torg-MJ | trajet du véhicule", e); }
@@ -6371,7 +6403,7 @@ Hooks.once("ready", () => {
     if (msg?.type !== "percuJeton" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
     if (canvas.scene?.id !== msg.sceneId) return ui.notifications.info("Percussion signalée sur une autre scène.");
     const v = canvas.tokens.get(msg.vid), c = canvas.tokens.get(msg.cid);
-    if (v && c) obstacleJeton(v, c);
+    if (v && c) obstacleJeton(v, c, msg.dest ?? null);
   });
 });
 
@@ -6397,4 +6429,47 @@ Hooks.on("deleteToken", (td) => {
       }
     }, 800);
   } catch (e) { console.warn("Torg-MJ | passagers d'une monture retirée", e); }
+});
+
+
+/* ===== 71. Se glisser sous un véhicule (ou rester à côté sans monter) =====
+   Rideable fait monter tout pion posé sur un véhicule ; pour se cacher dessous, le MJ coupe un instant
+   « monter en entrant », place le pion sous le véhicule (dessiné en dessous) et remet le réglage. */
+async function cacherDessous(rider, vd) {
+  if (!rider || !vd) return;
+  const F = RIDE_API(), g = vd.parent.grid.size;
+  const avant = vd.flags?.Rideable?.MountonEnterFlag;
+  try {
+    try { if (F?.isRider?.(rider)) await game.Rideable?.UnMount?.([rider]); } catch (e) {}
+    if (avant) await vd.update({ "flags.Rideable.MountonEnterFlag": false });
+    const cx = vd.x + vd.width * g / 2, cy = vd.y + vd.height * g / 2;
+    const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
+    rider._teLibre = true;
+    await rider.update({ x: snap(cx - rider.width * g / 2), y: snap(cy - rider.height * g / 2), elevation: Math.max(0, Number(vd.elevation) || 0), sort: (Number(vd.sort) || 0) - 1 });
+    ChatMessage.create({ content: `<p>🫣 <b>${rider.name}</b> se glisse sous <b>${vd.name}</b>.</p>`, speaker: ChatMessage.getSpeaker({ token: rider }) });
+  } catch (e) { console.warn("Torg-MJ | se cacher dessous", e); }
+  finally { rider._teLibre = false; if (avant) setTimeout(() => vd.update({ "flags.Rideable.MountonEnterFlag": true }).catch(() => {}), 600); }
+}
+function demanderCacher(rider, vd) {
+  if (game.user.isGM) return cacherDessous(rider, vd);
+  game.socket.emit(CANAL, { type: "cacherDessous", rider: rider.uuid, vehicule: vd.uuid, userId: game.user.id });
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, async (msg) => {
+    if (msg?.type !== "cacherDessous" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
+    cacherDessous(await fromUuid(msg.rider), await fromUuid(msg.vehicule));
+  });
+});
+/* Bouton dans le menu du pion d'un passager : descendre et se cacher sous le véhicule */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  try {
+    const td = hud.object?.document; if (!td?.isOwner) return;
+    const F = RIDE_API(); if (!F?.isRider?.(td)) return;
+    const vd = F.RiddenToken?.(td); if (!vd || estMonture(vd) || !estVehicule(vd)) return;
+    const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.left"); if (!col || col.querySelector(".te-dessous")) return;
+    const b = document.createElement("button"); b.type = "button"; b.className = "control-icon te-dessous";
+    b.dataset.tooltip = `Descendre et se glisser sous ${vd.name}`; b.innerHTML = `<i class="fa-solid fa-person-arrow-down-to-line"></i>`;
+    b.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); hud.close?.(); demanderCacher(td, vd); });
+    col.append(b);
+  } catch (e) {}
 });
