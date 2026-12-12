@@ -4695,7 +4695,7 @@ async function choixConducteur(vd, obstacle, passer = false) {
     window: { title: `${vd.name} : obstacle !`, icon: "fa-solid fa-triangle-exclamation" },
     position: { width: 520 },
     content: `<p><b>${vd.name}</b> arrive sur <b>${obstacle}</b>. Que fait le conducteur ?</p>
-      <ul><li><b>Éviter</b> : test de <b>Collision</b> (Véhicules, action gratuite). Les dommages viennent de la vitesse ; un succès Spectaculaire évite tout.</li>
+      <ul><li><b>Éviter</b> : selon l'allure, pas de test (Lente), test Standard 10 (Croisière) ou Difficile 12 (Maximale). En cas d'échec, Collision : dommages selon la vitesse.</li>
           <li><b>Percuter</b> : il fonce dessus exprès (test contre sa défense ; chacun prend la Résistance de l'autre).</li>
           ${passer ? "<li><b>Passer sans choc</b> : il passe au-dessus ou à côté (cible minuscule, personnage caché dessous, simple placement…).</li>" : ""}</ul>
       <p class="te-note">Règles p.133.</p>`,
@@ -4707,14 +4707,25 @@ async function choixConducteur(vd, obstacle, passer = false) {
   });
   return r ?? "non";
 }
+/* Difficulté du test selon l'allure (zone de manœuvre) : vert = pas de test, orange = Standard 10, rouge = Difficile 12 */
+const ZONE_ALLURE = {
+  arret: { coul: "vert", nd: null, txt: "Zone verte (à l'arrêt) : pas de test, il s'arrête à temps." },
+  lente: { coul: "vert", nd: null, txt: "Zone verte (Lente) : pas de test, il contourne ou s'arrête à temps." },
+  croisiere: { coul: "orange", nd: 10, txt: "Zone orange (Croisière) : test nécessaire, ND Standard 10." },
+  max: { coul: "rouge", nd: 12, txt: "Zone rouge (Maximale) : test Difficile, ND 12." }
+};
 async function testCollision(tok, obstacle) {
   const td = tok.document, actor = tok.actor;
   const resV = Number(actor?.system?.toughness) || 10;
+  const Z = ZONE_ALLURE[allureDe(td)] ?? ZONE_ALLURE.croisiere;
+  const COUL = { vert: "#3ddc84", orange: "#f39c12", rouge: "#e74c3c" }[Z.coul];
   const r = await foundry.applications.api.DialogV2.wait({
     window: { title: `${tok.name} : Collision`, icon: "fa-solid fa-person-falling-burst" },
     position: { width: 560 },
     content: `<div class="te-aura-form">
-      <p>Le conducteur fait un test de <b>Véhicules</b> (action gratuite), ND standard 10 sauf circonstances, puis indique le résultat. Dommages = valeur de l'allure + dés bonus.</p>
+      <p style="border-left:4px solid ${COUL};padding-left:6px"><b>${Z.txt}</b><br><small>Tu restes maître : tu peux quand même demander un test, ou changer le ND.</small></p>
+      <p>Le conducteur fait un test de <b>Véhicules</b> (action gratuite). Dommages = valeur de l'allure + dés bonus.</p>
+      <label>ND du test <input type="number" name="nd" value="${Z.nd ?? 8}" min="2" max="30" style="width:4em"></label>
       ${champAllure(actor, allureChoc(td))}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : allure + 2 DB</option>
@@ -4726,12 +4737,18 @@ async function testCollision(tok, obstacle) {
       <label>Zone (cases) <input type="number" name="rayon" value="${RX_OUVERT.test(nomsVeh(td)) ? 6 : 4}" min="1" max="20" style="width:4em"></label>
       <label>Qui le place ? <select name="qui"><option value="joueur" selected>Le joueur qui conduit (zone)</option><option value="mj">Le MJ, librement (saut, cascade…)</option><option value="aucun">Personne : il reste là</option></select></label>
       <label><input type="checkbox" name="toujours"> Se dégager aussi après un Échec, Simple ou Supérieur</label></div>`,
-    buttons: [{ action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-check", callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
+    buttons: [...(Z.nd == null ? [{ action: "libre", label: "Évité sans test", icon: "fa-solid fa-check", default: true, callback: () => ({ libre: true }) }] : []),
+              { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: Z.nd != null, callback: (ev, b) => ({ nd: Number(b.form.elements.nd.value) || 10, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-check", callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
   if (!r || r === "non") return { annule: true };
-  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, 10, "ND standard"); if (!r.res) return { annule: true }; }
+  if (r.libre) {
+    await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }),
+      content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} évite ${obstacle}</h3><p>Allure lente : le conducteur contourne ou s'arrête à temps, sans test.</p></div>` });
+    return { evite: true };
+  }
+  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, r.nd, r.nd >= 12 ? "Difficile, allure Maximale" : r.nd === 10 ? "Standard, allure de Croisière" : ""); if (!r.res) return { annule: true }; }
   const deg = { rayon: r.rayon, qui: r.qui };
   const fini = (out) => { if (deg.qui !== "aucun" && (r.res === "spectaculaire" || r.toujours)) lancerDegagement(td, deg); return out; };
   if (r.res === "spectaculaire") {
