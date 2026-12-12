@@ -6677,9 +6677,10 @@ function zoneGabarit(td, fwd, lat, allure = allureDe(td)) {
   if (fwd < 0.5) return L < 0.5 && fwd > -0.5 ? "vert" : "hors";
   if (fwd > porteeDe(td, allure) + 0.5) return "loin";
   if (L <= fwd * p + 0.01) return "vert";
-  const P = porteeDe(td, allure);
-  if (L <= fwd * p * 1.75 + 0.51) return fwd <= P * GAB_LONG_ORANGE + 0.5 ? "orange" : "hors";
-  if (L <= fwd * p * 2.5 + 0.51) return fwd <= P * GAB_LONG_ROUGE + 0.5 ? "rouge" : "hors";
+  // zones de manœuvre : plus on s'écarte vers l'extérieur, moins on va loin (bord extérieur rentrant)
+  const P = porteeDe(td, allure), fin = (lim) => fwd * p + (lim - fwd) / 2 + 0.51;
+  if (L <= fwd * p * 1.75 + 0.51) return L <= fin(P * GAB_LONG_ORANGE) ? "orange" : "hors";
+  if (L <= fwd * p * 2.5 + 0.51) return L <= fin(P * GAB_LONG_ROUGE) ? "rouge" : "hors";
   return "hors";
 }
 function ndManoeuvre(td, zone, allure = allureDe(td)) {
@@ -6737,9 +6738,26 @@ function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1, kmax = porteeDe(td,
       if (V8()) gr.poly(pts).fill({ color: coul, alpha: al }).stroke({ width: 2, color: coul, alpha: 0.7 });
       else { gr.lineStyle(2, coul, 0.7); gr.beginFill(coul, al); gr.drawPolygon(pts); gr.endFill(); }
     };
-    const PT = porteeDe(td, a), kO = Math.min(k1, PT * GAB_LONG_ORANGE + 0.5), kR = Math.min(k1, PT * GAB_LONG_ROUGE + 0.5);
+    const PT = porteeDe(td, a);
     bande(null, wV, 0, COUL_ZONE.vert, 0.2);
-    for (const sg of [-1, 1]) { bande(wV, wO, sg, COUL_ZONE.orange, 0.22, kO); bande(wO, wR, sg, COUL_ZONE.rouge, 0.22, kR); }
+    // orange / rouge : bord extérieur rentrant (plus on tourne serré, plus c'est court)
+    const zoneManoeuvre = (int, ext, lim, coul) => {
+      const fin = (k) => k * p + (lim - k) / 2 + 1.01;
+      for (const sg of [-1, 1]) {
+        const dedans = [], dehors = [];
+        for (let k = k0; k <= k1 + 0.001; k += 0.25) {
+          const a1 = int(k), b1 = Math.min(ext(k), fin(k));
+          if (b1 <= a1) break;
+          dedans.push(...P(k, sg * a1)); dehors.unshift(...P(k, sg * b1).reverse());
+        }
+        if (dedans.length < 4) continue;
+        const pts = [...dedans]; for (let i = 0; i < dehors.length; i += 2) pts.push(dehors[i + 1], dehors[i]);
+        if (V8()) gr.poly(pts).fill({ color: coul, alpha: 0.22 }).stroke({ width: 2, color: coul, alpha: 0.7 });
+        else { gr.lineStyle(2, coul, 0.7); gr.beginFill(coul, 0.22); gr.drawPolygon(pts); gr.endFill(); }
+      }
+    };
+    zoneManoeuvre(wV, wO, PT * GAB_LONG_ORANGE, COUL_ZONE.orange);
+    zoneManoeuvre(wO, wR, PT * GAB_LONG_ROUGE, COUL_ZONE.rouge);
   }
   const lib = (txt, k, coul) => {
     const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
