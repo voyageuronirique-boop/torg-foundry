@@ -450,3 +450,9 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 
 /* 72. Allure */
 #token-hud .te-allure.te-inactif { opacity: .35; }
+#token-hud .te-hud-ligne { display: flex; flex-direction: row; justify-content: center; gap: 4px; pointer-events: all; }
+#token-hud .te-hud-haut { margin-bottom: 6px; }
+#token-hud .te-hud-bas { margin-top: 6px; }
+#token-hud .te-hud-ligne .control-icon { width: 36px; height: 36px; flex: 0 0 auto; }
+#token-hud .te-allure.active { border-color: #ffd34d; box-shadow: 0 0 6px #ffd34d; }
+#token-hud .te-allure.te-frein { color: #ff6b5a; }

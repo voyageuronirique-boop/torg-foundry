@@ -6092,8 +6092,9 @@ async function proposerDemarrage(vd, actor) {
 /* --- MJ : réglages du véhicule dans le menu du pion --- */
 Hooks.on("renderTokenHUD", (hud, html) => {
   const td = hud.object?.document; if (!game.user.isGM || !estVehicule(td)) return;
-  const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.right"); if (!col) return;
-  col.querySelectorAll(".te-serrure").forEach(x => x.remove());
+  const el = html instanceof HTMLElement ? html : html?.[0]; const mil = el?.querySelector(".col.middle"); if (!mil) return;
+  mil.querySelectorAll(".te-hud-bas").forEach(x => x.remove());
+  const col = document.createElement("div"); col.className = "te-hud-ligne te-hud-bas"; mil.append(col);
   const s = serrureDe(td), mont = estMonture(td);
   const bm = document.createElement("button"); bm.type = "button"; bm.className = `control-icon te-serrure${mont ? " active" : ""}`;
   bm.dataset.tooltip = (mont ? "Monture animale : ni serrure ni moteur (clic : c'est un véhicule)" : "Véhicule (clic : c'est une monture animale)") + "<br><small>clic droit : réglage automatique</small>";
@@ -6537,25 +6538,33 @@ Hooks.once("ready", () => {
     const vd = await fromUuid(msg.vid); if (vd) freinageUrgence(vd);
   });
 });
-/* Boutons dans le menu du pion du véhicule (conducteur ou MJ) */
+/* Menu du pion du véhicule (conducteur ou MJ) : rangée d'allures au-dessus du jeton, on clique celle voulue */
+async function choisirAllure(vd, voulu) {
+  const a = allureDe(vd), i = ALLURES.indexOf(a), j = ALLURES.indexOf(voulu);
+  if (i === j) return;
+  if (game.user.isGM) return majAllure(vd, voulu, "le MJ règle l'allure");
+  if (Math.abs(j - i) > 1) return ui.notifications.warn(`Un seul cran à la fois (${NOM_ALLURE[a]} → ${NOM_ALLURE[ALLURES[i + Math.sign(j - i)]]}).`);
+  return changerAllure(vd, j - i);
+}
 Hooks.on("renderTokenHUD", (hud, html) => {
   try {
     const td = hud.object?.document; if (!td?.isOwner || !estVehicule(td) || estMonture(td)) return;
-    const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.left"); if (!col) return;
-    col.querySelectorAll(".te-allure").forEach(x => x.remove());
+    const el = html instanceof HTMLElement ? html : html?.[0]; const mil = el?.querySelector(".col.middle"); if (!mil) return;
+    mil.querySelectorAll(".te-hud-haut").forEach(x => x.remove());
+    const ligne = document.createElement("div"); ligne.className = "te-hud-ligne te-hud-haut"; mil.prepend(ligne);
     const a = allureDe(td);
-    const b = (ico, titre, fn, actif = true) => {
-      const x = document.createElement("button"); x.type = "button"; x.className = "control-icon te-allure" + (actif ? "" : " te-inactif");
-      x.dataset.tooltip = `${titre}<br><small>Allure : <b>${NOM_ALLURE[a]}</b></small>`; x.innerHTML = `<i class="fa-solid ${ico}"></i>`;
+    const b = (ico, titre, fn, etat = "") => {
+      const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-allure ${etat}`;
+      x.dataset.tooltip = titre; x.innerHTML = `<i class="fa-solid ${ico}"></i>`;
       x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await fn(); hud.render?.({ force: true }); });
-      col.append(x);
+      ligne.append(x);
     };
-    b("fa-angles-up", a === "arret" ? "Démarrer (allure Lente)" : "Accélérer", () => changerAllure(td, +1), a !== "max");
-    b("fa-angles-down", a === "lente" ? "S'arrêter" : "Ralentir", () => changerAllure(td, -1), a !== "arret");
-    b("fa-hand", "Freinage d'urgence (depuis la Croisière, test de conduite)", () => freinageUrgence(td), a === "croisiere");
+    const ICO = { arret: "fa-stop", lente: "fa-gauge-simple", croisiere: "fa-gauge", max: "fa-gauge-high" };
+    for (const k of ALLURES) b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${k === a ? " (actuelle)" : ""}`, () => choisirAllure(td, k), k === a ? "active" : "");
+    b("fa-hand", "Freinage d'urgence<br><small>depuis la Croisière, test de conduite</small>", () => freinageUrgence(td), a === "croisiere" ? "te-frein" : "te-inactif");
   } catch (e) {}
 });
-/* Petite étiquette d'allure sous le véhicule */
+/* Petite étiquette d'allure au-dessus du véhicule, à côté du badge « À bord » */
 function majEtiquetteAllure(tok) {
   if (!tok || tok.destroyed || !estVehicule(tok.document) || estMonture(tok.document)) return;
   const a = allureDe(tok.document);
@@ -6574,6 +6583,6 @@ function majEtiquetteAllure(tok) {
     tx.anchor?.set?.(0.5, 0.5);
     E.addChild(fond, tx); tok.addChild(E); tok._teAllure = E;
   }
-  E.position.set(tok.w / 2, tok.h + canvas.grid.size * 0.12);
+  E.position.set(tok.w / 2 + Math.max(canvas.grid.size * 0.95, E.width * 0.5 + canvas.grid.size * 0.45), -canvas.grid.size * 0.42);
 }
 Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {} });
