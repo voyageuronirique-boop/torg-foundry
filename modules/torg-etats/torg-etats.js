@@ -6620,8 +6620,19 @@ Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {
    Verte : pas de test. Orange / rouge : test de pilotage (ND selon l'allure, ajusté par la Maniabilité), le MJ valide.
    Le MJ déplace toujours librement ; le contrôle ne vise que les déplacements faits par les joueurs. */
 // « Au pas » : aucun gabarit, il se déplace comme un pion (dans tous les sens). Le gabarit commence à la vitesse 2.
-const GAB_PORTEE = { lente: 3, croisiere: 5, rapide: 7, max: 9 };            // cases devant le véhicule
-const GAB_MIN = { lente: 0, croisiere: 2, rapide: 4, max: 6 };               // distance minimum à parcourir (sinon freinage d'urgence)
+const GAB_PORTEE = { lente: 1, croisiere: 1, rapide: 1, max: 1 };            // allures qui ont un gabarit
+/* Portée en cases : proportionnelle aux km/h de l'allure, ramenée à l'échelle du jeu de rôle.
+   Réglages du monde : « portée max. » (50 cases par défaut) atteinte à « vitesse de référence » (300 km/h).
+   Exemple : Ford Taurus 160 km/h → Lente 7, Croisière 13, Rapide 20, Maximale 27 cases. */
+const GAB_MIN_PART = { lente: 0, croisiere: 0.4, rapide: 0.55, max: 0.65 };   // distance minimum (sinon freinage d'urgence)
+function porteeDe(td, a = allureDe(td)) {
+  if (!GAB_PORTEE[a]) return 0;
+  let cap = 50, ref = 300;
+  try { cap = game.settings.get(MOD, "gabaritCases"); ref = game.settings.get(MOD, "gabaritKmh"); } catch (e) {}
+  const kmh = Number(td.actor?.system?.topSpeed?.kph) || 100;
+  return Math.max(2, Math.min(cap, Math.round(cap * kmhAllure(kmh, a) / Math.max(1, ref))));
+}
+const minDe = (td, a = allureDe(td)) => Math.round(porteeDe(td, a) * (GAB_MIN_PART[a] ?? 0));
 const GAB_PENTE = { lente: 1, croisiere: 0.6, rapide: 0.4, max: 0.25 };      // écart latéral « vert » par case parcourue
 const GAB_ND = { orange: { lente: 8, croisiere: 10, rapide: 11, max: 12 }, rouge: { lente: 10, croisiere: 12, rapide: 13, max: 14 } };
 function classeVehicule(td) {
@@ -6638,7 +6649,7 @@ function zoneGabarit(td, fwd, lat, allure = allureDe(td)) {
   if (!GAB_PORTEE[allure]) return null;
   const cl = classeVehicule(td), p = GAB_PENTE[allure] * cl.m, L = Math.abs(lat);
   if (fwd < 0.5) return L < 0.5 && fwd > -0.5 ? "vert" : "hors";
-  if (fwd > GAB_PORTEE[allure] + 0.5) return "loin";
+  if (fwd > porteeDe(td, allure) + 0.5) return "loin";
   if (L <= fwd * p + 0.01) return "vert";
   if (L <= fwd * p * 1.75 + 0.51) return "orange";
   if (L <= fwd * p * 2.5 + 0.51) return "rouge";
@@ -6674,32 +6685,35 @@ function dessinerGabarit(tok) {
 }
 /* Zones du gabarit, mesurées sur le CENTRE du véhicule : la case montre où le centre du véhicule peut aller */
 const COUL_ZONE = { vert: 0x3ddc84, orange: 0xf39c12, rouge: 0xe74c3c };
-function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1) {
+function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1, kmax = porteeDe(td, a), deja = 0) {
   const g = canvas.grid.size, { f, l } = vecteursCap(cap), d = g * 0.42;
   const gr = new PIXI.Graphics(); gr.eventMode = "none"; gr.alpha = alpha; cont.addChild(gr);
-  for (let k = 1; k <= GAB_PORTEE[a]; k++) for (let j = -12; j <= 12; j++) {
+  const p = GAB_PENTE[a] * classeVehicule(td).m;
+  for (let k = 1; k <= kmax; k++) { const jm = Math.ceil(k * p * 2.5 + 0.6); for (let j = -jm; j <= jm; j++) {
     const z = zoneGabarit(td, k, j, a); if (!COUL_ZONE[z]) continue;
     const px = cx + f.x * k * g + l.x * j * g, py = cy + f.y * k * g + l.y * j * g;
-    const frein = k < GAB_MIN[a], col = frein ? 0x5dade2 : COUL_ZONE[z], al = frein ? 0.16 : 0.22;
+    const frein = k + deja < minDe(td, a), col = frein ? 0x5dade2 : COUL_ZONE[z], al = frein ? 0.16 : 0.22;
     if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: col, alpha: al }).stroke({ width: 1, color: COUL_ZONE[z], alpha: 0.6 });
     else { gr.lineStyle(1, COUL_ZONE[z], 0.6); gr.beginFill(col, al); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
-  }
+  } }
   const lib = (txt, k, coul) => {
     const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
     t.anchor?.set?.(0.5, 0.5); t.alpha = alpha; t.position.set(cx + f.x * k * g + l.x * 3.5 * g, cy + f.y * k * g + l.y * 3.5 * g); cont.addChild(t);
   };
-  if (GAB_MIN[a]) {
-    const m = GAB_MIN[a] - 0.5, L = 4;
+  if (minDe(td, a) - deja > 0) {
+    const m = minDe(td, a) - deja - 0.5, L = 4;
     const x1 = cx + f.x * m * g - l.x * L * g, y1 = cy + f.y * m * g - l.y * L * g, x2 = cx + f.x * m * g + l.x * L * g, y2 = cy + f.y * m * g + l.y * L * g;
     if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 4, color: 0x5dade2, alpha: 0.95 });
     else { gr.lineStyle(4, 0x5dade2, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
-    lib(`Freinage d'urgence`, Math.max(1, (GAB_MIN[a] - 1) / 2), 0x9fd8ff);
-    lib(`Minimum : ${GAB_MIN[a]} cases`, GAB_MIN[a], 0xffffff);
+    lib(`Freinage d'urgence`, Math.max(1, (minDe(td, a) - deja - 1) / 2), 0x9fd8ff);
+    lib(`Minimum : ${minDe(td, a)} cases`, minDe(td, a) - deja, 0xffffff);
   }
-  lib(`${NOM_ALLURE[a]} : ${GAB_PORTEE[a]} cases`, GAB_PORTEE[a], 0xffffff);
+  if (kmax > 0) lib(`${NOM_ALLURE[a]} : ${porteeDe(td, a)} cases${deja ? ` (reste ${Math.round(kmax)})` : ""}`, kmax, 0xffffff);
 }
 const majGabarits = () => { for (const id of [..._teGab.keys()]) if (!canvas.tokens.get(id)?.controlled) effacerGabarit(id); for (const t of canvas.tokens.controlled) dessinerGabarit(t); };
 Hooks.once("init", () => {
+  game.settings.register(MOD, "gabaritCases", { name: "Gabarit : portée maximale (cases)", hint: "Distance parcourue en un tour par un véhicule à la vitesse de référence (adaptation jeu de rôle : la vraie distance serait bien plus grande).", scope: "world", config: true, type: Number, default: 50, range: { min: 10, max: 200, step: 5 } });
+  game.settings.register(MOD, "gabaritKmh", { name: "Gabarit : vitesse de référence (km/h)", hint: "Vitesse qui donne la portée maximale ; les autres vitesses sont au prorata (et plafonnées).", scope: "world", config: true, type: Number, default: 300, range: { min: 50, max: 1000, step: 10 } });
   game.settings.register(MOD, "gabarit", { name: "Gabarit de trajectoire des véhicules", hint: "Affiche devant le véhicule sélectionné les zones verte (sans test), orange et rouge (test de pilotage) selon l'allure.", scope: "client", config: true, type: Boolean, default: true, onChange: () => majGabarits() });
 });
 Hooks.on("controlToken", () => setTimeout(majGabarits, 0));
@@ -6736,7 +6750,7 @@ function planTrajetJoueur(td, movement) {
   if (!plan.troncons.some(t => t.test) && !plan.loin && !plan.court) return;          // tout en vert : il roule normalement
   _teCapAvant.delete(td.id);
   envoyerPlan(td, pts, cap0);
-  ui.notifications.info(plan.court ? `${td.name} : trajet trop court pour l'allure (minimum ${GAB_MIN[a]} cases) : freinage d'urgence ou distance minimum, le MJ tranche.` : `${td.name} : trajet avec ${plan.troncons.filter(t => t.test).length} manœuvre(s) à risque, le MJ fait lancer le test.`);
+  ui.notifications.info(plan.court ? `${td.name} : trajet trop court pour l'allure (minimum ${minDe(td, a)} cases) : freinage d'urgence ou distance minimum, le MJ tranche.` : `${td.name} : trajet avec ${plan.troncons.filter(t => t.test).length} manœuvre(s) à risque, le MJ fait lancer le test.`);
   return false;
 }
 function jugerTrajet(td, pts, cap0, a = allureDe(td)) {
@@ -6755,7 +6769,7 @@ function jugerTrajet(td, pts, cap0, a = allureDe(td)) {
     long += Math.hypot(dx, dy);
     cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) ?? cap;
   }
-  return { troncons, loin: long > GAB_PORTEE[a] + 0.5, court: long < (GAB_MIN[a] ?? 0) - 0.5, long, capFin: cap };
+  return { troncons, loin: long > porteeDe(td, a) + 0.5, court: long < minDe(td, a) - 0.5, long, capFin: cap };
 }
 async function arriveA(td, c, delai = 8000) {
   const g = td.parent.grid.size, t0 = Date.now();
@@ -6820,8 +6834,8 @@ async function executerPlanSuite(td, msg) {
     window: { title: `${td.name} : trajet planifié`, icon: "fa-solid fa-route" }, position: { width: 520 },
     content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${NOM_ALLURE[a]}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
       ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? ` en Actions multiples (−2 par test en plus, soit <b>+${malus} à chaque ND</b>)` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
-      ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${GAB_PORTEE[a]}).</p>` : ""}
-      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${GAB_MIN[a]} cases en ${NOM_ALLURE[a]}). ${["croisiere", "rapide"].includes(a) ? `Pour s'arrêter là : <b>freinage d'urgence</b> (test ND ${a === "rapide" ? 12 : 10}). Sinon il prolonge tout droit.` : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
+      ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${porteeDe(td, a)}).</p>` : ""}
+      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${minDe(td, a)} cases en ${NOM_ALLURE[a]}). ${["croisiere", "rapide"].includes(a) ? `Pour s'arrêter là : <b>freinage d'urgence</b> (test ND ${a === "rapide" ? 12 : 10}). Sinon il prolonge tout droit.` : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
       <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
     buttons: [...(n ? [{ action: "jet", label: "Faire lancer le test", icon: "fa-solid fa-dice-d20", default: true }] : []),
               { action: "libre", label: n ? "Laisser passer sans test" : "Laisser rouler", icon: "fa-solid fa-check", default: !n },
@@ -6852,17 +6866,17 @@ async function distanceMinimum(td, plan, a) {
   let c = "prolonger";
   if (["croisiere", "rapide"].includes(a)) c = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : distance minimum`, icon: "fa-solid fa-hand" },
-    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${GAB_MIN[a]} minimum (${NOM_ALLURE[a]}).</p>`,
+    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${minDe(td, a)} minimum (${NOM_ALLURE[a]}).</p>`,
     buttons: [{ action: "frein", label: "Freinage d'urgence (test)", icon: "fa-solid fa-hand", default: true },
-              { action: "prolonger", label: `Prolonger tout droit (${GAB_MIN[a]} cases)`, icon: "fa-solid fa-arrow-up" },
+              { action: "prolonger", label: `Prolonger tout droit (${minDe(td, a)} cases)`, icon: "fa-solid fa-arrow-up" },
               { action: "rien", label: "Laisser là", icon: "fa-solid fa-check" }],
     rejectClose: false
   });
   if (c === "frein") return freinageUrgence(td);
   if (c !== "prolonger") return;
-  const g = td.parent.grid.size, { f } = vecteursCap(plan.capFin), reste = GAB_MIN[a] - plan.long;
+  const g = td.parent.grid.size, { f } = vecteursCap(plan.capFin), reste = minDe(td, a) - plan.long;
   const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
-  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<p>🚗 <b>${td.name}</b> est lancé : il parcourt au moins ${GAB_MIN[a]} cases (${NOM_ALLURE[a]}).</p>` });
+  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<p>🚗 <b>${td.name}</b> est lancé : il parcourt au moins ${minDe(td, a)} cases (${NOM_ALLURE[a]}).</p>` });
   return rouler(td, { x: cx + f.x * reste * g, y: cy + f.y * reste * g });
 }
 async function reprendreMain(td, t) {
@@ -6920,6 +6934,8 @@ function demarrerPlanif(td) {
     if (ev.button !== 0) return;
     const q = caler(versCarte(ev)), der = P.pts.at(-1);
     if (Math.hypot(q.x - der.x, q.y - der.y) < g / 2) return;
+    const essai = jugerTrajet(P.td, [...P.pts, q], P.cap0, P.a);
+    if (essai.long > porteeDe(P.td, P.a) + 0.5) return ui.notifications.warn(`Portée atteinte : ${porteeDe(P.td, P.a)} cases en ${NOM_ALLURE[P.a]} (il reste ${Math.max(0, Math.round(porteeDe(P.td, P.a) - jugerTrajet(P.td, P.pts, P.cap0, P.a).long))}).`);
     P.pts.push(q); dessinerPlanif();
   };
   P.onCtx = (ev) => { if (ev.target === canvas.app?.view) { ev.preventDefault(); ev.stopPropagation(); } };
@@ -6955,7 +6971,8 @@ function dessinerPlanif() {
   const plan = jugerTrajet(td, P.pts, P.cap0, a);
   const n = plan.troncons.filter(t => t.test).length, malus = Math.max(0, n - 1) * 2;
   const der = P.pts.at(-1), capFin = P.pts.length > 1 ? plan.capFin : P.cap0;
-  remplirGabarit(P.cont, td, der.x, der.y, capFin, a, 0.85);
+  const reste = Math.max(0, porteeDe(td, a) - plan.long);
+  remplirGabarit(P.cont, td, der.x, der.y, capFin, a, 0.85, Math.floor(reste + 0.01), plan.long);
   const gr = new PIXI.Graphics(); P.cont.addChild(gr);
   const o = td.getFlag(MOD, "orient"), lg = Math.max(o?.w0 ?? td.width, o?.h0 ?? td.height), la = Math.min(o?.w0 ?? td.width, o?.h0 ?? td.height);
   const silhouette = (c, cap, coul) => {   // contour du véhicule à cette étape
@@ -6983,12 +7000,12 @@ function dessinerPlanif() {
   });
   // aperçu du prochain tronçon sous la souris
   if (P.survol && Math.hypot(P.survol.x - der.x, P.survol.y - der.y) >= g / 2) {
-    const p2 = jugerTrajet(td, [...P.pts, P.survol], P.cap0, a).troncons.at(-1);
-    if (p2) { gr.alpha = 1; fleche(der, P.survol, COUL[p2.zone] ?? 0xffffff, 3); }
+    const e2 = jugerTrajet(td, [...P.pts, P.survol], P.cap0, a), p2 = e2.troncons.at(-1);
+    if (p2) fleche(der, P.survol, e2.long > porteeDe(td, a) + 0.5 ? 0x777777 : (COUL[p2.zone] ?? 0xffffff), 3);
   }
   const NOMZ = { vert: "🟢", orange: "🟠", rouge: "🔴", hors: "⛔" };
   const liste = plan.troncons.map((t, i) => `${NOMZ[t.zone] ?? "·"}${t.test ? ` ND ${t.nd + malus}` : ""}`).join(" → ") || "—";
-  P.panel.innerHTML = `<b><i class="fa-solid fa-route"></i> Trajet de ${td.name}</b> (${NOM_ALLURE[a]}, ${Math.round(plan.long)}/${GAB_PORTEE[a]} cases${GAB_MIN[a] ? `, minimum ${GAB_MIN[a]}` : ""})<br>
+  P.panel.innerHTML = `<b><i class="fa-solid fa-route"></i> Trajet de ${td.name}</b> (${NOM_ALLURE[a]}, ${Math.round(plan.long)}/${porteeDe(td, a)} cases${minDe(td, a) ? `, minimum ${minDe(td, a)}` : ""})<br>
     ${liste}<br>
     ${n ? `<b>${n} manœuvre(s)</b> : un seul jet${n > 1 ? `, Actions multiples (+${malus} à chaque ND)` : ""}.` : "Aucune manœuvre à risque."}
     ${plan.court && P.pts.length > 1 ? `<br>⚠️ Moins que le minimum : freinage d'urgence ou il prolonge.` : ""}${plan.loin ? `<br>⚠️ Plus long que la portée de l'allure.` : ""}
