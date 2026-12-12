@@ -447,3 +447,6 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 .te-contra-res.ok { color: #2e7d32; }
 .te-contra-table { width: 100%; }
 .te-contra-table td { padding: 3px 4px; }
+
+/* 72. Allure */
+#token-hud .te-allure.te-inactif { opacity: .35; }

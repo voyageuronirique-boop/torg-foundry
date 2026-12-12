@@ -2413,7 +2413,22 @@ async function orienter(td, angle) {
   // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
   if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swap ? "width" : "height";
   appliquerDebord(td, maj, debordDe(td), angle);
+  // passagers : leur place à bord tourne avec le véhicule (sinon le conducteur se retrouve à côté de la voiture)
+  const quarts = ((((angle - (td.getFlag(MOD, "orient")?.angle ?? 0)) % 360) + 360) % 360) / 90;
+  const F = RIDE_API(); let passagers = [];
+  try { passagers = (F?.RiderTokenIDs?.(td) ?? []).map(x => td.parent.tokens.get(x?.id ?? x)).filter(r => r?.isOwner); } catch (e) {}
+  const places = [];
+  for (const r of passagers) {
+    const rel = r.flags?.Rideable?.RelativPositionFlag;
+    let [x, y, rot] = Array.isArray(rel) && rel.length >= 2 ? rel : [(r.x + r.width * g / 2) - cx, (r.y + r.height * g / 2) - cy, 0];
+    for (let k = 0; k < quarts; k++) [x, y] = [-y, x];
+    places.push({ r, x, y });
+    if (quarts && Array.isArray(rel)) try { await r.update({ "flags.Rideable.RelativPositionFlag": [x, y, rot ?? 0] }); } catch (e) {}
+  }
   await td.update(maj, { animate: false, teOrient: true });
+  if (quarts) for (const { r, x, y } of places) {
+    try { await r.update({ x: Math.round(cx + x - r.width * g / 2), y: Math.round(cy + y - r.height * g / 2) }, { animate: false, RidingMovement: true }); } catch (e) {}
+  }
 }
 globalThis.TorgOrienter = orienter;
 
@@ -2527,7 +2542,7 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
               const pts = [cv, ...centres.map(c => ({ x: c.cx, y: c.cy }))];
               let cap;
               for (let i = pts.length - 1; i > 0 && cap === undefined; i--) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
-              const libre = !(estVehicule(vd) && (!serrureDe(vd).demarre || estDetruit(vd.actor)));
+              const libre = game.user.isGM || !(estVehicule(vd) && (!serrureDe(vd).demarre || estDetruit(vd.actor)));
               if (cap !== undefined && libre) {
                 const voulu = (((cap - avantDe(vd)) % 360) + 360) % 360;
                 const actuel = (((vd.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
@@ -2553,7 +2568,7 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
     if (auto === false && !game.settings.get("core", "tokenAutoRotate")) return;   // rotation auto désactivée dans le monde : on ne tourne pas non plus
     if (td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
     // véhicule éteint ou épave : il ne bouge pas, donc il ne tourne pas non plus (les autres garde-fous l'arrêtent)
-    if (estVehicule(td) && (!serrureDe(td).demarre || estDetruit(td.actor))) return;
+    if (!game.user.isGM && estVehicule(td) && (!serrureDe(td).demarre || estDetruit(td.actor))) return;
     const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
     if (!wps.length && movement.destination) wps.push(movement.destination);
     const pts = [{ x: td.x, y: td.y }, ...wps];
@@ -4262,7 +4277,7 @@ async function percuterMur(tok, m) {
       ${etat.bles ? `<p><b>Mur déjà fissuré :</b> ${etat.bles} Blessure(s).</p>` : ""}
       ${vehiculeLeger(actor) ? `<p class="te-alerte"><b>Véhicule léger :</b> contre un mur aussi solide que lui (Résistance ${Number(actor.system?.toughness) || "?"} ou plus), il sera détruit, sans réparation possible.</p>` : ""}
       <p class="te-note">Le conducteur fait un test de <b>Véhicules</b> contre <b>ND 6</b> (objet immobile, Règles p.125) puis indique le résultat. Percussion : Règles p.133.</p>
-      ${champAllure(actor)}
+      ${champAllure(actor, allureChoc(td))}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : collision, le véhicule s'écrase contre le mur</option>
         <option value="simple" selected>Succès Simple : le mur et le véhicule prennent +1 DB</option>
@@ -4423,7 +4438,7 @@ async function percuterJeton(tok, cible) {
       ${objet ? `<label>De quoi est fait « ${cible.name} » ? <select name="mat">${optsMat}</select></label>
         <p class="te-note">Objet immobile : test de <b>Véhicules</b> du conducteur contre <b>ND 6</b> (Règles p.125).</p>`
         : `<p><b>${cible.name}</b> : Résistance ${resC}. Test de <b>Véhicules</b> du conducteur contre sa <b>défense : ${defenseCible(cible, false).nd}</b> (${defenseCible(cible, false).texte}). Si la cible a déclaré une Défense active à son tour, elle compte déjà. Règles p.133.</p>`}
-      ${objet ? champAllure(actor) : ""}
+      ${objet ? champAllure(actor, allureChoc(td)) : ""}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : ${objet ? "collision, le véhicule s'écrase dessus" : "la cible esquive"}</option>
         <option value="simple" selected>Succès Simple : les deux prennent +1 DB</option>
@@ -4700,7 +4715,7 @@ async function testCollision(tok, obstacle) {
     position: { width: 560 },
     content: `<div class="te-aura-form">
       <p>Le conducteur fait un test de <b>Véhicules</b> (action gratuite), ND standard 10 sauf circonstances, puis indique le résultat. Dommages = valeur de l'allure + dés bonus.</p>
-      ${champAllure(actor)}
+      ${champAllure(actor, allureChoc(td))}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : allure + 2 DB</option>
         <option value="simple" selected>Succès Simple : allure + 1 DB</option>
@@ -4864,6 +4879,7 @@ Hooks.on("preMoveToken", (td, movement) => {
     // 1) on déplace le véhicule lui-même
     if (td.actor?.type === "vehicle") {
       if (td._teLibre || estMonture(td)) return;   // avance jusqu'à l'obstacle, déjà vérifiée ; une monture ne « percute » pas un mur
+      if (!occupe(td)) return;                     // véhicule vide déplacé par le MJ : simple placement
       if (td._tePercuEnCours) return false;
       const pos = etapes(td, movement);
       const hit = murSurTrajet(td, pos); if (!hit) return;
@@ -5926,6 +5942,7 @@ const serrureDe = (vd) => {
   return s;
 };
 const estVehicule = (vd) => vd?.actor?.type === "vehicle";
+const occupe = (vd) => { try { return (RIDE_API()?.RiderTokenIDs?.(vd) ?? []).length > 0; } catch (e) { return false; } };
 async function majSerrure(vd, maj, texte) {
   await vd.setFlag(MOD, "serrure", { ...serrureDe(vd), ...maj });
   if (texte) ChatMessage.create({ content: `<p>${texte}</p>`, speaker: { alias: vd.name } });
@@ -6036,7 +6053,7 @@ async function remonter(rider, vd) { try { if (rider && vd) await game.Rideable?
 /* --- Démarrer : un véhicule éteint ne bouge pas (joueurs comme MJ) ; le MJ a en plus « Démarrer sans jet » --- */
 Hooks.on("preMoveToken", (td, movement) => {
   try {
-    if (!canvas.ready || td._teLibre || td._tePercuEnCours) return;
+    if (!canvas.ready || td._teLibre || td._tePercuEnCours || game.user.isGM) return;   // le MJ déplace librement
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) vd = v.document; }
     if (!vd || serrureDe(vd).demarre) return;
@@ -6215,6 +6232,7 @@ Hooks.on("canvasReady", () => setTimeout(() => { for (const t of canvas.tokens.p
 // une épave ne bouge plus (ni elle, ni son conducteur qui voudrait la faire rouler)
 Hooks.on("preMoveToken", (td) => {
   try {
+    if (game.user.isGM && estVehicule(td)) return;   // le MJ peut déplacer (remorquer) une épave
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) { let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {} if (mode === "RiderMovement-moveridden") vd = v.document; } }
     if (!vd || !estDetruit(vd.actor) || vd._teLibre) return;
@@ -6387,6 +6405,7 @@ Hooks.on("preMoveToken", (td, movement) => {
   try {
     if (!canvas.ready || td.parent !== canvas.scene || !actif("percussion")) return;
     if (!estVehicule(td) || estMonture(td) || td._teLibre || _teReorient.has(td.id)) return;
+    if (game.user.isGM && !occupe(td)) return;        // véhicule vide déplacé par le MJ : simple placement
     if (td._tePercuEnCours) return false;
     const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
     if (!wps.length && movement.destination) wps.push(movement.destination);
@@ -6473,3 +6492,88 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     col.append(b);
   } catch (e) {}
 });
+
+
+/* ===== 72. Allure du véhicule (règle maison, façon Formule D) =====
+   À l'arrêt → Lente → Croisière → Maximale, un cran par tour de combat (le MJ n'est pas limité).
+   Ralentir : un cran par tour. Freinage d'urgence : seulement depuis la Croisière (test de conduite, ND 10) ;
+   raté = dérapage, test de Collision. À fond, il faut d'abord repasser en Croisière (2 tours pour s'arrêter).
+   L'allure sert d'allure par défaut dans les fenêtres de Collision et de Percussion. */
+const ALLURES = ["arret", "lente", "croisiere", "max"];
+const NOM_ALLURE = { arret: "À l'arrêt", lente: "Lente", croisiere: "Croisière", max: "Maximale" };
+const allureDe = (vd) => ALLURES.includes(vd?.getFlag?.(MOD, "allure")) ? vd.getFlag(MOD, "allure") : "arret";
+function allureChoc(td) { const a = allureDe(td); return a === "arret" ? "lente" : a; }
+function cleTour() { const c = game.combat; return c?.started ? `${c.id}:${c.round}` : null; }
+function dejaChangeCeTour(vd) { const k = cleTour(); return !!k && !game.user.isGM && vd.getFlag(MOD, "allureTour") === k; }
+async function majAllure(vd, a, texte) {
+  const k = cleTour();
+  await vd.update({ [`flags.${MOD}.allure`]: a, [`flags.${MOD}.allureTour`]: k });
+  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${NOM_ALLURE[a]}</b>.</p>` });
+}
+async function changerAllure(vd, sens) {
+  if (dejaChangeCeTour(vd)) return ui.notifications.warn(`${vd.name} a déjà changé d'allure ce tour-ci.`);
+  const i = ALLURES.indexOf(allureDe(vd)), j = i + sens;
+  if (j < 0 || j >= ALLURES.length) return;
+  if (sens > 0 && i === 0 && !game.user.isGM && !serrureDe(vd).demarre) return ui.notifications.warn(`${vd.name} : le moteur est éteint.`);
+  await majAllure(vd, ALLURES[j], sens > 0 ? (i === 0 ? "démarre" : "accélère") : (j === 0 ? "s'arrête" : "ralentit"));
+}
+async function freinageUrgence(vd) {
+  const a = allureDe(vd);
+  if (a === "max") return ui.notifications.warn(`${vd.name} est à fond : il faut d'abord repasser en Croisière (2 tours pour s'arrêter).`);
+  if (a !== "croisiere") return ui.notifications.info("Le freinage d'urgence se tente depuis la Croisière.");
+  if (dejaChangeCeTour(vd)) return ui.notifications.warn(`${vd.name} a déjà changé d'allure ce tour-ci.`);
+  if (!game.user.isGM) { game.socket.emit(CANAL, { type: "freinage", vid: vd.uuid, userId: game.user.id }); return ui.notifications.info("Freinage d'urgence : le MJ lance la suite."); }
+  const res = await resultatViaJet(vd, "freine en urgence", "simple", 10, "ND standard");
+  if (!res) return;
+  if (res === "echec") {
+    ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>💥 <b>${vd.name}</b> dérape !</p>` });
+    await majAllure(vd, "lente", "dérape");
+    if (vd.object) await testCollision(vd.object, "un dérapage");
+  } else await majAllure(vd, "arret", "pile, freinage d'urgence réussi");
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, async (msg) => {
+    if (msg?.type !== "freinage" || !game.user.isGM || game.users.activeGM?.id !== game.user.id) return;
+    const vd = await fromUuid(msg.vid); if (vd) freinageUrgence(vd);
+  });
+});
+/* Boutons dans le menu du pion du véhicule (conducteur ou MJ) */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  try {
+    const td = hud.object?.document; if (!td?.isOwner || !estVehicule(td) || estMonture(td)) return;
+    const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.left"); if (!col) return;
+    col.querySelectorAll(".te-allure").forEach(x => x.remove());
+    const a = allureDe(td);
+    const b = (ico, titre, fn, actif = true) => {
+      const x = document.createElement("button"); x.type = "button"; x.className = "control-icon te-allure" + (actif ? "" : " te-inactif");
+      x.dataset.tooltip = `${titre}<br><small>Allure : <b>${NOM_ALLURE[a]}</b></small>`; x.innerHTML = `<i class="fa-solid ${ico}"></i>`;
+      x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await fn(); hud.render?.({ force: true }); });
+      col.append(x);
+    };
+    b("fa-angles-up", a === "arret" ? "Démarrer (allure Lente)" : "Accélérer", () => changerAllure(td, +1), a !== "max");
+    b("fa-angles-down", a === "lente" ? "S'arrêter" : "Ralentir", () => changerAllure(td, -1), a !== "arret");
+    b("fa-hand", "Freinage d'urgence (depuis la Croisière, test de conduite)", () => freinageUrgence(td), a === "croisiere");
+  } catch (e) {}
+});
+/* Petite étiquette d'allure sous le véhicule */
+function majEtiquetteAllure(tok) {
+  if (!tok || tok.destroyed || !estVehicule(tok.document) || estMonture(tok.document)) return;
+  const a = allureDe(tok.document);
+  let E = tok._teAllure; if (E?.destroyed) E = tok._teAllure = null;
+  if (a === "arret") { if (E) { E.destroy({ children: true }); tok._teAllure = null; } return; }
+  if (!E || E._a !== a) {
+    if (E) E.destroy({ children: true });
+    const g = canvas.grid.size, fs = Math.max(10, g * 0.15);
+    const col = { lente: 0x3d8b37, croisiere: 0xc98a1b, max: 0xb3261e }[a];
+    E = new PIXI.Container(); E.eventMode = "none"; E._a = a;
+    const tx = new PIXI.Text(NOM_ALLURE[a], { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: fs, fill: 0xffffff });
+    const pad = fs * 0.4, w = tx.width + pad * 2, h = tx.height + pad * 0.6;
+    const fond = new PIXI.Graphics();
+    if (V8()) fond.roundRect(-w / 2, -h / 2, w, h, h / 2).fill({ color: col, alpha: 0.92 });
+    else { fond.beginFill(col, 0.92); fond.drawRoundedRect(-w / 2, -h / 2, w, h, h / 2); fond.endFill(); }
+    tx.anchor?.set?.(0.5, 0.5);
+    E.addChild(fond, tx); tok.addChild(E); tok._teAllure = E;
+  }
+  E.position.set(tok.w / 2, tok.h + canvas.grid.size * 0.12);
+}
+Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {} });
