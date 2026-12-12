@@ -2413,7 +2413,8 @@ async function orienter(td, angle) {
   const swap = angle % 180 !== 0;
   const w = swap ? f.h0 : f.w0, h = swap ? f.w0 : f.h0;
   const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
-  const maj = { width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: biais,
+  // centre conservé au pixel près (pas de calage sur la grille : sinon chaque rotation décale le véhicule)
+  const maj = { width: w, height: h, x: Math.round((cx - w * g / 2) * 100) / 100, y: Math.round((cy - h * g / 2) * 100) / 100, rotation: biais,
     "texture.src": src, [`flags.${MOD}.orient`]: { angle: angleTotal, src: f.src, w0: f.w0, h0: f.h0 } };
   // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
   if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swap ? "width" : "height";
@@ -2616,7 +2617,12 @@ Hooks.on("preMoveToken", (td, movement, operation) => {
 Hooks.on("preUpdateToken", (td, changes, options, userId) => {
   if (options?.teOrient || !actif("orientation") || !("rotation" in changes) || !estRect(td)) return;
   // filet de sécurité si une rotation passe quand même : Foundry 0 = vers le bas
-  if (td._teCap === undefined) td._teCap = ((Math.round(changes.rotation / 90) * 90) + 180) % 360;
+  // molette (Maj/Ctrl + molette) : on tourne du même nombre de huitièmes de tour, autour du centre
+  if (td._teCap === undefined) {
+    let d = Number(changes.rotation) - Number(td.rotation || 0); d = ((d % 360) + 540) % 360 - 180;
+    const pas = Math.round(d / 45) * 45 || (d > 0 ? 45 : d < 0 ? -45 : 0);
+    td._teCap = (((td.getFlag(MOD, "orient")?.angle ?? 0) + avantDe(td) + pas) % 360 + 360) % 360;
+  }
   td._teRotVoulue = changes.rotation;
   delete changes.rotation;
 });
