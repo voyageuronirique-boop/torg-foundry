@@ -6771,7 +6771,7 @@ function planTrajetJoueur(td, movement) {
     if (lg > PAS_CASES + 0.5) { ui.notifications.warn(`${td.name} est au pas : ${PAS_CASES} cases maximum par tour (trajet de ${Math.round(lg)}).`); return false; }
     return;
   }
-  if (game.user.isGM && !occupe(td)) return;                    // le MJ place librement un véhicule vide
+  if (game.user.isGM) return;                    // le MJ déplace toujours librement (pour faire tester, il passe par « Planifier le trajet »)
   const a = allureDe(td); if (!GAB_PORTEE[a]) return;
   const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x));
   if (!wps.length && movement.destination) wps.push(movement.destination);
