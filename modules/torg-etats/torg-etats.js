@@ -4563,18 +4563,20 @@ async function deplacerLibre(vd, p) {
 }
 /* ----- Allure du véhicule au moment du choc (règle maison) -----
    Les Règles (p.133) prennent la Vitesse Maximale pour une Collision, ce qui ne colle pas à une petite carte de combat.
-   Le MJ choisit l'allure : lente (20 km/h, manœuvres en ville), croisière (moitié de la vitesse max.), maximale.
+   Le MJ choisit l'allure : lente (20 km/h au plus, un tiers de la vitesse max. pour les engins lents), croisière (moitié de la vitesse max.), maximale.
    Valeur = Table des Valeurs sur les km/h + 2, comme le calcule le système pour la vitesse max. */
 const valeurKmh = (kmh) => kmh > 0 ? Math.round(5 * Math.log10(kmh)) + 2 : 0;
 function allures(actor) {
   const kmh = Number(actor?.system?.topSpeed?.kph) || 0;
   const max = Number(actor?.system?.topSpeed?.value) || valeurKmh(kmh) || 10;
-  return { lente: Math.min(max, valeurKmh(Math.min(20, kmh || 20))), croisiere: Math.min(max, kmh ? valeurKmh(kmh / 2) : max - 2), max, kmh };
+  const croisiere = Math.min(max, kmh ? valeurKmh(kmh / 2) : max - 2);
+  const lente = Math.min(croisiere, valeurKmh(Math.min(20, kmh ? kmh / 3 : 20)));
+  return { lente, croisiere, max, kmh };
 }
 function champAllure(actor, defaut = "lente") {
   const a = allures(actor);
   const o = (k, t) => `<option value="${k}" ${k === defaut ? "selected" : ""}>${t} — valeur ${a[k]}</option>`;
-  return `<label>Allure au moment du choc <select name="allure">${o("lente", "Lente (≈20 km/h)")}${o("croisiere", `Croisière (≈${Math.round((a.kmh || 0) / 2)} km/h)`)}${o("max", `Maximale (${a.kmh || "?"} km/h)`)}</select></label>`;
+  return `<label>Allure au moment du choc <select name="allure">${o("lente", `Lente (≈${Math.round(Math.min(20, (a.kmh || 60) / 3))} km/h)`)}${o("croisiere", `Croisière (≈${Math.round((a.kmh || 0) / 2)} km/h)`)}${o("max", `Maximale (${a.kmh || "?"} km/h)`)}</select></label>`;
 }
 const allureChoisie = (actor, form) => allures(actor)[form?.elements?.allure?.value] ?? allures(actor).lente;
 
