@@ -6682,7 +6682,11 @@ function porteeDe(td, a = allureDe(td)) {
   const kmh = Number(td.actor?.system?.topSpeed?.kph) || 100;
   return Math.min(cap, Math.max(GAB_PLANCHER[a], Math.round(kmhAllure(kmh, a) * taux)));
 }
-const minDe = (td, a = allureDe(td)) => Math.round(porteeDe(td, a) * (GAB_MIN_PART[a] ?? 0));
+/* Distance minimum = la case juste au-delà de la portée de la vitesse inférieure (Lente : au-delà du « pas ») */
+const minDe = (td, a = allureDe(td)) => {
+  const i = ALLURES.indexOf(a); if (!GAB_PORTEE[a] || i < 2) return 0;
+  return Math.min(porteeDe(td, a), porteeDe(td, ALLURES[i - 1]) + 1);
+};
 const GAB_PENTE = { lente: 0.6, croisiere: 0.35, rapide: 0.2, max: 0.12 };
 /* Les zones orange et rouge sont des zones de MANŒUVRE : on ralentit pour tourner, elles sont donc plus courtes que la verte */
 const GAB_LONG_ORANGE = 0.6, GAB_LONG_ROUGE = 0.4;      // écart latéral « vert » par case parcourue
