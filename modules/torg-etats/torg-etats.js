@@ -2375,6 +2375,8 @@ async function dimsImage(src) {
 }
 /* Oriente un jeton rectangulaire : angle A (0/90/180/270) appliqué à l'image d'origine, rotation du jeton remise à 0,
    largeur/hauteur échangées selon l'angle. Les images de véhicules regardent vers le haut. */
+/* Angle de l'image (quart de tour) : une diagonale (45°, 135°…) garde l'image et le gabarit du quart précédent */
+const angleBase = (a) => { a = (((Number(a) || 0) % 360) + 360) % 360; return a - (a % 90); };
 async function orienter(td, angle) {
   let f = td.getFlag(MOD, "orient") ?? { angle: 0, src: td.texture.src };
   // image changée à la main (autre apparence, fiche du jeton) : elle devient la nouvelle image de base
@@ -2388,7 +2390,7 @@ async function orienter(td, angle) {
     f = { angle: 0, src: cur, w0: imgPortrait ? a : b, h0: imgPortrait ? b : a };
     if (imgPortrait === tokPortrait) { f.w0 = td.width; f.h0 = td.height; }
   }
-  if (f.w0 == null) { const swap = (f.angle ?? 0) % 180 !== 0; f.w0 = swap ? td.height : td.width; f.h0 = swap ? td.width : td.height; }
+  if (f.w0 == null) { const swap = angleBase(f.angle) % 180 !== 0; f.w0 = swap ? td.height : td.width; f.h0 = swap ? td.width : td.height; }
   // Le gabarit de base suit TOUJOURS le sens de l'image d'origine : image en longueur → gabarit en longueur.
   // (Si le gabarit mémorisé était couché alors que l'image est debout, chaque quart de tour donnait une voiture écrasée.)
   try {
@@ -2401,27 +2403,31 @@ async function orienter(td, angle) {
       f.w0 = w0; f.h0 = h0;
     }
   } catch (e) {}
-  angle = ((Math.round(angle / 90) * 90) % 360 + 360) % 360;
+  // 8 directions : l'image est tournée par quarts de tour (gabarit inchangé), les diagonales ajoutent 45° de rotation au jeton
+  angle = ((Math.round(angle / 45) * 45) % 360 + 360) % 360;
+  const biais = angle % 90, angleTotal = angle;
+  angle -= biais;
   const src = await imageTournee(f.src, angle);
   const g = td.parent.grid.size;
   const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
   const swap = angle % 180 !== 0;
   const w = swap ? f.h0 : f.w0, h = swap ? f.w0 : f.h0;
   const snap = (v) => Math.round(v / (g / 2)) * (g / 2);
-  const maj = { width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: 0,
-    "texture.src": src, [`flags.${MOD}.orient`]: { angle, src: f.src, w0: f.w0, h0: f.h0 } };
+  const maj = { width: w, height: h, x: snap(cx - w * g / 2), y: snap(cy - h * g / 2), rotation: biais,
+    "texture.src": src, [`flags.${MOD}.orient`]: { angle: angleTotal, src: f.src, w0: f.w0, h0: f.h0 } };
   // image « ajustée à la longueur » (bête en vol, ailes qui dépassent) : l'axe suit le quart de tour
   if (["height", "width"].includes(td.texture.fit)) maj["texture.fit"] = swap ? "width" : "height";
   appliquerDebord(td, maj, debordDe(td), angle);
   // passagers : leur place à bord tourne avec le véhicule (sinon le conducteur se retrouve à côté de la voiture)
-  const quarts = ((((angle - (td.getFlag(MOD, "orient")?.angle ?? 0)) % 360) + 360) % 360) / 90;
+  const delta = ((((angleTotal - (td.getFlag(MOD, "orient")?.angle ?? 0)) % 360) + 360) % 360);
+  const quarts = delta;   // (non nul = il faut replacer les passagers)
   const F = RIDE_API(); let passagers = [];
   try { passagers = (F?.RiderTokenIDs?.(td) ?? []).map(x => td.parent.tokens.get(x?.id ?? x)).filter(r => r?.isOwner); } catch (e) {}
   const places = [];
   for (const r of passagers) {
     const rel = r.flags?.Rideable?.RelativPositionFlag;
     let [x, y, rot] = Array.isArray(rel) && rel.length >= 2 ? rel : [(r.x + r.width * g / 2) - cx, (r.y + r.height * g / 2) - cy, 0];
-    for (let k = 0; k < quarts; k++) [x, y] = [-y, x];
+    { const r = delta * Math.PI / 180, c = Math.cos(r), sn = Math.sin(r); [x, y] = [x * c - y * sn, x * sn + y * c]; }
     places.push({ r, x, y });
     if (quarts && Array.isArray(rel)) try { await r.update({ "flags.Rideable.RelativPositionFlag": [x, y, rot ?? 0] }); } catch (e) {}
   }
@@ -2451,7 +2457,7 @@ function appliquerDebord(td, maj, s, angle) {
 }
 async function reglerDebord(td, s) {
   s = Math.min(2, Math.max(1, s));
-  const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
+  const a0 = td.getFlag(MOD, "orient")?.angle ?? 0, angle = a0 - (a0 % 90);
   const maj = appliquerDebord(td, { [`flags.${MOD}.debord`]: s }, s, angle);
   await td.update(maj, { teOrient: true });
   const base = game.actors.get(td.actorId);
@@ -2465,7 +2471,7 @@ async function reglerDebord(td, s) {
 async function debordParDefaut(td) {
   if (!estMJActif() || td.getFlag(MOD, "debord") != null || !QUEUE.test(td.actor?.name ?? "")) return;
   if (Math.abs(td.texture.scaleX) !== 1 || Math.abs(td.texture.scaleY) !== 1) return;   // déjà réglé à la main
-  const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
+  const angle = angleBase(td.getFlag(MOD, "orient")?.angle);
   try { await td.update(appliquerDebord(td, { [`flags.${MOD}.debord`]: debordDe(td) }, debordDe(td), angle), { teOrient: true }); } catch (e) {}
 }
 Hooks.on("createToken", (td) => { if (actif("orientation")) setTimeout(() => debordParDefaut(td), 400); });
@@ -2495,7 +2501,9 @@ function avantDe(td) {
 function capDepuis(x0, y0, x1, y1) {
   const dx = x1 - x0, dy = y1 - y0;
   if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return undefined;
-  return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 90 : 270) : (dy > 0 ? 180 : 0);
+  // 8 directions (0 haut, 45 haut-droite, 90 droite…)
+  const a = Math.atan2(dx, -dy) * 180 / Math.PI;
+  return ((Math.round(a / 45) * 45) % 360 + 360) % 360;
 }
 function planifierOrient(td) {
   clearTimeout(enAttenteOrient.get(td.id));
@@ -2618,7 +2626,7 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
   if (options?.teOrient || !("width" in changes || "height" in changes)) return;
   const f = td.getFlag(MOD, "orient"); if (!f) return;
   const w = changes.width ?? td.width, h = changes.height ?? td.height;
-  const swap = (f.angle ?? 0) % 180 !== 0;
+  const swap = angleBase(f.angle) % 180 !== 0;
   // Taille identique ou simplement inversée (gabarit tourné) : ce n'est pas un changement de taille, on ne touche à rien
   if (f.w0 != null && ((Math.abs(w - f.w0) < 0.01 && Math.abs(h - f.h0) < 0.01) || (Math.abs(w - f.h0) < 0.01 && Math.abs(h - f.w0) < 0.01))) return;
   foundry.utils.setProperty(changes, `flags.${MOD}.orient`, { ...f, w0: swap ? h : w, h0: swap ? w : h });
@@ -4145,7 +4153,7 @@ function definirAvant(tok) {
     const dx = (p.x - c.x) / Math.max(1, tok.w), dy = (p.y - c.y) / Math.max(1, tok.h);
     const ecran = Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? 90 : 270) : (dy > 0 ? 180 : 0);
     const angle = td.getFlag(MOD, "orient")?.angle ?? 0;
-    const avant = ((ecran - angle) % 360 + 360) % 360;
+    const avant = (((Math.round((ecran - angle) / 90) * 90) % 360) + 360) % 360;
     try {
       await td.setFlag(MOD, "avant", avant);
       const base = game.actors.get(td.actorId);
@@ -5396,7 +5404,7 @@ for (const h of ["canvasReady", "createWall", "updateWall", "deleteWall"]) Hooks
 const dec = (x) => { try { return decodeURIComponent(String(x ?? "")); } catch (e) { return String(x ?? ""); } };
 function orientIncoherente(td) {
   const f = td.getFlag(MOD, "orient"); if (!f?.src || f.w0 == null) return false;
-  const a = ((f.angle ?? 0) % 360 + 360) % 360, swap = a % 180 !== 0;
+  const a = angleBase(f.angle), swap = a % 180 !== 0;
   const srcAttendue = a ? `torg-donnees/rotations/${nomRotation(f.src, a)}` : f.src;
   const wA = swap ? f.h0 : f.w0, hA = swap ? f.w0 : f.h0;
   const cur = dec(td.texture.src);
