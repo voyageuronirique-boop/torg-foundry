@@ -5577,7 +5577,17 @@ Hooks.once("ready", () => { try { if (localStorage.getItem(`${MOD}.tableBonus`) 
    est refusé et peut crocheter (Crochetage) ou forcer (Force) ; pour démarrer sans clés : Science ou Crochetage.
    Réussite = succès Standard ou mieux (le joueur choisit le ND dans la fenêtre de jet si le MJ le lui dit). */
 const SERRURE_DEF = { verrouille: true, cles: false, demarre: false };
-const serrureDe = (vd) => ({ ...SERRURE_DEF, ...(vd?.getFlag?.(MOD, "serrure") ?? {}) });
+/* Monture animale (cheval, chameau, dinosaure…) : pas de serrure, pas de moteur, pas d'épave fumante.
+   Réglable par le MJ dans le menu du pion ; sinon devinée : axiome Tech de l'acteur ≤ 7 (rien de mécanique) ou nom d'animal. */
+const RX_MONTURE = /cheval|jument|poney|mule|âne|chameau|dromadaire|éléphant|elephant|mammouth|griffon|pégase|dragon|wyverne|lézard|saure|dino|raptor|tricératops|ankylo|monture|horse|camel|mount/i;
+function estMonture(vd) {
+  const f = vd?.getFlag?.(MOD, "monture");
+  if (typeof f === "boolean") return f;
+  const a = vd?.actor; if (a?.type !== "vehicle") return false;
+  const tech = Number(a.system?.axioms?.tech);
+  return (Number.isFinite(tech) && tech > 0 && tech <= 7) || RX_MONTURE.test(a.name ?? "") || RX_MONTURE.test(vd.name ?? "");
+}
+const serrureDe = (vd) => estMonture(vd) ? { verrouille: false, cles: true, demarre: true } : ({ ...SERRURE_DEF, ...(vd?.getFlag?.(MOD, "serrure") ?? {}) });
 const estVehicule = (vd) => vd?.actor?.type === "vehicle";
 async function majSerrure(vd, maj, texte) {
   await vd.setFlag(MOD, "serrure", { ...serrureDe(vd), ...maj });
@@ -5727,7 +5737,13 @@ async function proposerDemarrage(vd, actor) {
 Hooks.on("renderTokenHUD", (hud, html) => {
   const td = hud.object?.document; if (!game.user.isGM || !estVehicule(td)) return;
   const el = html instanceof HTMLElement ? html : html?.[0]; const col = el?.querySelector(".col.right"); if (!col || col.querySelector(".te-serrure")) return;
-  const s = serrureDe(td);
+  const s = serrureDe(td), mont = estMonture(td);
+  const bm = document.createElement("button"); bm.type = "button"; bm.className = `control-icon te-serrure${mont ? " active" : ""}`;
+  bm.dataset.tooltip = mont ? "Monture animale : ni serrure ni moteur (clic : c'est un véhicule)" : "Véhicule (clic : c'est une monture animale)";
+  bm.innerHTML = `<i class="fa-solid ${mont ? "fa-horse" : "fa-car"}"></i>`;
+  bm.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await td.setFlag(MOD, "monture", !mont); hud.render?.(); });
+  col.append(bm);
+  if (mont) return;
   const b = (cle, on, iconOn, iconOff, titre) => {
     const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-serrure${on ? " active" : ""}`;
     x.dataset.tooltip = titre; x.innerHTML = `<i class="fa-solid ${on ? iconOn : iconOff}"></i>`;
@@ -5835,7 +5851,7 @@ async function majEpave(td) {
     if (!estResponsable() || !estVehicule(td) || !td.object || !globalThis.Sequencer || !actif("animations")) return;
     const noms = ["huile", "fumee", "feu"].map(k => `${nomEpave(td)}-${k}`);
     const deja = noms.some(n => Sequencer.EffectManager.getEffects({ name: n, object: td.object }).length > 0);
-    const detruit = estDetruit(td.actor);
+    const detruit = estDetruit(td.actor) && !estMonture(td);   // une monture morte ne fume pas
     if (!detruit && deja) { for (const n of noms) await Sequencer.EffectManager.endEffects({ name: n, object: td.object }); return; }
     if (!detruit || deja) return;
     const DB = (f) => Sequencer.Database.entryExists(f) ? f : null;
@@ -5860,7 +5876,7 @@ Hooks.on("preMoveToken", (td) => {
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) { let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {} if (mode === "RiderMovement-moveridden") vd = v.document; } }
     if (!vd || !estDetruit(vd.actor) || vd._teLibre) return;
-    ui.notifications.warn(`${vd.name} est une épave : il ne roule plus. (MJ : retire ses Blessures pour le réparer.)`);
+    ui.notifications.warn(estMonture(vd) ? `${vd.name} est hors de combat : il ne bouge plus. (MJ : retire ses Blessures pour le soigner.)` : `${vd.name} est une épave : il ne roule plus. (MJ : retire ses Blessures pour le réparer.)`);
     return false;
   } catch (e) {}
 });

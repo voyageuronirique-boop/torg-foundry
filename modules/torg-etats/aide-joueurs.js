@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 6;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 7;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -223,7 +223,7 @@ export const PAGES_AIDE = [
 <p class="te-tuto-regle">Règles p.82 (Premiers soins), p.117-118 (Choc, Blessures, guérison).</p>` },
 
   { n: 16, titre: "Régler Foundry pour toi", icone: "fa-sliders",
-    figs: [fig("19-carte-fenetre", "Carte en fenêtre (pendant le réglage) : barre du haut pour la déplacer, coin en bas à droite pour la taille, « Plein écran » pour revenir. Ensuite le cadre disparaît ; Maj+C pour le régler à nouveau."),
+    figs: [fig("19-carte-fenetre", "Carte en fenêtre (pendant le réglage) : barre du haut pour la déplacer, coin en bas à droite pour la taille, « Plein écran » pour revenir. Ensuite le cadre disparaît ; bouton « Régler la carte » en haut, ou Maj+V, pour le régler à nouveau."),
            fig("18-carte-menace", "Une carte de menace montrée par le MJ : petite, déplaçable, ✕ pour la fermer.")],
     html: `
 <ul>
@@ -233,7 +233,7 @@ export const PAGES_AIDE = [
   <li><b>Barre de raccourcis</b> : Paramètres → Torg – États lisibles → taille de la barre (60 à 100 %).</li>
   <li><b>Plein écran</b> : bouton <i class="fa-solid fa-expand"></i> en bas à gauche, ou <kbd>F11</kbd>.</li>
   <li><b>Fenêtres</b> (fiche, journal) : tire le coin en bas à droite pour la taille, la barre de titre pour la déplacer, double-clic sur la barre de titre pour la réduire. Elles se <b>rouvrent à la même place</b>.</li>
-  <li><b>La carte</b> : molette pour zoomer, clic droit maintenu pour se déplacer. En haut : <b>Masquer la carte</b> (voir le décor), ou <b>Carte en fenêtre</b> (un cadre que tu places et redimensionnes, le décor autour ; il devient invisible ensuite, <kbd>Maj</kbd>+<kbd>C</kbd> pour le régler de nouveau). La bulle ou <kbd>Maj</kbd>+<kbd>M</kbd> la rappelle.</li>
+  <li><b>La carte</b> : molette pour zoomer, clic droit maintenu pour se déplacer. En haut : <b>Masquer la carte</b> (voir le décor), ou <b>Carte en fenêtre</b> (un cadre que tu places et redimensionnes, le décor autour ; il devient invisible ensuite : bouton <b>Régler la carte</b> en haut, ou <kbd>Maj</kbd>+<kbd>V</kbd>, pour le régler de nouveau). La bulle ou <kbd>Maj</kbd>+<kbd>M</kbd> la rappelle.</li>
   <li><b>Une carte de menace</b> envoyée par le MJ s'affiche en petit : déplace-la, ou ferme-la avec ✕.</li>
 </ul>` },
 

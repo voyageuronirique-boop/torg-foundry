@@ -39,5 +39,4 @@ body.tsb-fenetre.tsb-reglage:not(.tsb-masquee) #tsb-cadre { display: block; }
 #tsb-reduire { position: fixed; top: 70px; left: calc(50% + 105px); z-index: 60; width: auto; height: 30px; padding: 0 12px; line-height: 28px;
   background: rgba(20,18,15,.88); color: #e8c66a; border: 1px solid #b08a3e; border-radius: 15px; font-weight: bold; cursor: pointer; opacity: .75; }
 #tsb-reduire:hover { opacity: 1; }
-body.tsb-fenetre #tsb-reduire, body.tsb-masquee #tsb-reduire, body.tsb-sans-scene #tsb-reduire { display: none; }
-body.tsb-fenetre #tsb-fermer { display: none; }
+body.tsb-reglage #tsb-reduire, body.tsb-masquee #tsb-reduire, body.tsb-sans-scene #tsb-reduire { display: none; }

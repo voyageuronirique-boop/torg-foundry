@@ -12,12 +12,13 @@ Hooks.once("init", () => {
   });
   game.keybindings.register(MOD, "basculer", {
     name: "Masquer / rappeler la carte",
-    editable: [{ key: "KeyM", modifiers: ["Shift"] }],
+    // clavier AZERTY : la touche M porte le code « Semicolon » (Foundry lit la position de la touche, pas la lettre)
+    editable: [{ key: "KeyM", modifiers: ["Shift"] }, { key: "Semicolon", modifiers: ["Shift"] }],
     onDown: () => { basculer(); return true; }
   });
   game.keybindings.register(MOD, "reglerCadre", {
     name: "Carte en fenêtre : régler le cadre (déplacer, taille, plein écran)",
-    editable: [{ key: "KeyC", modifiers: ["Shift"] }],
+    editable: [{ key: "KeyV", modifiers: ["Shift"] }],   // Maj+C est déjà pris par Foundry (aller au chat)
     onDown: () => { if (!cadre.actif) basculerFenetre(true); else regler(!document.body.classList.contains("tsb-reglage")); return true; }
   });
 });
@@ -159,10 +160,16 @@ function basculerFenetre(actif = !cadre.actif) {
 }
 /* Réglage du cadre : la barre, le coin et la bordure ne sont visibles que pendant le réglage.
  * Le reste du temps le cadre est invisible (la carte se déplace et zoome normalement).
- * Le réglage se ferme tout seul après quelques secondes sans y toucher, ou avec « Terminé », Échap, Maj+C. */
+ * Le réglage se ferme tout seul après quelques secondes sans y toucher, ou avec « Terminé », Échap, Maj+V. */
 let _tsbMinuteur = null, _tsbDedans = false;
+function majBoutonReduire() {
+  const b = document.getElementById("tsb-reduire"); if (!b) return;
+  if (cadre.actif) { b.innerHTML = `<i class="fa-solid fa-crop-simple"></i> Régler la carte`; b.dataset.tooltip = "Déplacer, agrandir la fenêtre de la carte ou revenir en plein écran (Maj+V)"; }
+  else { b.innerHTML = `<i class="fa-solid fa-down-left-and-up-right-to-center"></i> Carte en fenêtre`; b.dataset.tooltip = "Réduire la carte dans un cadre : le fond d'écran reste visible autour"; }
+}
 function regler(on) {
   clearTimeout(_tsbMinuteur);
+  majBoutonReduire();
   document.body.classList.toggle("tsb-reglage", !!on);
   if (on) relancerMinuteur();
 }
@@ -209,9 +216,9 @@ Hooks.once("ready", () => {
   reduire.id = "tsb-reduire"; reduire.type = "button";
   reduire.innerHTML = `<i class="fa-solid fa-down-left-and-up-right-to-center"></i> Carte en fenêtre`;
   reduire.dataset.tooltip = "Réduire la carte dans un cadre : le fond d'écran reste visible autour";
-  reduire.addEventListener("click", () => basculerFenetre(true));
+  reduire.addEventListener("click", () => cadre.actif ? regler(true) : basculerFenetre(true));
   document.body.append(reduire);
-  appliquerCadre();
+  appliquerCadre(); majBoutonReduire();
 });
 Hooks.on("canvasReady", () => setTimeout(appliquerCadre, 50));
 window.addEventListener("resize", () => appliquerCadre());
