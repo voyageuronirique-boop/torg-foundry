@@ -6582,11 +6582,12 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     const b = (ico, titre, fn, etat = "") => {
       const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-allure ${etat}`;
       x.dataset.tooltip = titre; x.innerHTML = `<i class="fa-solid ${ico}"></i>`;
-      x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await fn(); hud.render?.({ force: true }); });
+      x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); if ((await fn()) !== "fermer") hud.render?.({ force: true }); });
       ligne.append(x);
     };
     const ICO = { arret: "fa-stop", pas: "fa-person-walking", lente: "fa-gauge-simple", croisiere: "fa-gauge", rapide: "fa-gauge-simple-high", max: "fa-gauge-high" };
     for (const k of ALLURES) b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${k === a ? " (actuelle)" : ""}`, () => choisirAllure(td, k), k === a ? "active" : "");
+    b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] ? "te-plan" : "te-inactif");
     b("fa-hand", "Freinage d'urgence<br><small>depuis la Croisière (ND 10) ou Rapide (ND 12)</small>", () => freinageUrgence(td), ["croisiere", "rapide"].includes(a) ? "te-frein" : "te-inactif");
   } catch (e) {}
 });
@@ -6667,32 +6668,35 @@ function dessinerGabarit(tok) {
     effacerGabarit(td.id);
     const cont = new PIXI.Container(); cont.eventMode = "none"; cont._cle = cle;
     const gr = new PIXI.Graphics(); gr.eventMode = "none"; cont.addChild(gr);
-    const COUL = { vert: 0x3ddc84, orange: 0xf39c12, rouge: 0xe74c3c };
-    const demi = (cap % 180 === 0 ? td.height : td.width) / 2;     // de l'avant du véhicule au centre
-    const d = g * 0.4;
-    for (let k = 1; k <= GAB_PORTEE[a]; k++) for (let j = -12; j <= 12; j++) {
-      const z = zoneGabarit(td, k, j, a); if (!COUL[z]) continue;
-      const px = cx + f.x * (demi + k - 0.5) * g + l.x * j * g, py = cy + f.y * (demi + k - 0.5) * g + l.y * j * g;
-      const frein = k <= GAB_MIN[a], col = frein ? 0x5dade2 : COUL[z], al = frein ? 0.16 : 0.22;
-      if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: col, alpha: al }).stroke({ width: 1, color: COUL[z], alpha: 0.6 });
-      else { gr.lineStyle(1, COUL[z], 0.6); gr.beginFill(col, al); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
-    }
-    const lib = (txt, k, coul) => {
-      const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
-      t.anchor?.set?.(0.5, 0.5); t.position.set(cx + f.x * (demi + k) * g, cy + f.y * (demi + k) * g); cont.addChild(t);
-    };
-    if (GAB_MIN[a]) {
-      // ligne de distance minimum, en travers de la trajectoire
-      const m = demi + GAB_MIN[a], L = 4;
-      const x1 = cx + f.x * m * g - l.x * L * g, y1 = cy + f.y * m * g - l.y * L * g, x2 = cx + f.x * m * g + l.x * L * g, y2 = cy + f.y * m * g + l.y * L * g;
-      if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 4, color: 0x5dade2, alpha: 0.95 });
-      else { gr.lineStyle(4, 0x5dade2, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
-      lib(`Freinage d'urgence (avant ${GAB_MIN[a]} cases)`, GAB_MIN[a] / 2, 0x9fd8ff);
-      lib(`Distance minimum : ${GAB_MIN[a]} cases`, GAB_MIN[a] + 0.15, 0xffffff);
-    }
-    lib(`Portée ${NOM_ALLURE[a]} : ${GAB_PORTEE[a]} cases`, GAB_PORTEE[a] + 0.4, 0xffffff);
+    remplirGabarit(cont, td, cx, cy, cap, a);
     canvas.controls.addChild(cont); _teGab.set(td.id, cont);
   } catch (e) { console.warn("Torg-MJ | gabarit", e); }
+}
+/* Zones du gabarit, mesurées sur le CENTRE du véhicule : la case montre où le centre du véhicule peut aller */
+const COUL_ZONE = { vert: 0x3ddc84, orange: 0xf39c12, rouge: 0xe74c3c };
+function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1) {
+  const g = canvas.grid.size, { f, l } = vecteursCap(cap), d = g * 0.42;
+  const gr = new PIXI.Graphics(); gr.eventMode = "none"; gr.alpha = alpha; cont.addChild(gr);
+  for (let k = 1; k <= GAB_PORTEE[a]; k++) for (let j = -12; j <= 12; j++) {
+    const z = zoneGabarit(td, k, j, a); if (!COUL_ZONE[z]) continue;
+    const px = cx + f.x * k * g + l.x * j * g, py = cy + f.y * k * g + l.y * j * g;
+    const frein = k < GAB_MIN[a], col = frein ? 0x5dade2 : COUL_ZONE[z], al = frein ? 0.16 : 0.22;
+    if (V8()) gr.rect(px - d, py - d, 2 * d, 2 * d).fill({ color: col, alpha: al }).stroke({ width: 1, color: COUL_ZONE[z], alpha: 0.6 });
+    else { gr.lineStyle(1, COUL_ZONE[z], 0.6); gr.beginFill(col, al); gr.drawRect(px - d, py - d, 2 * d, 2 * d); gr.endFill(); }
+  }
+  const lib = (txt, k, coul) => {
+    const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
+    t.anchor?.set?.(0.5, 0.5); t.alpha = alpha; t.position.set(cx + f.x * k * g + l.x * 3.5 * g, cy + f.y * k * g + l.y * 3.5 * g); cont.addChild(t);
+  };
+  if (GAB_MIN[a]) {
+    const m = GAB_MIN[a] - 0.5, L = 4;
+    const x1 = cx + f.x * m * g - l.x * L * g, y1 = cy + f.y * m * g - l.y * L * g, x2 = cx + f.x * m * g + l.x * L * g, y2 = cy + f.y * m * g + l.y * L * g;
+    if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 4, color: 0x5dade2, alpha: 0.95 });
+    else { gr.lineStyle(4, 0x5dade2, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
+    lib(`Freinage d'urgence`, Math.max(1, (GAB_MIN[a] - 1) / 2), 0x9fd8ff);
+    lib(`Minimum : ${GAB_MIN[a]} cases`, GAB_MIN[a], 0xffffff);
+  }
+  lib(`${NOM_ALLURE[a]} : ${GAB_PORTEE[a]} cases`, GAB_PORTEE[a], 0xffffff);
 }
 const majGabarits = () => { for (const id of [..._teGab.keys()]) if (!canvas.tokens.get(id)?.controlled) effacerGabarit(id); for (const t of canvas.tokens.controlled) dessinerGabarit(t); };
 Hooks.once("init", () => {
@@ -6717,8 +6721,9 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
    −2 par test en plus (Actions multiples), comparé au ND de chaque zone, dans l'ordre. Le véhicule avance tronçon par
    tronçon ; au premier échec, le MJ reprend la main (tout droit, dérapage, placement, arrêt). */
 function planTrajetJoueur(td, movement) {
-  if (game.user.isGM || !canvas.ready || td.parent !== canvas.scene) return;
+  if (!canvas.ready || td.parent !== canvas.scene || td._tePlan) return;
   if (!estVehicule(td) || estMonture(td) || td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
+  if (game.user.isGM && !occupe(td)) return;                    // le MJ place librement un véhicule vide
   const a = allureDe(td); if (!GAB_PORTEE[a]) return;
   const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x));
   if (!wps.length && movement.destination) wps.push(movement.destination);
@@ -6730,7 +6735,7 @@ function planTrajetJoueur(td, movement) {
   const plan = jugerTrajet(td, pts, cap0, a);
   if (!plan.troncons.some(t => t.test) && !plan.loin && !plan.court) return;          // tout en vert : il roule normalement
   _teCapAvant.delete(td.id);
-  game.socket.emit(CANAL, { type: "planTrajet", tokenUuid: td.uuid, pts, cap0, userName: game.user.name });
+  envoyerPlan(td, pts, cap0);
   ui.notifications.info(plan.court ? `${td.name} : trajet trop court pour l'allure (minimum ${GAB_MIN[a]} cases) : freinage d'urgence ou distance minimum, le MJ tranche.` : `${td.name} : trajet avec ${plan.troncons.filter(t => t.test).length} manœuvre(s) à risque, le MJ fait lancer le test.`);
   return false;
 }
@@ -6797,16 +6802,24 @@ async function totalConduite(vd, titre) {
   });
   return r && r !== "non" ? r : null;
 }
+function envoyerPlan(td, pts, cap0) {
+  const msg = { type: "planTrajet", tokenUuid: td.uuid, pts, cap0, userName: game.user.name };
+  if (game.user.isGM) setTimeout(() => executerPlan(msg), 0); else game.socket.emit(CANAL, msg);
+}
 async function executerPlan(msg) {
   const td = await fromUuid(msg.tokenUuid); if (!td?.object) return;
+  td._tePlan = true;
+  try { return await executerPlanSuite(td, msg); } finally { td._tePlan = false; }
+}
+async function executerPlanSuite(td, msg) {
   const a = allureDe(td), plan = jugerTrajet(td, msg.pts, msg.cap0, a);
   const tests = plan.troncons.filter(t => t.test), n = tests.length, malus = Math.max(0, n - 1) * 2;
   const NOMZ = { vert: "🟢 verte", orange: "🟠 orange", rouge: "🔴 rouge", hors: "⛔ hors gabarit" };
-  const lignes = plan.troncons.map((t, i) => `<li>Tronçon ${i + 1} : ${NOMZ[t.zone] ?? t.zone}${t.test ? ` — ND ${t.nd}` : ""}</li>`).join("");
+  const lignes = plan.troncons.map((t, i) => `<li>Tronçon ${i + 1} : ${NOMZ[t.zone] ?? t.zone}${t.test ? ` — ND ${t.nd}${malus ? ` → <b>ND ${t.nd + malus}</b> avec les Actions multiples` : ""}` : ""}</li>`).join("");
   const choix = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : trajet planifié`, icon: "fa-solid fa-route" }, position: { width: 520 },
     content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${NOM_ALLURE[a]}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
-      ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? `, <b>−${malus}</b> (Actions multiples, −2 par test en plus)` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
+      ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? ` en Actions multiples (−2 par test en plus, soit <b>+${malus} à chaque ND</b>)` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
       ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${GAB_PORTEE[a]}).</p>` : ""}
       ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${GAB_MIN[a]} cases en ${NOM_ALLURE[a]}). ${["croisiere", "rapide"].includes(a) ? `Pour s'arrêter là : <b>freinage d'urgence</b> (test ND ${a === "rapide" ? 12 : 10}). Sinon il prolonge tout droit.` : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
       <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
@@ -6822,8 +6835,8 @@ async function executerPlan(msg) {
   let k = 0;
   for (const t of plan.troncons) {
     if (t.test && jet) {
-      const tot = jet.total - malus, ok = !(jet.mishap && k === 0) && tot >= t.nd; k++;
-      res.push(`Manœuvre ${k} (${NOMZ[t.zone]}) : ${tot} contre ND ${t.nd} → <b>${ok ? "réussie" : "ratée"}</b>`);
+      const ndE = t.nd + malus, ok = !(jet.mishap && k === 0) && jet.total >= ndE; k++;
+      res.push(`Manœuvre ${k} (${NOMZ[t.zone]}) : ${jet.total} contre ND ${ndE}${malus ? ` (${t.nd} + ${malus})` : ""} → <b>${ok ? "réussie" : "ratée"}</b>`);
       if (!ok) {
         await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<div class="te-percussion"><h3><i class="fa-solid fa-route"></i> ${td.name} : manœuvre ratée !</h3><p>${res.join("<br>")}</p><p>Le MJ reprend la main.</p></div>` });
         return reprendreMain(td, t);
@@ -6868,3 +6881,125 @@ async function reprendreMain(td, t) {
   if (c === "placer") return placerDansZone(td, 0, true);
 }
 Hooks.once("ready", () => game.socket.on(CANAL, (msg) => { if (msg?.type === "planTrajet" && estResponsable()) executerPlan(msg); }));
+
+/* ----- 73 c. Planifier le trajet à la souris : clic gauche = étape, clic droit = retirer, Entrée = valider, Échap = annuler -----
+   Le gabarit se redessine depuis chaque étape, dans le nouveau sens du véhicule ; chaque tronçon est coloré
+   selon sa zone, avec son ND (Actions multiples compris). À la validation : jet unique, puis le véhicule roule. */
+const _tePlanif = { actif: false };
+function finPlanif() {
+  const P = _tePlanif; if (!P.actif) return;
+  P.actif = false;
+  try { P.cont?.destroy({ children: true }); } catch (e) {}
+  P.panel?.remove();
+  document.removeEventListener("pointerdown", P.onDown, true);
+  document.removeEventListener("contextmenu", P.onCtx, true);
+  document.removeEventListener("pointermove", P.onMove, true);
+  document.removeEventListener("keydown", P.onKey, true);
+  majGabarits();
+}
+function versCarte(ev) {
+  try { return canvas.canvasCoordinatesFromClient({ x: ev.clientX, y: ev.clientY }); } catch (e) {}
+  return canvas.stage.toLocal({ x: ev.clientX, y: ev.clientY });
+}
+function demarrerPlanif(td) {
+  finPlanif();
+  const a = allureDe(td);
+  if (!GAB_PORTEE[a]) return ui.notifications.info(a === "pas" ? `${td.name} est au pas : il se déplace librement, comme un pion.` : `${td.name} est à l'arrêt : passe d'abord une vitesse.`);
+  const g = td.parent.grid.size;
+  effacerGabarit(td.id);
+  const P = Object.assign(_tePlanif, { actif: true, td, a, g, cap0: capVehicule(td), pts: [{ x: td.x + td.width * g / 2, y: td.y + td.height * g / 2 }], survol: null });
+  P.cont = new PIXI.Container(); P.cont.eventMode = "none"; canvas.controls.addChild(P.cont);
+  P.panel = document.createElement("div"); P.panel.id = "te-planif";
+  P.panel.style.cssText = "position:fixed;top:70px;left:50%;transform:translateX(-50%);z-index:100;background:rgba(20,20,24,.92);color:#eee;border:1px solid #f39c12;border-radius:8px;padding:8px 12px;font-size:13px;max-width:560px;box-shadow:0 2px 10px #000";
+  document.body.append(P.panel);
+  const caler = (p) => { const der = P.pts.at(-1); return { x: der.x + Math.round((p.x - der.x) / g) * g, y: der.y + Math.round((p.y - der.y) / g) * g }; };
+  P.onDown = (ev) => {
+    if (ev.target !== canvas.app?.view) return;
+    ev.stopPropagation(); ev.preventDefault();
+    if (ev.button === 2) { if (P.pts.length > 1) P.pts.pop(); return dessinerPlanif(); }
+    if (ev.button !== 0) return;
+    const q = caler(versCarte(ev)), der = P.pts.at(-1);
+    if (Math.hypot(q.x - der.x, q.y - der.y) < g / 2) return;
+    P.pts.push(q); dessinerPlanif();
+  };
+  P.onCtx = (ev) => { if (ev.target === canvas.app?.view) { ev.preventDefault(); ev.stopPropagation(); } };
+  P.onMove = (ev) => {
+    if (ev.target !== canvas.app?.view) return;
+    const q = caler(versCarte(ev));
+    if (P.survol && P.survol.x === q.x && P.survol.y === q.y) return;
+    P.survol = q; dessinerPlanif();
+  };
+  P.onKey = (ev) => {
+    if (ev.key === "Escape") { ev.stopPropagation(); ev.preventDefault(); finPlanif(); }
+    else if (ev.key === "Enter") { ev.stopPropagation(); ev.preventDefault(); validerPlanif(); }
+    else if (ev.key === "Backspace" && !/input|textarea/i.test(ev.target?.tagName ?? "")) { ev.stopPropagation(); ev.preventDefault(); if (P.pts.length > 1) P.pts.pop(); dessinerPlanif(); }
+  };
+  document.addEventListener("pointerdown", P.onDown, true);
+  document.addEventListener("contextmenu", P.onCtx, true);
+  document.addEventListener("pointermove", P.onMove, true);
+  document.addEventListener("keydown", P.onKey, true);
+  dessinerPlanif();
+}
+function validerPlanif() {
+  const P = _tePlanif; if (!P.actif) return;
+  const { td, pts, cap0 } = P;
+  finPlanif();
+  if (pts.length < 2) return;
+  envoyerPlan(td, pts, cap0);
+  if (!game.user.isGM) ui.notifications.info(`${td.name} : trajet envoyé au MJ.`);
+}
+function dessinerPlanif() {
+  const P = _tePlanif; if (!P.actif) return;
+  const { td, a, g } = P;
+  for (const c of [...P.cont.children]) c.destroy({ children: true });
+  const plan = jugerTrajet(td, P.pts, P.cap0, a);
+  const n = plan.troncons.filter(t => t.test).length, malus = Math.max(0, n - 1) * 2;
+  const der = P.pts.at(-1), capFin = P.pts.length > 1 ? plan.capFin : P.cap0;
+  remplirGabarit(P.cont, td, der.x, der.y, capFin, a, 0.85);
+  const gr = new PIXI.Graphics(); P.cont.addChild(gr);
+  const o = td.getFlag(MOD, "orient"), lg = Math.max(o?.w0 ?? td.width, o?.h0 ?? td.height), la = Math.min(o?.w0 ?? td.width, o?.h0 ?? td.height);
+  const silhouette = (c, cap, coul) => {   // contour du véhicule à cette étape
+    const { f, l } = vecteursCap(cap), A = lg * g / 2, B = la * g / 2;
+    const pts = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([u, v]) => ({ x: c.x + f.x * A * u + l.x * B * v, y: c.y + f.y * A * u + l.y * B * v }));
+    if (V8()) gr.poly(pts.flatMap(p => [p.x, p.y])).stroke({ width: 2, color: coul, alpha: 0.9 });
+    else { gr.lineStyle(2, coul, 0.9); gr.drawPolygon(pts.flatMap(p => [p.x, p.y])); }
+  };
+  const fleche = (de, vers, coul, larg = 6) => {
+    if (V8()) gr.moveTo(de.x, de.y).lineTo(vers.x, vers.y).stroke({ width: larg, color: coul, alpha: 0.95 });
+    else { gr.lineStyle(larg, coul, 0.95); gr.moveTo(de.x, de.y); gr.lineTo(vers.x, vers.y); }
+    const ang = Math.atan2(vers.y - de.y, vers.x - de.x), t = g * 0.35;
+    const p1 = { x: vers.x - Math.cos(ang - 0.5) * t, y: vers.y - Math.sin(ang - 0.5) * t }, p2 = { x: vers.x - Math.cos(ang + 0.5) * t, y: vers.y - Math.sin(ang + 0.5) * t };
+    if (V8()) gr.poly([vers.x, vers.y, p1.x, p1.y, p2.x, p2.y]).fill({ color: coul, alpha: 0.95 });
+    else { gr.beginFill(coul, 0.95); gr.drawPolygon([vers.x, vers.y, p1.x, p1.y, p2.x, p2.y]); gr.endFill(); }
+  };
+  const COUL = { ...COUL_ZONE, hors: 0x8e44ad };
+  plan.troncons.forEach((t, i) => {
+    fleche(t.de, t.vers, COUL[t.zone] ?? 0xffffff);
+    silhouette(t.vers, capDepuis(t.de.x, t.de.y, t.vers.x, t.vers.y) ?? t.cap, COUL[t.zone] ?? 0xffffff);
+    if (t.test) {
+      const tx = new PIXI.Text(`ND ${t.nd + malus}`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(12, g * 0.22), fill: 0xffffff, stroke: 0x000000, strokeThickness: 4 });
+      tx.anchor?.set?.(0.5, 0.5); tx.position.set((t.de.x + t.vers.x) / 2, (t.de.y + t.vers.y) / 2 - g * 0.3); P.cont.addChild(tx);
+    }
+  });
+  // aperçu du prochain tronçon sous la souris
+  if (P.survol && Math.hypot(P.survol.x - der.x, P.survol.y - der.y) >= g / 2) {
+    const p2 = jugerTrajet(td, [...P.pts, P.survol], P.cap0, a).troncons.at(-1);
+    if (p2) { gr.alpha = 1; fleche(der, P.survol, COUL[p2.zone] ?? 0xffffff, 3); }
+  }
+  const NOMZ = { vert: "🟢", orange: "🟠", rouge: "🔴", hors: "⛔" };
+  const liste = plan.troncons.map((t, i) => `${NOMZ[t.zone] ?? "·"}${t.test ? ` ND ${t.nd + malus}` : ""}`).join(" → ") || "—";
+  P.panel.innerHTML = `<b><i class="fa-solid fa-route"></i> Trajet de ${td.name}</b> (${NOM_ALLURE[a]}, ${Math.round(plan.long)}/${GAB_PORTEE[a]} cases${GAB_MIN[a] ? `, minimum ${GAB_MIN[a]}` : ""})<br>
+    ${liste}<br>
+    ${n ? `<b>${n} manœuvre(s)</b> : un seul jet${n > 1 ? `, Actions multiples (+${malus} à chaque ND)` : ""}.` : "Aucune manœuvre à risque."}
+    ${plan.court && P.pts.length > 1 ? `<br>⚠️ Moins que le minimum : freinage d'urgence ou il prolonge.` : ""}${plan.loin ? `<br>⚠️ Plus long que la portée de l'allure.` : ""}
+    <div style="margin-top:6px;display:flex;gap:6px;justify-content:center">
+      <button type="button" data-a="ok" style="width:auto"><i class="fa-solid fa-check"></i> Valider (Entrée)</button>
+      <button type="button" data-a="retour" style="width:auto"><i class="fa-solid fa-rotate-left"></i> Retirer (clic droit)</button>
+      <button type="button" data-a="non" style="width:auto"><i class="fa-solid fa-xmark"></i> Annuler (Échap)</button></div>
+    <small>Clic gauche sur la carte : ajouter une étape (virage).</small>`;
+  P.panel.querySelector('[data-a="ok"]').onclick = () => validerPlanif();
+  P.panel.querySelector('[data-a="non"]').onclick = () => finPlanif();
+  P.panel.querySelector('[data-a="retour"]').onclick = () => { if (P.pts.length > 1) P.pts.pop(); dessinerPlanif(); };
+}
+globalThis.TorgPlanifierTrajet = demarrerPlanif;
+Hooks.on("canvasTearDown", () => finPlanif());
