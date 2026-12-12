@@ -2501,6 +2501,50 @@ function planifierOrient(td) {
 const _teReorient = new Set();
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
+    // Conducteur qui « conduit » en déplaçant son propre pion : on prend la main AVANT Rideable.
+    // Rideable déplaçait le véhicule pendant que nous le faisions pivoter, et les deux se répondaient
+    // (véhicule qui saute d'une case à l'autre, surtout en arrivant sur la case d'un autre pion).
+    // Ici : on annule le déplacement du conducteur, on tourne le véhicule, puis on déplace le véhicule ;
+    // Rideable n'a plus qu'à faire suivre les passagers.
+    if (!estRect(td) && !operation?.RidingMovement && actif("orientation") && td.object) {
+      const F = RIDE_API();
+      let vd = null;
+      try { if (F?.isRider?.(td)) vd = F.RiddenToken?.(td) ?? porteurDe(td.object)?.document ?? null; } catch (e) {}
+      if (vd && estRect(vd) && !_teReorient.has(vd.id)) {
+        let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {}
+        let pilote = false; try { pilote = !!F?.isPilotedby?.(vd, td); } catch (e) {}
+        if (pilote || mode === "RiderMovement-moveridden") {
+          const wps = [...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])];
+          if (!wps.length && movement.destination) wps.push(movement.destination);
+          const g = vd.parent.grid.size;
+          const cv = { x: vd.x + vd.width * g / 2, y: vd.y + vd.height * g / 2 };
+          const centres = wps.filter(p => p && Number.isFinite(p.x)).map(p => ({ cx: cv.x + (p.x - td.x), cy: cv.y + (p.y - td.y) }));
+          if (!centres.length || (Math.abs(centres.at(-1).cx - cv.x) < 1 && Math.abs(centres.at(-1).cy - cv.y) < 1)) return;
+          _teReorient.add(vd.id);
+          setTimeout(async () => {
+            try {
+              // sens du dernier tronçon
+              const pts = [cv, ...centres.map(c => ({ x: c.cx, y: c.cy }))];
+              let cap;
+              for (let i = pts.length - 1; i > 0 && cap === undefined; i--) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y);
+              const libre = !(estVehicule(vd) && (!serrureDe(vd).demarre || estDetruit(vd.actor)));
+              if (cap !== undefined && libre) {
+                const voulu = (((cap - avantDe(vd)) % 360) + 360) % 360;
+                const actuel = (((vd.getFlag(MOD, "orient")?.angle ?? 0) % 360) + 360) % 360;
+                if (voulu !== actuel || !vd.getFlag(MOD, "orient")) await orienter(vd, voulu);
+              }
+              const snap = (x) => Math.round(x / (g / 2)) * (g / 2);
+              const etapes = centres.map(c => ({ x: snap(c.cx - vd.width * g / 2), y: snap(c.cy - vd.height * g / 2) }));
+              _teReorient.delete(vd.id);
+              if (!vd.isOwner) { ui.notifications.warn(`Tu ne conduis pas ${vd.name} : le MJ doit te le confier.`); return; }
+              await vd.move(etapes, { method: movement.method });
+            } catch (e) { console.warn("Torg-MJ | conduite", e); }
+            finally { _teReorient.delete(vd.id); }
+          }, 0);
+          return false;
+        }
+      }
+    }
     // les jetons carrés (personnages, créatures) ne tournent pas tout seuls en se déplaçant
     if (!estRect(td)) { if (game.settings.get(MOD, "pasDeRotationAuto")) movement.autoRotate = false; return; }
     if (!actif("orientation")) return;
@@ -4781,7 +4825,7 @@ function porteurDe(tok) {
 function majBadgePassager(tok, porteur) {
   let B = tok._teBadge;
   if (B?.destroyed) B = tok._teBadge = null;
-  const genre = porteur ? (porteur.actor?.type === "vehicle" ? "bord" : "selle") : null;
+  const genre = porteur ? (porteur.actor?.type === "vehicle" && !estMonture(porteur.document) ? "bord" : "selle") : null;
   if (!genre) { if (B) { B.destroy({ children: true }); tok._teBadge = null; } return; }
   if (B && B._genre === genre) return;
   if (B) B.destroy({ children: true });
