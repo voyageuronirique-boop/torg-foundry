@@ -6657,7 +6657,9 @@ function porteeDe(td, a = allureDe(td)) {
   return Math.min(cap, Math.max(GAB_PLANCHER[a], Math.round(kmhAllure(kmh, a) * taux)));
 }
 const minDe = (td, a = allureDe(td)) => Math.round(porteeDe(td, a) * (GAB_MIN_PART[a] ?? 0));
-const GAB_PENTE = { lente: 1, croisiere: 0.6, rapide: 0.4, max: 0.25 };      // écart latéral « vert » par case parcourue
+const GAB_PENTE = { lente: 0.6, croisiere: 0.35, rapide: 0.2, max: 0.12 };
+/* Les zones orange et rouge sont des zones de MANŒUVRE : on ralentit pour tourner, elles sont donc plus courtes que la verte */
+const GAB_LONG_ORANGE = 0.6, GAB_LONG_ROUGE = 0.4;      // écart latéral « vert » par case parcourue
 const GAB_ND = { orange: { lente: 8, croisiere: 10, rapide: 11, max: 12 }, rouge: { lente: 10, croisiere: 12, rapide: 13, max: 14 } };
 function classeVehicule(td) {
   const n = (() => { try { return nomsVeh(td); } catch (e) { return `${td.name} ${td.actor?.name ?? ""}`; } })();
@@ -6675,8 +6677,9 @@ function zoneGabarit(td, fwd, lat, allure = allureDe(td)) {
   if (fwd < 0.5) return L < 0.5 && fwd > -0.5 ? "vert" : "hors";
   if (fwd > porteeDe(td, allure) + 0.5) return "loin";
   if (L <= fwd * p + 0.01) return "vert";
-  if (L <= fwd * p * 1.75 + 0.51) return "orange";
-  if (L <= fwd * p * 2.5 + 0.51) return "rouge";
+  const P = porteeDe(td, allure);
+  if (L <= fwd * p * 1.75 + 0.51) return fwd <= P * GAB_LONG_ORANGE + 0.5 ? "orange" : "hors";
+  if (L <= fwd * p * 2.5 + 0.51) return fwd <= P * GAB_LONG_ROUGE + 0.5 ? "rouge" : "hors";
   return "hors";
 }
 function ndManoeuvre(td, zone, allure = allureDe(td)) {
@@ -6727,31 +6730,28 @@ function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1, kmax = porteeDe(td,
     const k0 = 0.5, k1 = kmax + 0.5;
     const P = (k, j) => [cx + f.x * k * g + l.x * j * g, cy + f.y * k * g + l.y * j * g];
     const wV = (k) => k * p + 0.5, wO = (k) => k * p * 1.75 + 1.01, wR = (k) => k * p * 2.5 + 1.01;
-    const bande = (int, ext, sens, coul, al) => {       // bande entre deux bords, d'un côté (sens = ±1) ou centrée (int = null)
-      const pts = int ? [...P(k0, sens * int(k0)), ...P(k1, sens * int(k1)), ...P(k1, sens * ext(k1)), ...P(k0, sens * ext(k0))]
-                      : [...P(k0, -ext(k0)), ...P(k1, -ext(k1)), ...P(k1, ext(k1)), ...P(k0, ext(k0))];
+    const bande = (int, ext, sens, coul, al, kf = k1) => {       // bande entre deux bords, d'un côté (sens = ±1) ou centrée (int = null)
+      if (kf <= k0) return;
+      const pts = int ? [...P(k0, sens * int(k0)), ...P(kf, sens * int(kf)), ...P(kf, sens * ext(kf)), ...P(k0, sens * ext(k0))]
+                      : [...P(k0, -ext(k0)), ...P(kf, -ext(kf)), ...P(kf, ext(kf)), ...P(k0, ext(k0))];
       if (V8()) gr.poly(pts).fill({ color: coul, alpha: al }).stroke({ width: 2, color: coul, alpha: 0.7 });
       else { gr.lineStyle(2, coul, 0.7); gr.beginFill(coul, al); gr.drawPolygon(pts); gr.endFill(); }
     };
+    const PT = porteeDe(td, a), kO = Math.min(k1, PT * GAB_LONG_ORANGE + 0.5), kR = Math.min(k1, PT * GAB_LONG_ROUGE + 0.5);
     bande(null, wV, 0, COUL_ZONE.vert, 0.2);
-    for (const sg of [-1, 1]) { bande(wV, wO, sg, COUL_ZONE.orange, 0.2); bande(wO, wR, sg, COUL_ZONE.rouge, 0.2); }
-    const mf = minDe(td, a) - deja - 0.5;
-    if (mf > k0) {   // zone de freinage d'urgence (avant la distance minimum)
-      const pts = [...P(k0, -wR(k0)), ...P(mf, -wR(mf)), ...P(mf, wR(mf)), ...P(k0, wR(k0))];
-      if (V8()) gr.poly(pts).fill({ color: 0x5dade2, alpha: 0.18 }); else { gr.lineStyle(0); gr.beginFill(0x5dade2, 0.18); gr.drawPolygon(pts); gr.endFill(); }
-    }
+    for (const sg of [-1, 1]) { bande(wV, wO, sg, COUL_ZONE.orange, 0.22, kO); bande(wO, wR, sg, COUL_ZONE.rouge, 0.22, kR); }
   }
   const lib = (txt, k, coul) => {
     const t = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: coul, stroke: 0x000000, strokeThickness: 3 });
     t.anchor?.set?.(0.5, 0.5); t.alpha = alpha; t.position.set(cx + f.x * k * g + l.x * 3.5 * g, cy + f.y * k * g + l.y * 3.5 * g); cont.addChild(t);
   };
   if (minDe(td, a) - deja > 0) {
-    const m = minDe(td, a) - deja - 0.5, L = 4;
+    // trait de DISTANCE MINIMUM : il faut le franchir ; s'arrêter avant = freinage d'urgence
+    const m = minDe(td, a) - deja, L = Math.max(2, m * p * 2.5 + 1.2);
     const x1 = cx + f.x * m * g - l.x * L * g, y1 = cy + f.y * m * g - l.y * L * g, x2 = cx + f.x * m * g + l.x * L * g, y2 = cy + f.y * m * g + l.y * L * g;
-    if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 4, color: 0x5dade2, alpha: 0.95 });
-    else { gr.lineStyle(4, 0x5dade2, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
-    lib(`Freinage d'urgence`, Math.max(1, (minDe(td, a) - deja - 1) / 2), 0x9fd8ff);
-    lib(`Minimum : ${minDe(td, a)} cases`, minDe(td, a) - deja, 0xffffff);
+    if (V8()) gr.moveTo(x1, y1).lineTo(x2, y2).stroke({ width: 6, color: 0xffffff, alpha: 0.95 });
+    else { gr.lineStyle(6, 0xffffff, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
+    lib(`Distance minimum : ${minDe(td, a)} cases (s'arrêter avant = freinage d'urgence)`, m + 0.6, 0xffffff);
   }
   if (kmax > 0) lib(`${NOM_ALLURE[a]} : ${porteeDe(td, a)} cases${deja ? ` (reste ${Math.round(kmax)})` : ""}`, kmax, 0xffffff);
 }
