@@ -4598,17 +4598,19 @@ async function deplacerLibre(vd, p) {
    Le MJ choisit l'allure : lente (20 km/h au plus, un tiers de la vitesse max. pour les engins lents), croisière (moitié de la vitesse max.), maximale.
    Valeur = Table des Valeurs sur les km/h + 2, comme le calcule le système pour la vitesse max. */
 const valeurKmh = (kmh) => kmh > 0 ? Math.round(5 * Math.log10(kmh)) + 2 : 0;
+/* 5 vitesses : 1 au pas (≈5 km/h, comme un piéton), 2 Lente (¼ de la vitesse max.), 3 Croisière (½), 4 Rapide (¾), 5 Maximale */
+const PART_ALLURE = { pas: 0, lente: 0.25, croisiere: 0.5, rapide: 0.75, max: 1 };
+const kmhAllure = (kmh, k) => k === "pas" ? Math.min(5, kmh || 5) : Math.round((kmh || 0) * PART_ALLURE[k]);
 function allures(actor) {
   const kmh = Number(actor?.system?.topSpeed?.kph) || 0;
   const max = Number(actor?.system?.topSpeed?.value) || valeurKmh(kmh) || 10;
-  const croisiere = Math.min(max, kmh ? valeurKmh(kmh / 2) : max - 2);
-  const lente = Math.min(croisiere, valeurKmh(Math.min(20, kmh ? kmh / 3 : 20)));
-  return { lente, croisiere, max, kmh };
+  const v = (k) => Math.min(max, kmh ? valeurKmh(kmhAllure(kmh, k)) : max - 2 * (4 - Object.keys(PART_ALLURE).indexOf(k)));
+  return { pas: v("pas"), lente: v("lente"), croisiere: v("croisiere"), rapide: v("rapide"), max, kmh };
 }
 function champAllure(actor, defaut = "lente") {
   const a = allures(actor);
   const o = (k, t) => `<option value="${k}" ${k === defaut ? "selected" : ""}>${t} — valeur ${a[k]}</option>`;
-  return `<label>Allure au moment du choc <select name="allure">${o("lente", `Lente (≈${Math.round(Math.min(20, (a.kmh || 60) / 3))} km/h)`)}${o("croisiere", `Croisière (≈${Math.round((a.kmh || 0) / 2)} km/h)`)}${o("max", `Maximale (${a.kmh || "?"} km/h)`)}</select></label>`;
+  return `<label>Allure au moment du choc <select name="allure">${["pas", "lente", "croisiere", "rapide", "max"].map(k => o(k, `${NOM_ALLURE[k]} (≈${kmhAllure(a.kmh, k) || "?"} km/h)`)).join("")}</select></label>`;
 }
 const allureChoisie = (actor, form) => allures(actor)[form?.elements?.allure?.value] ?? allures(actor).lente;
 
@@ -4710,6 +4712,8 @@ async function choixConducteur(vd, obstacle, passer = false) {
 /* Difficulté du test selon l'allure (zone de manœuvre) : vert = pas de test, orange = Standard 10, rouge = Difficile 12 */
 const ZONE_ALLURE = {
   arret: { coul: "vert", nd: null, txt: "Zone verte (à l'arrêt) : pas de test, il s'arrête à temps." },
+  pas: { coul: "vert", nd: null, txt: "Zone verte (au pas) : pas de test, il manœuvre comme un piéton." },
+  rapide: { coul: "orange", nd: 9, txt: "Zone orange (Rapide) : écart à bonne vitesse, test ND 9." },
   lente: { coul: "vert", nd: null, txt: "Zone verte (Lente) : pas de test, il contourne ou s'arrête à temps." },
   croisiere: { coul: "orange", nd: 8, txt: "Zone orange (Croisière) : un écart suffit, test ND 8." },
   max: { coul: "rouge", nd: 10, txt: "Zone rouge (Maximale) : écart à pleine vitesse, test ND 10." }
@@ -6521,10 +6525,10 @@ Hooks.on("renderTokenHUD", (hud, html) => {
    Ralentir : un cran par tour. Freinage d'urgence : seulement depuis la Croisière (test de conduite, ND 10) ;
    raté = dérapage, test de Collision. À fond, il faut d'abord repasser en Croisière (2 tours pour s'arrêter).
    L'allure sert d'allure par défaut dans les fenêtres de Collision et de Percussion. */
-const ALLURES = ["arret", "lente", "croisiere", "max"];
-const NOM_ALLURE = { arret: "À l'arrêt", lente: "Lente", croisiere: "Croisière", max: "Maximale" };
+const ALLURES = ["arret", "pas", "lente", "croisiere", "rapide", "max"];
+const NOM_ALLURE = { arret: "À l'arrêt", pas: "1 · Au pas", lente: "2 · Lente", croisiere: "3 · Croisière", rapide: "4 · Rapide", max: "5 · Maximale" };
 const allureDe = (vd) => ALLURES.includes(vd?.getFlag?.(MOD, "allure")) ? vd.getFlag(MOD, "allure") : "arret";
-function allureChoc(td) { const a = allureDe(td); return a === "arret" ? "lente" : a; }
+function allureChoc(td) { const a = allureDe(td); return a === "arret" ? "pas" : a; }
 function cleTour() { const c = game.combat; return c?.started ? `${c.id}:${c.round}` : null; }
 function dejaChangeCeTour(vd) { const k = cleTour(); return !!k && !game.user.isGM && vd.getFlag(MOD, "allureTour") === k; }
 async function majAllure(vd, a, texte) {
@@ -6541,11 +6545,12 @@ async function changerAllure(vd, sens) {
 }
 async function freinageUrgence(vd) {
   const a = allureDe(vd);
-  if (a === "max") return ui.notifications.warn(`${vd.name} est à fond : il faut d'abord repasser en Croisière (2 tours pour s'arrêter).`);
-  if (a !== "croisiere") return ui.notifications.info("Le freinage d'urgence se tente depuis la Croisière.");
+  if (a === "max") return ui.notifications.warn(`${vd.name} est à fond : il faut d'abord ralentir (au moins un tour) avant de tenter un freinage d'urgence.`);
+  if (!["croisiere", "rapide"].includes(a)) return ui.notifications.info("Le freinage d'urgence se tente depuis la Croisière ou la vitesse Rapide (en dessous, on freine normalement).");
   if (dejaChangeCeTour(vd)) return ui.notifications.warn(`${vd.name} a déjà changé d'allure ce tour-ci.`);
   if (!game.user.isGM) { game.socket.emit(CANAL, { type: "freinage", vid: vd.uuid, userId: game.user.id }); return ui.notifications.info("Freinage d'urgence : le MJ lance la suite."); }
-  const res = await resultatViaJet(vd, "freine en urgence", "simple", 10, "ND standard");
+  const ndF = a === "rapide" ? 12 : 10;
+  const res = await resultatViaJet(vd, "freine en urgence", "simple", ndF, a === "rapide" ? "Difficile, vitesse Rapide" : "Standard, Croisière");
   if (!res) return;
   if (res === "echec") {
     ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>💥 <b>${vd.name}</b> dérape !</p>` });
@@ -6580,9 +6585,9 @@ Hooks.on("renderTokenHUD", (hud, html) => {
       x.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await fn(); hud.render?.({ force: true }); });
       ligne.append(x);
     };
-    const ICO = { arret: "fa-stop", lente: "fa-gauge-simple", croisiere: "fa-gauge", max: "fa-gauge-high" };
+    const ICO = { arret: "fa-stop", pas: "fa-person-walking", lente: "fa-gauge-simple", croisiere: "fa-gauge", rapide: "fa-gauge-simple-high", max: "fa-gauge-high" };
     for (const k of ALLURES) b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${k === a ? " (actuelle)" : ""}`, () => choisirAllure(td, k), k === a ? "active" : "");
-    b("fa-hand", "Freinage d'urgence<br><small>depuis la Croisière, test de conduite</small>", () => freinageUrgence(td), a === "croisiere" ? "te-frein" : "te-inactif");
+    b("fa-hand", "Freinage d'urgence<br><small>depuis la Croisière (ND 10) ou Rapide (ND 12)</small>", () => freinageUrgence(td), ["croisiere", "rapide"].includes(a) ? "te-frein" : "te-inactif");
   } catch (e) {}
 });
 /* Petite étiquette d'allure au-dessus du véhicule, à côté du badge « À bord » */
@@ -6594,7 +6599,7 @@ function majEtiquetteAllure(tok) {
   if (!E || E._a !== a) {
     if (E) E.destroy({ children: true });
     const g = canvas.grid.size, fs = Math.max(10, g * 0.15);
-    const col = { lente: 0x3d8b37, croisiere: 0xc98a1b, max: 0xb3261e }[a];
+    const col = { pas: 0x5f7f5a, lente: 0x3d8b37, croisiere: 0xb59a17, rapide: 0xc9701b, max: 0xb3261e }[a];
     E = new PIXI.Container(); E.eventMode = "none"; E._a = a;
     const tx = new PIXI.Text(NOM_ALLURE[a], { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: fs, fill: 0xffffff });
     const pad = fs * 0.4, w = tx.width + pad * 2, h = tx.height + pad * 0.6;
@@ -6613,10 +6618,11 @@ Hooks.on("refreshToken", (tok) => { try { majEtiquetteAllure(tok); } catch (e) {
    Plus on va vite, plus la zone se resserre ; un deux-roues tourne plus large qu'une voiture, un gros véhicule moins.
    Verte : pas de test. Orange / rouge : test de pilotage (ND selon l'allure, ajusté par la Maniabilité), le MJ valide.
    Le MJ déplace toujours librement ; le contrôle ne vise que les déplacements faits par les joueurs. */
-const GAB_PORTEE = { lente: 3, croisiere: 6, max: 9 };            // cases devant le véhicule
-const GAB_MIN = { lente: 0, croisiere: 3, max: 6 };               // distance minimum à parcourir (sinon freinage d'urgence)
-const GAB_PENTE = { lente: 1, croisiere: 0.5, max: 0.25 };         // écart latéral « vert » par case parcourue
-const GAB_ND = { orange: { lente: 8, croisiere: 10, max: 12 }, rouge: { lente: 10, croisiere: 12, max: 14 } };
+// « Au pas » : aucun gabarit, il se déplace comme un pion (dans tous les sens). Le gabarit commence à la vitesse 2.
+const GAB_PORTEE = { lente: 3, croisiere: 5, rapide: 7, max: 9 };            // cases devant le véhicule
+const GAB_MIN = { lente: 0, croisiere: 2, rapide: 4, max: 6 };               // distance minimum à parcourir (sinon freinage d'urgence)
+const GAB_PENTE = { lente: 1, croisiere: 0.6, rapide: 0.4, max: 0.25 };      // écart latéral « vert » par case parcourue
+const GAB_ND = { orange: { lente: 8, croisiere: 10, rapide: 11, max: 12 }, rouge: { lente: 10, croisiere: 12, rapide: 13, max: 14 } };
 function classeVehicule(td) {
   const n = (() => { try { return nomsVeh(td); } catch (e) { return `${td.name} ${td.actor?.name ?? ""}`; } })();
   const o = td.getFlag?.(MOD, "orient"), lg = Math.max(o?.w0 ?? td.width, o?.h0 ?? td.height), la = Math.min(o?.w0 ?? td.width, o?.h0 ?? td.height);
@@ -6802,7 +6808,7 @@ async function executerPlan(msg) {
     content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${NOM_ALLURE[a]}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
       ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? `, <b>−${malus}</b> (Actions multiples, −2 par test en plus)` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
       ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${GAB_PORTEE[a]}).</p>` : ""}
-      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${GAB_MIN[a]} cases en ${NOM_ALLURE[a]}). ${a === "croisiere" ? "Pour s'arrêter là : <b>freinage d'urgence</b> (test ND 10). Sinon il prolonge tout droit." : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
+      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${GAB_MIN[a]} cases en ${NOM_ALLURE[a]}). ${["croisiere", "rapide"].includes(a) ? `Pour s'arrêter là : <b>freinage d'urgence</b> (test ND ${a === "rapide" ? 12 : 10}). Sinon il prolonge tout droit.` : "À fond, il ne peut pas s'arrêter (2 tours) : il prolonge tout droit jusqu'à la distance minimum."}</p>` : ""}
       <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
     buttons: [...(n ? [{ action: "jet", label: "Faire lancer le test", icon: "fa-solid fa-dice-d20", default: true }] : []),
               { action: "libre", label: n ? "Laisser passer sans test" : "Laisser rouler", icon: "fa-solid fa-check", default: !n },
@@ -6831,9 +6837,9 @@ async function executerPlan(msg) {
 /* Trajet plus court que la distance minimum de l'allure : freinage d'urgence (Croisière) ou il prolonge tout droit */
 async function distanceMinimum(td, plan, a) {
   let c = "prolonger";
-  if (a === "croisiere") c = await foundry.applications.api.DialogV2.wait({
+  if (["croisiere", "rapide"].includes(a)) c = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : distance minimum`, icon: "fa-solid fa-hand" },
-    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${GAB_MIN[a]} minimum en Croisière.</p>`,
+    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${GAB_MIN[a]} minimum (${NOM_ALLURE[a]}).</p>`,
     buttons: [{ action: "frein", label: "Freinage d'urgence (test)", icon: "fa-solid fa-hand", default: true },
               { action: "prolonger", label: `Prolonger tout droit (${GAB_MIN[a]} cases)`, icon: "fa-solid fa-arrow-up" },
               { action: "rien", label: "Laisser là", icon: "fa-solid fa-check" }],
