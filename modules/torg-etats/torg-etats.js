@@ -6639,7 +6639,9 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     const td = hud.object?.document; if (!td?.isOwner || !estVehicule(td) || estMonture(td)) return;
     const el = html instanceof HTMLElement ? html : html?.[0]; const mil = el?.querySelector(".col.middle"); if (!mil) return;
     mil.querySelectorAll(".te-hud-haut").forEach(x => x.remove());
-    const ligne = document.createElement("div"); ligne.className = "te-hud-ligne te-hud-haut"; mil.prepend(ligne);
+    const ligneV = document.createElement("div"); ligneV.className = "te-hud-ligne te-hud-haut"; mil.prepend(ligneV);
+    const ligneA = document.createElement("div"); ligneA.className = "te-hud-ligne te-hud-haut"; mil.prepend(ligneA);
+    let ligne = ligneV;
     const a = allureDe(td);
     const b = (ico, titre, fn, etat = "") => {
       const x = document.createElement("button"); x.type = "button"; x.className = `control-icon te-allure ${etat}`;
@@ -6649,8 +6651,9 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     };
     const ICO = { arret: "fa-stop", pas: "fa-person-walking", lente: "fa-gauge-simple", croisiere: "fa-gauge", rapide: "fa-gauge-simple-high", max: "fa-gauge-high" };
     for (const k of ALLURES) b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${k === a ? " (actuelle)" : ""}`, () => choisirAllure(td, k), k === a ? "active" : "");
+    ligne = ligneA;
     b("fa-rotate", "<b>Demi-tour sur place</b><br><small>au pas ou à l'arrêt ; se replace à 2 cases au plus</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demiTour(td), 50); return "fermer"; }, ["pas", "arret"].includes(a) ? "" : "te-inactif");
-    b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] ? "te-plan" : "te-inactif");
+    b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] || a === "pas" ? "te-plan" : "te-inactif");
     b("fa-hand", "Freinage d'urgence (action gratuite)<br><small>−2 crans ; ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>", () => freinageUrgence(td), ND_FREIN[a] ? "te-frein" : "te-inactif");
   } catch (e) {}
 });
@@ -6737,6 +6740,12 @@ function classeVehicule(td) {
 const capVehicule = (td) => ((td.getFlag?.(MOD, "orient")?.angle ?? 0) + 360) % 360;
 /* zone d'un déplacement (en cases) relatif au cap : avant = fwd, côté = lat */
 function zoneGabarit(td, fwd, lat, allure = allureDe(td)) {
+  if (allure === "pas") {
+    const L = Math.abs(lat), F = Math.abs(fwd);
+    if (F < 0.5 && L < 0.5) return "vert";
+    if (F > pasCases(td) + 0.5) return "loin";
+    return L <= F + 0.51 ? "vert" : "hors";
+  }
   if (!GAB_PORTEE[allure]) return null;
   const cl = classeVehicule(td), p = GAB_PENTE[allure] * cl.m, L = Math.abs(lat);
   if (fwd < 0.5) return L < 0.5 && fwd > -0.5 ? "vert" : "hors";
@@ -6901,7 +6910,7 @@ function planTrajetJoueur(td, movement) {
 }
 function jugerTrajet(td, pts, cap0, a = allureDe(td)) {
   const g = td.parent.grid.size, troncons = [];
-  let cap = cap0, long = 0;
+  let cap = cap0, long = 0, recul = 0;
   for (let i = 1; i < pts.length; i++) {
     const { f, l } = vecteursCap(cap);
     const dx = (pts[i].x - pts[i - 1].x) / g, dy = (pts[i].y - pts[i - 1].y) / g;
@@ -6911,11 +6920,12 @@ function jugerTrajet(td, pts, cap0, a = allureDe(td)) {
     if (zone === "loin") zone = Math.abs(lat) <= fwd * GAB_PENTE[a] * classeVehicule(td).m + 0.01 ? "vert" : "orange";   // la longueur est jugée sur tout le trajet
     const test = zone === "orange" || zone === "rouge" || zone === "hors";
     const nd = test ? (ndManoeuvre(td, zone === "orange" ? "orange" : "rouge", a) + (zone === "hors" ? 2 : 0)) : null;
-    troncons.push({ de: pts[i - 1], vers: pts[i], cap, zone, test, nd, len: Math.hypot(dx, dy) });
-    long += Math.hypot(dx, dy);
-    cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) ?? cap;
+    const recule = a === "pas" && fwd < -0.01;
+    troncons.push({ de: pts[i - 1], vers: pts[i], cap, zone, test, nd, len: Math.hypot(dx, dy), recule });
+    long += Math.hypot(dx, dy); if (recule) recul += Math.hypot(dx, dy);
+    if (!recule) cap = capDepuis(pts[i - 1].x, pts[i - 1].y, pts[i].x, pts[i].y) ?? cap;
   }
-  return { troncons, loin: long > porteeDe(td, a) + 0.5, court: long < minDe(td, a) - 0.5, long, capFin: cap };
+  return { troncons, loin: long > porteeDe(td, a) + 0.5, court: long < minDe(td, a) - 0.5, long, capFin: cap, recul };
 }
 async function arriveA(td, c, delai = 8000) {
   const g = td.parent.grid.size, t0 = Date.now();
@@ -6983,6 +6993,7 @@ async function executerPlanSuite(td, msg) {
   const a = allureDe(td), plan = jugerTrajet(td, msg.pts, msg.cap0, a);
   const tests = plan.troncons.filter(t => t.test), n = tests.length, malus = Math.max(0, n - 1) * 2;
   const NOMZ = { vert: "🟢 verte", orange: "🟠 orange", rouge: "🔴 rouge", hors: "⛔ hors gabarit" };
+  if (!n && !plan.loin && !plan.court) { for (const t of plan.troncons) if (!(await rouler(td, t.vers))) return; return; }
   const lignes = plan.troncons.map((t, i) => `<li>Tronçon ${i + 1} : ${NOMZ[t.zone] ?? t.zone}${t.test ? ` — ND ${t.nd}${malus ? ` → <b>ND ${t.nd + malus}</b> avec les Actions multiples` : ""}` : ""}</li>`).join("");
   const choix = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : trajet planifié`, icon: "fa-solid fa-route" }, position: { width: 520 },
@@ -7072,7 +7083,7 @@ function versCarte(ev) {
 function demarrerPlanif(td) {
   finPlanif();
   const a = allureDe(td);
-  if (!GAB_PORTEE[a]) return ui.notifications.info(a === "pas" ? `${td.name} est au pas : il se déplace librement, comme un pion.` : `${td.name} est à l'arrêt : passe d'abord une vitesse.`);
+  if (!GAB_PORTEE[a] && a !== "pas") return ui.notifications.info(`${td.name} est à l'arrêt : passe d'abord une vitesse.`);
   const g = td.parent.grid.size;
   effacerGabarit(td.id);
   const P = Object.assign(_tePlanif, { actif: true, td, a, g, cap0: capVehicule(td), pts: [{ x: td.x + td.width * g / 2, y: td.y + td.height * g / 2 }], survol: null });
@@ -7090,6 +7101,7 @@ function demarrerPlanif(td) {
     if (Math.hypot(q.x - der.x, q.y - der.y) < g / 2) return;
     const essai = jugerTrajet(P.td, [...P.pts, q], P.cap0, P.a);
     if (["hors"].includes(essai.troncons.at(-1)?.zone)) return ui.notifications.warn("Hors gabarit : le véhicule ne peut pas tourner aussi serré à cette vitesse.");
+    if (P.a === "pas" && essai.recul > reculMax(P.td) + 0.5) return ui.notifications.warn(`Marche arrière limitée à ${reculMax(P.td)} cases.`);
     if (essai.long > porteeDe(P.td, P.a) + 0.5) return ui.notifications.warn(`Portée atteinte : ${porteeDe(P.td, P.a)} cases en ${NOM_ALLURE[P.a]} (il reste ${Math.max(0, Math.round(porteeDe(P.td, P.a) - jugerTrajet(P.td, P.pts, P.cap0, P.a).long))}).`);
     P.pts.push(q); dessinerPlanif();
   };
@@ -7127,7 +7139,8 @@ function dessinerPlanif() {
   const n = plan.troncons.filter(t => t.test).length, malus = Math.max(0, n - 1) * 2;
   const der = P.pts.at(-1), capFin = P.pts.length > 1 ? plan.capFin : P.cap0;
   const reste = Math.max(0, porteeDe(td, a) - plan.long);
-  remplirGabarit(P.cont, td, der.x, der.y, capFin, a, 0.85, Math.floor(reste + 0.01), plan.long);
+  if (a === "pas") dessinerEventailsPas(P.cont, td, der.x, der.y, capFin, Math.floor(reste + 0.01), Math.floor(Math.min(reste, reculMax(td) - plan.recul) + 0.01));
+  else remplirGabarit(P.cont, td, der.x, der.y, capFin, a, 0.85, Math.floor(reste + 0.01), plan.long);
   const gr = new PIXI.Graphics(); P.cont.addChild(gr);
   const o = td.getFlag(MOD, "orient"), lg = Math.max(o?.w0 ?? td.width, o?.h0 ?? td.height), la = Math.min(o?.w0 ?? td.width, o?.h0 ?? td.height);
   const silhouette = (c, cap, coul) => {   // contour du véhicule à cette étape
@@ -7332,3 +7345,17 @@ Hooks.on("getActorContextOptions", (_app, options) => {
     }
   });
 });
+
+/* éventails « au pas » (devant / derrière) depuis un point, pour le planificateur et le jeton sélectionné */
+function dessinerEventailsPas(cont, td, cx, cy, cap, avant = pasCases(td), arriere = reculMax(td)) {
+  const g = canvas.grid.size, { f, l } = vecteursCap(cap), gp = new PIXI.Graphics(); cont.addChild(gp);
+  const P = (k, j) => [cx + f.x * k * g + l.x * j * g, cy + f.y * k * g + l.y * j * g];
+  for (const [sg, m] of [[1, avant], [-1, arriere]]) {
+    if (m < 1) continue;
+    const pts = [...P(0, -0.5), ...P(sg * (m + 0.5), -(m + 1)), ...P(sg * (m + 0.5), m + 1), ...P(0, 0.5)];
+    if (V8()) gp.poly(pts).fill({ color: 0x3ddc84, alpha: 0.18 }).stroke({ width: 2, color: 0x3ddc84, alpha: 0.8 });
+    else { gp.lineStyle(2, 0x3ddc84, 0.8); gp.beginFill(0x3ddc84, 0.18); gp.drawPolygon(pts); gp.endFill(); }
+  }
+  const t = new PIXI.Text(`Au pas : ${avant} en avant, ${Math.max(0, arriere)} en arrière`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
+  t.anchor?.set?.(0.5, 0.5); const q = P(avant + 1, 0); t.position.set(q[0], q[1]); cont.addChild(t);
+}
