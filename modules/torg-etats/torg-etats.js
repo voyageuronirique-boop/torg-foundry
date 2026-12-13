@@ -7283,14 +7283,27 @@ Hooks.once("init", () => {
 /* ===== 76. Raccourcis « Table des bonus » et « Aide des joueurs » dans la barre de macros =====
    Deux macros du monde (lisibles par tous) : glissables depuis l'onglet Macros, et posées d'office dans la barre
    de chacun (cases 9 et 10 si libres, sinon la première case libre). */
-globalThis.TorgTableBonus = () => basculerTableBonus();
+/* bouton rond « TB » à côté de « Couper le son » et du menu principal (en bas à gauche), pour tout le monde */
+function boutonTBBarre() {
+  const col = document.getElementById("hotbar-controls-left"); if (!col || col.querySelector(".te-tb-barre")) return;
+  const b = document.createElement("button"); b.type = "button"; b.className = "ui-control icon te-tb-barre";
+  b.dataset.tooltip = "Table des bonus (Maj+B)"; b.setAttribute("aria-label", "Table des bonus");
+  b.innerHTML = '<b style="font-size:11px;letter-spacing:-.5px">TB</b>';
+  b.addEventListener("click", (ev) => { ev.preventDefault(); basculerTableBonus(); });
+  col.append(b);
+}
+Hooks.on("renderHotbar", () => setTimeout(boutonTBBarre, 50));
+Hooks.once("ready", () => setTimeout(boutonTBBarre, 500));
 const RACC = [
-  { nom: "Table des bonus", cmd: "TorgTableBonus?.()", img: "icons/svg/d20-highlight.svg", slot: 9 },
+  { nom: "Table des bonus", cmd: "TorgTableBonus?.basculer?.()", img: "icons/svg/d20-highlight.svg", slot: 9 },
   { nom: "Aide des joueurs", cmd: "TorgAideJoueurs?.ouvrir()", img: "icons/svg/book.svg", slot: 10 }
 ];
 Hooks.once("ready", () => setTimeout(async () => {
   try {
-    if (estMJActif()) for (const r of RACC) await macroRaccourci(r.nom, r.cmd, r.img);
+    if (estMJActif()) {
+      for (const m of game.macros.filter(x => x.name === "Table des bonus" && x.command === "TorgTableBonus?.()")) await m.update({ command: "TorgTableBonus?.basculer?.()" });
+      for (const r of RACC) await macroRaccourci(r.nom, r.cmd, r.img);
+    }
     await new Promise(res => setTimeout(res, 1500));
     for (const r of RACC) {
       const m = game.macros.find(x => x.name === r.nom && x.command === r.cmd); if (!m) continue;
