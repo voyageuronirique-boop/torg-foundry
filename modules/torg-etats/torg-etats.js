@@ -7359,3 +7359,18 @@ function dessinerEventailsPas(cont, td, cx, cy, cap, avant = pasCases(td), arrie
   const t = new PIXI.Text(`Au pas : ${avant} en avant, ${Math.max(0, arriere)} en arrière`, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: Math.max(10, g * 0.16), fill: 0xffffff, stroke: 0x000000, strokeThickness: 3 });
   t.anchor?.set?.(0.5, 0.5); const q = P(avant + 1, 0); t.position.set(q[0], q[1]); cont.addChild(t);
 }
+
+/* ===== 77. Menu du pion d'un véhicule : les colonnes de gauche et de droite s'écartent pour laisser la place
+   aux rangées du milieu (vitesses, actions, serrure), même sur un petit véhicule comme une moto. ===== */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  try {
+    const el = html instanceof HTMLElement ? html : html?.[0]; if (!el) return;
+    el.classList.remove("te-large"); el.style.removeProperty("--te-ecart");
+    const mil = el.querySelector(".col.middle"); if (!mil) return;
+    const rangs = [...mil.querySelectorAll(".te-hud-ligne")]; if (!rangs.length) return;
+    const larg = Math.max(...rangs.map(r => { const n = r.children.length; return n * 32 + Math.max(0, n - 1) * 4; }));
+    const dispo = mil.getBoundingClientRect().width || el.getBoundingClientRect().width || 0;
+    const ecart = Math.max(0, (larg - dispo) / 2 + 8);
+    if (ecart > 0) { el.classList.add("te-large"); el.style.setProperty("--te-ecart", `${Math.ceil(ecart)}px`); }
+  } catch (e) {}
+});

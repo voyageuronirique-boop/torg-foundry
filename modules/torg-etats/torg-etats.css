@@ -456,3 +456,7 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 #token-hud .te-hud-ligne .control-icon { width: 32px; height: 32px; flex: 0 0 auto; }
 #token-hud .te-allure.active { border-color: #ffd34d; box-shadow: 0 0 6px #ffd34d; }
 #token-hud .te-allure.te-frein { color: #ff6b5a; }
+#token-hud .te-hud-ligne { flex-wrap: nowrap; }
+#token-hud.te-large .col.left { transform: translateX(calc(-1 * var(--te-ecart, 0px))); }
+#token-hud.te-large .col.right { transform: translateX(var(--te-ecart, 0px)); }
+#token-hud.te-large .col.middle { overflow: visible; }
