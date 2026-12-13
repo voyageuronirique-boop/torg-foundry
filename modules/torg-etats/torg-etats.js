@@ -7279,3 +7279,43 @@ Hooks.once("init", () => {
     onDown: () => { if (canvas?.scene) trouverJetonDe(game.user, canvas.scene.id); return true; }
   });
 });
+
+/* ===== 76. Raccourcis « Table des bonus » et « Aide des joueurs » dans la barre de macros =====
+   Deux macros du monde (lisibles par tous) : glissables depuis l'onglet Macros, et posées d'office dans la barre
+   de chacun (cases 9 et 10 si libres, sinon la première case libre). */
+globalThis.TorgTableBonus = () => basculerTableBonus();
+const RACC = [
+  { nom: "Table des bonus", cmd: "TorgTableBonus?.()", img: "icons/svg/d20-highlight.svg", slot: 9 },
+  { nom: "Aide des joueurs", cmd: "TorgAideJoueurs?.ouvrir()", img: "icons/svg/book.svg", slot: 10 }
+];
+Hooks.once("ready", () => setTimeout(async () => {
+  try {
+    if (estMJActif()) for (const r of RACC) await macroRaccourci(r.nom, r.cmd, r.img);
+    await new Promise(res => setTimeout(res, 1500));
+    for (const r of RACC) {
+      const m = game.macros.find(x => x.name === r.nom && x.command === r.cmd); if (!m) continue;
+      const barre = game.user.hotbar ?? {};
+      if (Object.values(barre).includes(m.id) || game.user.getFlag(MOD, `racc-${r.slot}`)) continue;
+      let slot = !barre[r.slot] ? r.slot : null;
+      for (let i = 1; !slot && i <= 50; i++) if (!barre[i]) slot = i;
+      if (slot) { await game.user.assignHotbarMacro(m, slot); await game.user.setFlag(MOD, `racc-${r.slot}`, true); }
+    }
+  } catch (e) { console.warn("Torg-MJ | raccourcis", e); }
+}, 3000));
+
+/* MJ : rendre un ancien PJ à son joueur (clic droit dans l'onglet Acteurs) */
+Hooks.on("getActorContextOptions", (_app, options) => {
+  options.push({
+    name: "Rendre ce personnage à son joueur", icon: '<i class="fa-solid fa-rotate-left"></i>',
+    condition: (li) => { const a = game.actors.get(li?.dataset?.entryId ?? li?.dataset?.documentId); return game.user.isGM && !!a?.getFlag(MOD, "ancienPJ"); },
+    callback: async (li) => {
+      const a = game.actors.get(li?.dataset?.entryId ?? li?.dataset?.documentId), u = game.users.get(a?.getFlag(MOD, "ancienPJ")?.joueur);
+      if (!a || !u) return ui.notifications.warn("Joueur introuvable.");
+      // un personnage prêté pour la séance est rendu d'abord
+      for (const x of game.actors.filter(x => x.getFlag(MOD, "emprunt")?.userId === u.id)) { try { await executerRendre(x, "rendu par le MJ"); } catch (e) {} }
+      if (u.character && !u.character.getFlag(MOD, "ancienPJ")) await u.update({ character: null });
+      await executerPrendre(u, a);
+      ui.notifications.info(`${a.name} est de nouveau à ${u.name}.`);
+    }
+  });
+});
