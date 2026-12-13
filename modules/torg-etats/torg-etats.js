@@ -7227,3 +7227,55 @@ Hooks.once("ready", () => setTimeout(async () => {
   } catch (e) { console.warn("Torg-MJ | réparation des tailles", e); }
 }, 4000));
 Hooks.once("init", () => game.settings.register(MOD, "repTaille124", { scope: "world", config: false, type: Boolean, default: false }));
+
+/* ===== 75. Trouver un jeton : clic sur la pastille d'un joueur (barre des scènes, en haut à gauche) =====
+   La carte se centre sur le jeton de ce joueur dans cette scène (en l'ouvrant au besoin) et un signal le montre.
+   Pour un joueur : sa propre pastille le ramène à son jeton (il le sélectionne au passage). */
+function jetonsDuJoueur(user, sc) {
+  const perso = user.character;
+  let t = perso ? sc.tokens.filter(td => td.actorId === perso.id) : [];
+  if (!t.length) t = sc.tokens.filter(td => td.actor?.type === "stormknight" && td.actor?.testUserPermission(user, "OWNER"));
+  if (!t.length) t = sc.tokens.filter(td => !td.actor?.hasPlayerOwner ? false : td.testUserPermission(user, "OWNER"));
+  return t;
+}
+async function trouverJetonDe(user, sceneId) {
+  const sc = game.scenes.get(sceneId) ?? canvas.scene; if (!sc || !user) return;
+  const toks = jetonsDuJoueur(user, sc);
+  if (!toks.length) return ui.notifications.info(`${user.name} n'a pas de jeton dans « ${sc.name} ».`);
+  if (sc.id !== canvas.scene?.id) { if (!game.user.isGM && !sc.testUserPermission(game.user, "LIMITED")) return; await sc.view(); await new Promise(r => setTimeout(r, 600)); }
+  // plusieurs jetons : on passe au suivant à chaque clic
+  const cle = `${user.id}-${sc.id}`; trouverJetonDe._i = trouverJetonDe._i ?? {};
+  const i = ((trouverJetonDe._i[cle] ?? -1) + 1) % toks.length; trouverJetonDe._i[cle] = i;
+  const td = toks[i], tok = td.object;
+  if (!tok) return;
+  if (!game.user.isGM && !tok.visible) return ui.notifications.info(`Le jeton de ${user.name} n'est pas visible d'ici.`);
+  await canvas.animatePan({ x: tok.center.x, y: tok.center.y, scale: Math.max(canvas.stage.scale.x, 0.8), duration: 400 });
+  if (td.isOwner && (game.user.isGM || user.id === game.user.id)) tok.control({ releaseOthers: true });
+  try { canvas.ping(tok.center, { style: "pulse" }); } catch (e) {}
+}
+document.addEventListener("click", (ev) => {
+  const b = ev.target?.closest?.("#scene-navigation .scene-player");
+  if (!b) return;
+  const nom = b.getAttribute("aria-label") ?? b.dataset.tooltip ?? "";
+  const user = game.users?.find(u => u.name === nom) ?? game.users?.get(b.dataset.userId);
+  if (!user || user.isGM) return;
+  ev.preventDefault(); ev.stopPropagation();
+  const sceneId = b.closest("[data-scene-id]")?.dataset.sceneId;
+  trouverJetonDe(user, sceneId);
+}, true);
+/* infobulle sur les pastilles */
+Hooks.on("renderSceneNavigation", (app, html) => {
+  const el = html instanceof HTMLElement ? html : html?.[0] ?? document.getElementById("scene-navigation");
+  el?.querySelectorAll(".scene-player").forEach(b => {
+    const u = game.users.find(x => x.name === b.getAttribute("aria-label"));
+    if (u && !u.isGM) { b.dataset.tooltip = `Trouver le jeton de ${u.name}`; b.style.cursor = "pointer"; }
+  });
+});
+/* Raccourci joueur : Maj + T (« Trouver ») = centrer sur mon jeton */
+Hooks.once("init", () => {
+  game.keybindings.register(MOD, "trouverMonJeton", {
+    name: "Trouver mon jeton", hint: "Centre la carte sur ton personnage (comme un clic sur ta pastille en haut à gauche).",
+    editable: [{ key: "KeyT", modifiers: ["Shift"] }],
+    onDown: () => { if (canvas?.scene) trouverJetonDe(game.user, canvas.scene.id); return true; }
+  });
+});
