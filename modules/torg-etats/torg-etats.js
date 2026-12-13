@@ -1467,7 +1467,18 @@ function proprietaireJoueur(a) {
 }
 async function executerPrendre(user, a) {
   if (!user || !a || persoActuel(user)) return;
-  if (a.getFlag(MOD, "ancienPJ")) return;
+  const ancien = a.getFlag(MOD, "ancienPJ");
+  if (ancien) {
+    // Son propre ancien PJ : il le reprend (de nouveau propriétaire, rangé avec les personnages des joueurs)
+    if (ancien.joueur !== user.id && !user.isGM) return;
+    let dossier = game.folders.find(f => f.type === "Actor" && f.name === "Personnages des joueurs");
+    if (!dossier) dossier = await Folder.create({ name: "Personnages des joueurs", type: "Actor", color: "#7a5c1e" });
+    await a.update({ folder: dossier.id, [`ownership.${user.id}`]: CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER, [`flags.${MOD}.-=ancienPJ`]: null });
+    await user.update({ character: a.id });
+    ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
+      content: `<p>↩️ <b>${user.name}</b> reprend <b>${a.name}</b>.</p>` });
+    return;
+  }
   // Son propre personnage (déjà à lui) : simple attribution. Tout le reste : TOUJOURS une copie, l'original ne bouge jamais.
   if (a.getFlag(MOD, "copiePerso")?.joueur === user.id || (a.getFlag(MOD, "copiePerso") && a.testUserPermission(user, "OWNER"))) {
     await user.update({ character: a.id });
@@ -1636,6 +1647,13 @@ function boutonsAttribuer(app, element) {
       t.innerHTML = '<i class="fa-solid fa-trash"></i>';
       t.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); supprimerAncienPJ(a); });
       li.appendChild(t);
+      if (!game.user.isGM && ancien.joueur === game.user.id && !persoActuel()) {
+        const r = document.createElement("a");
+        r.className = "te-attribuer"; r.dataset.tooltip = "Reprendre ce personnage";
+        r.innerHTML = '<i class="fa-solid fa-rotate-left"></i>';
+        r.addEventListener("click", (ev) => { ev.preventDefault(); ev.stopPropagation(); if (!attenteAttribution) demanderAuMJ("prendre", a.id); });
+        li.appendChild(r);
+      }
       return;
     }
     if (game.user.isGM || !peutSAttribuer(a)) return;
