@@ -2460,7 +2460,11 @@ async function orienter(td, angle) {
     places.push({ r, x, y });
     if (quarts && Array.isArray(rel)) try { await r.update({ "flags.Rideable.RelativPositionFlag": [x, y, rot ?? 0] }); } catch (e) {}
   }
-  await td.update(maj, { animate: false, teOrient: true });
+  // rotation sur place : quand le gabarit passe d'un quart à l'autre (2×4 ↔ 4×2), le coin du jeton bouge.
+  // Foundry v14 traite ça comme un déplacement : sans ce repère, nos propres règles de déplacement
+  // réorientaient le véhicule vers ce faux « trajet » (11 h → 14 h en sautant midi).
+  td._teRotation = true;
+  try { await td.update(maj, { animate: false, teOrient: true }); } finally { delete td._teRotation; }
   if (quarts) for (const { r, x, y } of places) {
     try { await r.update({ x: Math.round(cx + x - r.width * g / 2), y: Math.round(cy + y - r.height * g / 2) }, { animate: false, RidingMovement: true }); } catch (e) {}
   }
@@ -2553,6 +2557,7 @@ function planifierOrient(td) {
 const _teReorient = new Set();
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
+    if (td._teRotation || operation?.teOrient) return;   // simple rotation sur place
     // Conducteur qui « conduit » en déplaçant son propre pion : on prend la main AVANT Rideable.
     // Rideable déplaçait le véhicule pendant que nous le faisions pivoter, et les deux se répondaient
     // (véhicule qui saute d'une case à l'autre, surtout en arrivant sur la case d'un autre pion).
@@ -4954,8 +4959,9 @@ function lancerPercussion(vd, hit, dest, positions) {
 }
 const etapes = (td, movement) => [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].map(p => ({ x: p.x, y: p.y })),
   ...(movement.destination ? [{ x: movement.destination.x, y: movement.destination.y }] : [])];
-Hooks.on("preMoveToken", (td, movement) => {
+Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
+    if (td._teRotation || operation?.teOrient) return;
     if (!game.user.isGM || !actif("percussion") || !canvas.ready || td.parent !== canvas.scene) return;
     // 1) on déplace le véhicule lui-même
     if (td.actor?.type === "vehicle") {
@@ -6132,8 +6138,9 @@ async function proposerOuverture(msg) {
 async function remonter(rider, vd) { try { if (rider && vd) await game.Rideable?.Mount?.([rider], vd); } catch (e) { console.warn("Torg-MJ | remonter", e); } }
 
 /* --- Démarrer : un véhicule éteint ne bouge pas (joueurs comme MJ) ; le MJ a en plus « Démarrer sans jet » --- */
-Hooks.on("preMoveToken", (td, movement) => {
+Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
+    if (td._teRotation || operation?.teOrient) return;
     if (!canvas.ready || td._teLibre || td._tePercuEnCours || game.user.isGM) return;   // le MJ déplace librement
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) vd = v.document; }
@@ -6312,8 +6319,9 @@ Hooks.on("updateToken", (td, ch) => { if (ch.delta && estVehicule(td)) setTimeou
 for (const h of ["createActiveEffect", "deleteActiveEffect"]) Hooks.on(h, (ef) => { const a = ef.parent; if (a?.type === "vehicle") setTimeout(() => majEpavesActeur(a), 200); });
 Hooks.on("canvasReady", () => setTimeout(() => { for (const t of canvas.tokens.placeables) if (estVehicule(t.document)) majEpave(t.document); }, 3000));
 // une épave ne bouge plus (ni elle, ni son conducteur qui voudrait la faire rouler)
-Hooks.on("preMoveToken", (td) => {
+Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
+    if (td._teRotation || operation?.teOrient) return;
     if (game.user.isGM && estVehicule(td)) return;   // le MJ peut déplacer (remorquer) une épave
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) { let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {} if (mode === "RiderMovement-moveridden") vd = v.document; } }
@@ -6483,9 +6491,10 @@ async function arreterEtPercuter(vd, hit) {
   } catch (e) { console.warn("Torg-MJ | percussion d'un jeton", e); }
   finally { vd._tePercuEnCours = false; }
 }
-Hooks.on("preMoveToken", (td, movement) => { try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
-Hooks.on("preMoveToken", (td, movement) => {
+Hooks.on("preMoveToken", (td, movement, operation) => { if (td._teRotation || operation?.teOrient) return; try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
+Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
+    if (td._teRotation || operation?.teOrient) return;
     if (!canvas.ready || td.parent !== canvas.scene || !actif("percussion")) return;
     if (!estVehicule(td) || estMonture(td) || td._teLibre || _teReorient.has(td.id)) return;
     if (game.user.isGM && !occupe(td)) return;        // véhicule vide déplacé par le MJ : simple placement
