@@ -24,10 +24,14 @@ Hooks.on("renderApplicationV2", (app, element, context, options) => {
     if (app.options?.position?.left != null || app.options?.position?.top != null) return;
     const step = game.settings.get(ID, "step"), max = game.settings.get(ID, "max");
     const others = [...foundry.applications.instances.values()].filter((a) => a !== app && framed(a) && !a.minimized);
-    const n = others.length % max;
-    app.setPosition({
-      left: Math.min(120 + n * step, window.innerWidth - 300),
-      top: Math.min(70 + n * step, window.innerHeight - 200)
+    // première marche libre de l'escalier ; après « max » marches, on repart un peu plus à droite
+    // (avant : au-delà de 10 fenêtres, les suivantes retombaient pile sur les premières)
+    const place = (n) => ({
+      left: Math.min(120 + (n % max) * step + Math.floor(n / max) * step * 5, Math.max(0, window.innerWidth - 300)),
+      top: Math.min(70 + (n % max) * step, Math.max(0, window.innerHeight - 200))
     });
+    const prise = (p) => others.some((a) => Math.abs((a.position?.left ?? -999) - p.left) < 12 && Math.abs((a.position?.top ?? -999) - p.top) < 12);
+    let n = 0; while (n < 60 && prise(place(n))) n++;
+    app.setPosition(place(n));
   } catch (e) { console.warn("torg-cascade : échec", e); }
 });

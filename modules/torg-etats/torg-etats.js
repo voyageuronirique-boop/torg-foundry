@@ -5805,11 +5805,23 @@ function memoriserFenetre(app) {
 Hooks.on("renderApplicationV2", (app, el, ctx, opts) => {
   if (!opts?.isFirstRender) return;
   const k = cleFenetre(app); if (!k) return;
-  const m = game.settings.get(MOD, "fenetres") ?? {}, p = m[k.cle] ?? m[`${k.type}.*`]; if (!p) return;
+  // Une fiche déjà ouverte avant revient à SA place. Une fiche jamais ouverte ne prend que la taille de la dernière :
+  // sa place est laissée aux « fenêtres en cascade » (avant, toutes les nouvelles fiches s'empilaient au même endroit).
+  const m = game.settings.get(MOD, "fenetres") ?? {}, propre = m[k.cle], p = propre ?? m[`${k.type}.*`];
   const W = window.innerWidth, H = window.innerHeight;
-  const width = Math.min(p.width, W), height = Math.min(p.height, H);
-  const left = Math.max(0, Math.min(p.left, W - Math.min(width, 200))), top = Math.max(0, Math.min(p.top, H - 60));
-  try { app.setPosition({ left, top, width, height }); } catch (e) {}
+  if (p) try {
+    const width = Math.min(p.width, W), height = Math.min(p.height, H);
+    if (!propre) app.setPosition({ width, height });
+    else {
+      let left = Math.max(0, Math.min(p.left, W - Math.min(width, 200))), top = Math.max(0, Math.min(p.top, H - 60));
+      // place déjà prise par une autre fenêtre ouverte : on décale en escalier
+      const autres = [...foundry.applications.instances.values()].filter(a => a !== app && a.hasFrame && a.rendered && !a.minimized).map(a => a.position);
+      for (let i = 0; i < 20 && autres.some(q => Math.abs((q.left ?? -999) - left) < 12 && Math.abs((q.top ?? -999) - top) < 12); i++) {
+        left = Math.min(left + 30, Math.max(0, W - 200)); top = Math.min(top + 30, Math.max(0, H - 60));
+      }
+      app.setPosition({ left, top, width, height });
+    }
+  } catch (e) {}
   // on mémorise à chaque déplacement ou redimensionnement (pas quand la fenêtre est réduite)
   if (!app._teMemo) { app._teMemo = true; const fn = foundry.utils.debounce(() => memoriserFenetre(app), 400);
     const ro = new ResizeObserver(fn); ro.observe(app.element); app._teRO = ro;
