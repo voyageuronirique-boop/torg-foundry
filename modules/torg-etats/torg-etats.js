@@ -6667,8 +6667,9 @@ function allureChoc(td) { const a = allureDe(td); return a === "arret" ? "pas" :
 function cleTour() { const c = game.combat; return c?.started ? `${c.id}:${c.round}` : null; }
 function dejaChangeCeTour(vd) { const k = cleTour(); return !!k && !game.user.isGM && vd.getFlag(MOD, "allureTour") === k; }
 async function majAllure(vd, a, texte) {
-  const k = cleTour();
-  await vd.update({ [`flags.${MOD}.allure`]: a, [`flags.${MOD}.allureTour`]: k });
+  const k = cleTour(), maj = { [`flags.${MOD}.allure`]: a, [`flags.${MOD}.allureTour`]: k };
+  if (k && vd.getFlag(MOD, "allureDebut")?.k !== k) maj[`flags.${MOD}.allureDebut`] = { k, a: allureDe(vd) };   // pour le freinage qui remplace le ralentissement
+  await vd.update(maj);
   ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${nomAllure(vd, a)}</b>.</p>` });
 }
 async function changerAllure(vd, sens) {
@@ -6680,7 +6681,7 @@ async function changerAllure(vd, sens) {
 }
 /* Freinage d'urgence : action GRATUITE (un jet, sans Actions multiples ni limite d'un changement par tour).
    Réussi : −2 crans de vitesse. Raté : −1 cran seulement et dérapage (test de Collision). ND selon la vitesse. */
-const ND_FREIN = { lente: 8, croisiere: 10, rapide: 12, max: 14 };
+const ND_FREIN = { lente: 6, croisiere: 6, rapide: 8, max: 8 };   // Très facile ; Facile en Rapide et Maximale (Règles p.109, ajustable par le MJ)
 async function majAllureGratuite(vd, a, texte) {
   await vd.update({ [`flags.${MOD}.allure`]: a });       // n'use pas le changement de vitesse du tour
   ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${nomAllure(vd, a)}</b>.</p>` });
@@ -6692,21 +6693,31 @@ function allureAccessible(vd, k) {
   return j - i === -1 || j - i === 1 || j - i === 2;
 }
 const freinDejaCeRound = (vd) => { const k = cleTour(); return !!k && vd.getFlag(MOD, "freinTour") === k; };
+const nomFrein = (vd) => estBete(vd) ? "arrêt brusque" : "freinage d'urgence";
+/* Le freinage REMPLACE le changement d'allure du round : s'il a déjà ralenti (ou accéléré) ce round,
+   on repart de l'allure du début du round. Ensuite, plus de changement d'allure ce round. */
+function allureBaseFrein(vd) {
+  const k = cleTour(), d = vd.getFlag(MOD, "allureDebut");
+  return k && vd.getFlag(MOD, "allureTour") === k && d?.k === k && listeAllures(vd).includes(d.a) ? d.a : allureDe(vd);
+}
 async function freinageUrgence(vd) {
-  const a = allureDe(vd);
-  if (!ND_FREIN[a]) return ui.notifications.info(a === "pas" ? "Au pas, on s'arrête sans freinage d'urgence." : `${vd.name} est déjà à l'arrêt.`);
-  if (freinDejaCeRound(vd)) return ui.notifications.warn(`${vd.name} a déjà freiné en urgence ce round-ci (une fois par round).`);
-  if (!game.user.isGM) { game.socket.emit(CANAL, { type: "freinage", vid: vd.uuid, userId: game.user.id }); return ui.notifications.info("Freinage d'urgence (action gratuite) : le MJ lance la suite."); }
-  const i = listeAllures(vd).indexOf(a), apres = listeAllures(vd)[Math.max(0, i - 2)], derape = listeAllures(vd)[Math.max(0, i - 1)];
-  const res = await resultatViaJet(vd, "freine en urgence (action gratuite)", "simple", ND_FREIN[a], `${nomAllure(vd, a)} : −2 crans, −1 de plus par niveau de succès`);
+  const a = allureBaseFrein(vd), Nom = nomFrein(vd).replace(/^./, c => c.toUpperCase()), bete = estBete(vd);
+  if (!ND_FREIN[a]) return ui.notifications.info(a === "pas" ? `Au pas, on s'arrête sans ${nomFrein(vd)}.` : `${vd.name} est déjà à l'arrêt.`);
+  if (freinDejaCeRound(vd)) return ui.notifications.warn(`${vd.name} : ${nomFrein(vd)} déjà fait ce round-ci (une fois par round).`);
+  if (!game.user.isGM) { game.socket.emit(CANAL, { type: "freinage", vid: vd.uuid, userId: game.user.id }); return ui.notifications.info(`${Nom} (action gratuite) : le MJ lance la suite.`); }
+  const L = listeAllures(vd), i = L.indexOf(a), derape = L[Math.max(0, i - 1)];
+  const remplace = a !== allureDe(vd) ? ` ; remplace le changement d'allure de ce round (repart de ${nomAllure(vd, a)})` : "";
+  const res = await resultatViaJet(vd, bete ? "retient brusquement sa monture (action gratuite)" : "freine en urgence (action gratuite)", "simple", ND_FREIN[a],
+    `${nomAllure(vd, a)} : −2 ${bete ? "allures" : "crans"}, −1 de plus par niveau de succès${remplace}`);
   if (!res) return;
-  { const k = cleTour(); if (k) try { await vd.setFlag(MOD, "freinTour", k); } catch (e) {} }
-  const crans = { simple: 2, superieur: 3, spectaculaire: 4 }[res] ?? 2, fin = listeAllures(vd)[Math.max(0, i - crans)];
+  const k = cleTour();
+  if (k) try { await vd.update({ [`flags.${MOD}.freinTour`]: k, [`flags.${MOD}.allureTour`]: k }); } catch (e) {}
+  const crans = { simple: 2, superieur: 3, spectaculaire: 4 }[res] ?? 2, fin = L[Math.max(0, i - crans)];
   if (res === "echec") {
-    ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>💥 <b>${vd.name}</b> freine trop fort et dérape !</p>` });
-    await majAllureGratuite(vd, derape, "freinage raté, il ne perd qu'un cran");
-    if (vd.object) await testCollision(vd.object, "un dérapage");
-  } else await majAllureGratuite(vd, fin, `freinage d'urgence réussi (−${Math.min(crans, i)} cran${Math.min(crans, i) > 1 ? "s" : ""})`);
+    ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: bete ? `<p>💥 <b>${vd.name}</b> se cabre et glisse !</p>` : `<p>💥 <b>${vd.name}</b> freine trop fort et dérape !</p>` });
+    await majAllureGratuite(vd, derape, `${nomFrein(vd)} raté, ${bete ? "elle" : "il"} ne perd qu'${bete ? "une allure" : "un cran"}`);
+    if (vd.object) await testCollision(vd.object, bete ? "une glissade" : "un dérapage");
+  } else { const n = Math.min(crans, i); await majAllureGratuite(vd, fin, `${nomFrein(vd)} réussi (−${n} ${bete ? (n > 1 ? "allures" : "allure") : (n > 1 ? "crans" : "cran")})`); }
 }
 Hooks.once("ready", () => {
   game.socket.on(CANAL, async (msg) => {
@@ -6719,7 +6730,7 @@ async function choisirAllure(vd, voulu) {
   const a = allureDe(vd), i = listeAllures(vd).indexOf(a), j = listeAllures(vd).indexOf(voulu);
   if (i === j) return;
   if (game.user.isGM) return majAllure(vd, voulu, "le MJ règle l'allure");
-  if (!allureAccessible(vd, voulu)) return ui.notifications.warn(j > i ? `Au plus 2 crans en accélérant (pied au plancher) : jusqu'à ${nomAllure(vd, listeAllures(vd)[Math.min(listeAllures(vd).length - 1, i + 2)])}.` : `Un seul cran en ralentissant (${nomAllure(vd, a)} → ${nomAllure(vd, listeAllures(vd)[i - 1])}) ; pour plus, freinage d'urgence ✋.`);
+  if (!allureAccessible(vd, voulu)) return ui.notifications.warn(j > i ? `Au plus 2 crans en accélérant (pied au plancher) : jusqu'à ${nomAllure(vd, listeAllures(vd)[Math.min(listeAllures(vd).length - 1, i + 2)])}.` : `Un seul cran en ralentissant (${nomAllure(vd, a)} → ${nomAllure(vd, listeAllures(vd)[i - 1])}) ; pour plus, ${nomFrein(vd)} ✋.`);
   return changerAllure(vd, j - i);
 }
 Hooks.on("renderTokenHUD", (hud, html) => {
@@ -6749,8 +6760,8 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     ligne = ligneA;
     b("fa-rotate", "<b>Demi-tour sur place</b><br><small>au pas ou à l'arrêt ; se replace à 2 cases au plus</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demiTour(td), 50); return "fermer"; }, ["pas", "arret"].includes(a) ? "" : "te-inactif");
     b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] || a === "pas" ? "te-plan" : "te-inactif");
-    { const dejaF = freinDejaCeRound(td);
-      b("fa-hand", `<b>${bete ? "Arrêt brusque" : "Freinage d'urgence"}</b> (action gratuite, une fois par round${bete ? ", test d'Équitation" : ""})<br><small>−2 crans, −1 de plus par niveau de succès (Supérieur −3, Spectaculaire −4) ; raté : −1 cran et dérapage<br>ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>${dejaF ? "<br><b>Déjà utilisé ce round</b>" : !ND_FREIN[a] ? "<br><small>au pas ou à l'arrêt : inutile</small>" : ""}`, () => freinageUrgence(td), ND_FREIN[a] && !dejaF ? "te-frein" : "te-inactif"); }
+    { const dejaF = freinDejaCeRound(td), aF = allureBaseFrein(td);
+      b("fa-hand", `<b>${bete ? "Arrêt brusque" : "Freinage d'urgence"}</b> (action gratuite, une fois par round${bete ? ", test d'Équitation" : ""})<br><small>−2 ${bete ? "allures" : "crans"}, −1 de plus par niveau de succès (Supérieur −3, Spectaculaire −4) ; raté : −1 cran et dérapage<br>${bete ? "ND 6 au trot, 8 au galop" : "ND 6 Lente et Croisière, 8 Rapide et Maximale"} (le MJ peut l'ajuster)<br>remplace le ralentissement du round</small>${dejaF ? "<br><b>Déjà utilisé ce round</b>" : !ND_FREIN[aF] ? "<br><small>au pas ou à l'arrêt : inutile</small>" : ""}`, () => freinageUrgence(td), ND_FREIN[aF] && !dejaF ? "te-frein" : "te-inactif"); }
   } catch (e) {}
 });
 /* Petite étiquette d'allure au-dessus du véhicule, à côté du badge « À bord » */
@@ -7106,7 +7117,7 @@ async function executerPlanSuite(td, msg) {
     content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${nomAllure(td, a)}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
       ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? ` en <b>Actions multiples : ${n}</b> (−${malus}). Le joueur est prévenu de régler « Actions multiples » sur ${n} dans son jet ; s'il l'oublie, le malus est ajouté aux ND` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
       ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${porteeDe(td, a)}).</p>` : ""}
-      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${minDe(td, a)} cases en ${nomAllure(td, a)}). Pour s'arrêter là : <b>freinage d'urgence</b> (action gratuite, test ND ${ND_FREIN[a]}, −2 crans). Sinon il prolonge tout droit.</p>` : ""}
+      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${minDe(td, a)} cases en ${nomAllure(td, a)}). Pour s'arrêter là : <b>${nomFrein(td)}</b> (action gratuite, test ND ${ND_FREIN[a]}, −2 ${estBete(td) ? "allures" : "crans"}). Sinon il prolonge tout droit.</p>` : ""}
       <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
     buttons: [...(n ? [{ action: "jet", label: "Faire lancer le test", icon: "fa-solid fa-dice-d20", default: true }] : []),
               { action: "libre", label: n ? "Laisser passer sans test" : "Laisser rouler", icon: "fa-solid fa-check", default: !n },
@@ -7138,7 +7149,7 @@ async function distanceMinimum(td, plan, a) {
   if (ND_FREIN[a]) c = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : distance minimum`, icon: "fa-solid fa-hand" },
     content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${minDe(td, a)} minimum (${nomAllure(td, a)}).</p>`,
-    buttons: [{ action: "frein", label: `Freinage d'urgence (gratuit, ND ${ND_FREIN[a]})`, icon: "fa-solid fa-hand", default: true },
+    buttons: [{ action: "frein", label: `${nomFrein(td).replace(/^./, c => c.toUpperCase())} (gratuit, ND ${ND_FREIN[a]})`, icon: "fa-solid fa-hand", default: true },
               { action: "prolonger", label: `Prolonger tout droit (${minDe(td, a)} cases)`, icon: "fa-solid fa-arrow-up" },
               { action: "rien", label: "Laisser là", icon: "fa-solid fa-check" }],
     rejectClose: false
