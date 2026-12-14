@@ -140,3 +140,9 @@ body.te-theme-journal .monks-enhanced-journal article.journal-entry-page a { col
 #te-barre-mj .tbm-case.deplace { opacity: .4; }
 .te-pnj-table td { vertical-align: middle; padding: 3px 6px; }
 .te-pnj-table img { width: 40px; height: 40px; object-fit: cover; border-radius: 50%; border: 2px solid #c9a24a; }
+/* Titres h1 dans le texte d'une page : bandeau bleu du système → texte jaune, jamais noir sur bleu */
+body.te-theme-journal :is(.journal-page-content, .tl-corps, .editor-content) h1,
+body.te-theme-journal article.journal-entry-page section h1 {
+  color: #ffd76a !important; text-shadow: 0 1px 2px #000, 0 0 4px #000 !important;
+}
+body.te-theme-journal :is(.journal-page-content, .tl-corps, .editor-content) h1 a.content-link { color: #ffd76a !important; background: rgba(0,0,0,.25); border-color: rgba(255,215,106,.5); }
