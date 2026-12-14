@@ -2,7 +2,7 @@
   "id": "torg-cascade",
   "title": "Torg – Fenêtres en cascade",
   "description": "Ouvre chaque nouvelle fenêtre (fiche, objet, journal…) décalée de la précédente au lieu de les superposer.",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "compatibility": {
     "minimum": "14",
     "verified": "14"

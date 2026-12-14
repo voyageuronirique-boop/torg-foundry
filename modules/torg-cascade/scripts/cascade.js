@@ -30,7 +30,8 @@ Hooks.on("renderApplicationV2", (app, element, context, options) => {
       left: Math.min(120 + (n % max) * step + Math.floor(n / max) * step * 5, Math.max(0, window.innerWidth - 300)),
       top: Math.min(70 + (n % max) * step, Math.max(0, window.innerHeight - 200))
     });
-    const prise = (p) => others.some((a) => Math.abs((a.position?.left ?? -999) - p.left) < 12 && Math.abs((a.position?.top ?? -999) - p.top) < 12);
+    // gauche seule : une grande fenêtre est recollée en haut par Foundry, le seul décalage vertical ne la distingue pas
+    const prise = (p) => others.some((a) => Math.abs((a.position?.left ?? -999) - p.left) < 12);
     let n = 0; while (n < 60 && prise(place(n))) n++;
     app.setPosition(place(n));
   } catch (e) { console.warn("torg-cascade : échec", e); }

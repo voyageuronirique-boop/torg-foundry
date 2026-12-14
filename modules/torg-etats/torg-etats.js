@@ -5918,7 +5918,7 @@ Hooks.on("renderApplicationV2", (app, el, ctx, opts) => {
       let left = Math.max(0, Math.min(p.left, W - Math.min(width, 200))), top = Math.max(0, Math.min(p.top, H - 60));
       // place déjà prise par une autre fenêtre ouverte : on décale en escalier
       const autres = [...foundry.applications.instances.values()].filter(a => a !== app && a.hasFrame && a.rendered && !a.minimized).map(a => a.position);
-      for (let i = 0; i < 20 && autres.some(q => Math.abs((q.left ?? -999) - left) < 12 && Math.abs((q.top ?? -999) - top) < 12); i++) {
+      for (let i = 0; i < 20 && autres.some(q => Math.abs((q.left ?? -999) - left) < 12); i++) {
         left = Math.min(left + 30, Math.max(0, W - 200)); top = Math.min(top + 30, Math.max(0, H - 60));
       }
       app.setPosition({ left, top, width, height });
