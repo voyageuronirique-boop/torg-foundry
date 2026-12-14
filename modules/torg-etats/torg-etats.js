@@ -4691,7 +4691,7 @@ Hooks.once("init", () => game.settings.register(MOD, "percuVitesse", {
   scope: "world", config: true, type: Boolean, default: true }));
 
 /* ----- Le test de conduite est lancé par le conducteur (son joueur, ou le MJ pour un PNJ), puis le MJ valide ----- */
-const competenceConduite = (vd) => estMonture(vd) ? "beastRiding" : ({ air: "airVehicles", water: "waterVehicles" }[vd?.actor?.system?.type] ?? "landVehicles");
+const competenceConduite = (vd) => (estMonture(vd) || !!vd?.actor?.flags?.["torg-menaces"]?.monture) ? "beastRiding" : ({ air: "airVehicles", water: "waterVehicles" }[vd?.actor?.system?.type] ?? "landVehicles");
 const NOM_COMP = { landVehicles: "Véhicules terrestres", airVehicles: "Véhicules aériens", waterVehicles: "Véhicules aquatiques", beastRiding: "Équitation" };
 const CODE_RES = { 1: "echec", 2: "echec", 3: "simple", 4: "superieur", 5: "spectaculaire" };
 const TXT_RES = { echec: "Échec", simple: "Succès Simple", superieur: "Succès Supérieur", spectaculaire: "Succès Spectaculaire" };
@@ -4832,7 +4832,7 @@ async function testCollision(tok, obstacle) {
       content: `<div class="te-percussion"><h3><i class="fa-solid fa-person-falling-burst"></i> ${tok.name} évite ${obstacle}</h3><p>Allure lente : le conducteur contourne ou s'arrête à temps, sans test.</p></div>` });
     return { evite: true };
   }
-  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, r.nd, `allure ${NOM_ALLURE[allureDe(td)] ?? ""}`); if (!r.res) return { annule: true }; }
+  if (r.jet) { r.res = await resultatViaJet(td, `tente d'éviter ${obstacle}`, r.res, r.nd, `allure ${nomAllure(td, allureDe(td)) ?? ""}`); if (!r.res) return { annule: true }; }
   const deg = { rayon: r.rayon, qui: r.qui };
   const fini = (out) => { if (deg.qui !== "aucun" && (r.res === "spectaculaire" || r.toujours)) lancerDegagement(td, deg); return out; };
   if (r.res === "spectaculaire") {
@@ -6648,32 +6648,46 @@ Hooks.on("renderTokenHUD", (hud, html) => {
    L'allure sert d'allure par défaut dans les fenêtres de Collision et de Percussion. */
 const ALLURES = ["arret", "pas", "lente", "croisiere", "rapide", "max"];
 const NOM_ALLURE = { arret: "À l'arrêt", pas: "1 · Au pas", lente: "2 · Lente", croisiere: "3 · Croisière", rapide: "4 · Rapide", max: "5 · Maximale" };
-const allureDe = (vd) => ALLURES.includes(vd?.getFlag?.(MOD, "allure")) ? vd.getFlag(MOD, "allure") : "arret";
+const allureDe = (vd) => listeAllures(vd).includes(vd?.getFlag?.(MOD, "allure")) ? vd.getFlag(MOD, "allure") : "arret";
+/* Montures : trois allures. Au pas (comme un véhicule au pas), au trot (joué comme la Croisière), au galop (comme la Rapide). */
+const ALLURES_BETE = ["arret", "pas", "croisiere", "rapide"];
+const NOM_ALLURE_BETE = { arret: "À l'arrêt", pas: "1 · Au pas", croisiere: "2 · Au trot", rapide: "3 · Au galop" };
+const estBete = (td) => !!td && ((estVehicule(td) && estMonture(td)) || !!td.actor?.flags?.["torg-menaces"]?.monture);
+const estConduit = (td) => !!td && (estBete(td) || estVehicule(td));
+const listeAllures = (td) => estBete(td) ? ALLURES_BETE : ALLURES;
+const nomAllure = (td, k) => (estBete(td) ? NOM_ALLURE_BETE[k] : null) ?? NOM_ALLURE[k] ?? k;
+/* km/h d'une monture : fiche véhicule (cheval…), sinon d'après la bête (les fiches de créature n'ont pas de vitesse en km/h) */
+const KMH_BETES = [[/brontosaure|ankylo|tric[ée]ratops|b[œo]euf|[ée]l[ée]phant/i, 25], [/dromadaire|chameau|hadrosaure/i, 45], [/drake|dragon|pégase|ail[ée]/i, 80], [/raptor|tigre|smilodon|cheval|lakten/i, 60]];
+function kmhDe(td) {
+  const k = Number(td?.actor?.system?.topSpeed?.kph); if (k) return k;
+  if (!estBete(td)) return 100;
+  const n = `${td.name} ${td.actor?.name ?? ""}`; return KMH_BETES.find(([rx]) => rx.test(n))?.[1] ?? 50;
+}
 function allureChoc(td) { const a = allureDe(td); return a === "arret" ? "pas" : a; }
 function cleTour() { const c = game.combat; return c?.started ? `${c.id}:${c.round}` : null; }
 function dejaChangeCeTour(vd) { const k = cleTour(); return !!k && !game.user.isGM && vd.getFlag(MOD, "allureTour") === k; }
 async function majAllure(vd, a, texte) {
   const k = cleTour();
   await vd.update({ [`flags.${MOD}.allure`]: a, [`flags.${MOD}.allureTour`]: k });
-  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${NOM_ALLURE[a]}</b>.</p>` });
+  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${nomAllure(vd, a)}</b>.</p>` });
 }
 async function changerAllure(vd, sens) {
   if (dejaChangeCeTour(vd)) return ui.notifications.warn(`${vd.name} a déjà changé d'allure ce tour-ci.`);
-  const i = ALLURES.indexOf(allureDe(vd)), j = i + sens;
-  if (j < 0 || j >= ALLURES.length) return;
-  if (sens > 0 && i === 0 && !game.user.isGM && !serrureDe(vd).demarre) return ui.notifications.warn(`${vd.name} : le moteur est éteint.`);
-  await majAllure(vd, ALLURES[j], sens === 2 ? "pied au plancher (+2 crans)" : sens > 0 ? (i === 0 ? "démarre" : "accélère") : (j === 0 ? "s'arrête" : "ralentit"));
+  const i = listeAllures(vd).indexOf(allureDe(vd)), j = i + sens;
+  if (j < 0 || j >= listeAllures(vd).length) return;
+  if (sens > 0 && i === 0 && !game.user.isGM && !estBete(vd) && !serrureDe(vd).demarre) return ui.notifications.warn(`${vd.name} : le moteur est éteint.`);
+  await majAllure(vd, listeAllures(vd)[j], sens === 2 ? (estBete(vd) ? "éperonne (+2 allures)" : "pied au plancher (+2 crans)") : sens > 0 ? (i === 0 ? "démarre" : "accélère") : (j === 0 ? "s'arrête" : "ralentit"));
 }
 /* Freinage d'urgence : action GRATUITE (un jet, sans Actions multiples ni limite d'un changement par tour).
    Réussi : −2 crans de vitesse. Raté : −1 cran seulement et dérapage (test de Collision). ND selon la vitesse. */
 const ND_FREIN = { lente: 8, croisiere: 10, rapide: 12, max: 14 };
 async function majAllureGratuite(vd, a, texte) {
   await vd.update({ [`flags.${MOD}.allure`]: a });       // n'use pas le changement de vitesse du tour
-  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${NOM_ALLURE[a]}</b>.</p>` });
+  ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${nomAllure(vd, a)}</b>.</p>` });
 }
 /* Allures qu'on peut choisir ce tour : ±1 cran, ou +2 en accélérant (pied au plancher) ; une fois par tour */
 function allureAccessible(vd, k) {
-  const i = ALLURES.indexOf(allureDe(vd)), j = ALLURES.indexOf(k);
+  const i = listeAllures(vd).indexOf(allureDe(vd)), j = listeAllures(vd).indexOf(k);
   if (i === j || dejaChangeCeTour(vd)) return false;
   return j - i === -1 || j - i === 1 || j - i === 2;
 }
@@ -6683,11 +6697,11 @@ async function freinageUrgence(vd) {
   if (!ND_FREIN[a]) return ui.notifications.info(a === "pas" ? "Au pas, on s'arrête sans freinage d'urgence." : `${vd.name} est déjà à l'arrêt.`);
   if (freinDejaCeRound(vd)) return ui.notifications.warn(`${vd.name} a déjà freiné en urgence ce round-ci (une fois par round).`);
   if (!game.user.isGM) { game.socket.emit(CANAL, { type: "freinage", vid: vd.uuid, userId: game.user.id }); return ui.notifications.info("Freinage d'urgence (action gratuite) : le MJ lance la suite."); }
-  const i = ALLURES.indexOf(a), apres = ALLURES[Math.max(0, i - 2)], derape = ALLURES[Math.max(0, i - 1)];
-  const res = await resultatViaJet(vd, "freine en urgence (action gratuite)", "simple", ND_FREIN[a], `${NOM_ALLURE[a]} : −2 crans, −1 de plus par niveau de succès`);
+  const i = listeAllures(vd).indexOf(a), apres = listeAllures(vd)[Math.max(0, i - 2)], derape = listeAllures(vd)[Math.max(0, i - 1)];
+  const res = await resultatViaJet(vd, "freine en urgence (action gratuite)", "simple", ND_FREIN[a], `${nomAllure(vd, a)} : −2 crans, −1 de plus par niveau de succès`);
   if (!res) return;
   { const k = cleTour(); if (k) try { await vd.setFlag(MOD, "freinTour", k); } catch (e) {} }
-  const crans = { simple: 2, superieur: 3, spectaculaire: 4 }[res] ?? 2, fin = ALLURES[Math.max(0, i - crans)];
+  const crans = { simple: 2, superieur: 3, spectaculaire: 4 }[res] ?? 2, fin = listeAllures(vd)[Math.max(0, i - crans)];
   if (res === "echec") {
     ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>💥 <b>${vd.name}</b> freine trop fort et dérape !</p>` });
     await majAllureGratuite(vd, derape, "freinage raté, il ne perd qu'un cran");
@@ -6702,15 +6716,15 @@ Hooks.once("ready", () => {
 });
 /* Menu du pion du véhicule (conducteur ou MJ) : rangée d'allures au-dessus du jeton, on clique celle voulue */
 async function choisirAllure(vd, voulu) {
-  const a = allureDe(vd), i = ALLURES.indexOf(a), j = ALLURES.indexOf(voulu);
+  const a = allureDe(vd), i = listeAllures(vd).indexOf(a), j = listeAllures(vd).indexOf(voulu);
   if (i === j) return;
   if (game.user.isGM) return majAllure(vd, voulu, "le MJ règle l'allure");
-  if (!allureAccessible(vd, voulu)) return ui.notifications.warn(j > i ? `Au plus 2 crans en accélérant (pied au plancher) : jusqu'à ${NOM_ALLURE[ALLURES[Math.min(ALLURES.length - 1, i + 2)]]}.` : `Un seul cran en ralentissant (${NOM_ALLURE[a]} → ${NOM_ALLURE[ALLURES[i - 1]]}) ; pour plus, freinage d'urgence ✋.`);
+  if (!allureAccessible(vd, voulu)) return ui.notifications.warn(j > i ? `Au plus 2 crans en accélérant (pied au plancher) : jusqu'à ${nomAllure(vd, listeAllures(vd)[Math.min(listeAllures(vd).length - 1, i + 2)])}.` : `Un seul cran en ralentissant (${nomAllure(vd, a)} → ${nomAllure(vd, listeAllures(vd)[i - 1])}) ; pour plus, freinage d'urgence ✋.`);
   return changerAllure(vd, j - i);
 }
 Hooks.on("renderTokenHUD", (hud, html) => {
   try {
-    const td = hud.object?.document; if (!td?.isOwner || !estVehicule(td) || estMonture(td)) return;
+    const td = hud.object?.document; if (!td?.isOwner || !estConduit(td)) return;
     const el = html instanceof HTMLElement ? html : html?.[0]; const mil = el?.querySelector(".col.middle"); if (!mil) return;
     mil.querySelectorAll(".te-hud-haut").forEach(x => x.remove());
     const ligneV = document.createElement("div"); ligneV.className = "te-hud-ligne te-hud-haut"; mil.prepend(ligneV);
@@ -6724,22 +6738,24 @@ Hooks.on("renderTokenHUD", (hud, html) => {
       ligne.append(x);
     };
     const ICO = { arret: "fa-stop", pas: "fa-person-walking", lente: "fa-gauge-simple", croisiere: "fa-gauge", rapide: "fa-gauge-simple-high", max: "fa-gauge-high" };
-    const iA = ALLURES.indexOf(a), deja = dejaChangeCeTour(td);
-    for (const k of ALLURES) {
-      const d = ALLURES.indexOf(k) - iA, ok = allureAccessible(td, k);
-      const note = k === a ? " (actuelle)" : deja ? "<br><small>déjà changé d'allure ce tour</small>" : d === 2 ? "<br><small>pied au plancher : +2 crans</small>" : ok ? "" : d < -1 ? "<br><small>trop bas : freinage d'urgence ✋</small>" : "<br><small>trop loin pour ce tour</small>";
-      b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${note}${!ok && k !== a && game.user.isGM ? "<br><small>(MJ : réglage libre)</small>" : ""}`, () => choisirAllure(td, k), k === a ? "active" : ok ? "te-possible" : "te-inactif");
+    const iA = listeAllures(td).indexOf(a), deja = dejaChangeCeTour(td);
+    const bete = estBete(td);
+    if (bete) Object.assign(ICO, { pas: "fa-shoe-prints", croisiere: "fa-horse", rapide: "fa-horse-head" });
+    for (const k of listeAllures(td)) {
+      const d = listeAllures(td).indexOf(k) - iA, ok = allureAccessible(td, k);
+      const note = k === a ? " (actuelle)" : deja ? "<br><small>déjà changé d'allure ce tour</small>" : d === 2 ? (bete ? "<br><small>éperonner : +2 allures</small>" : "<br><small>pied au plancher : +2 crans</small>") : ok ? "" : d < -1 ? (bete ? "<br><small>trop bas : arrêt brusque ✋</small>" : "<br><small>trop bas : freinage d'urgence ✋</small>") : "<br><small>trop loin pour ce tour</small>";
+      b(ICO[k], `Allure : <b>${nomAllure(td, k)}</b>${note}${!ok && k !== a && game.user.isGM ? "<br><small>(MJ : réglage libre)</small>" : ""}`, () => choisirAllure(td, k), k === a ? "active" : ok ? "te-possible" : "te-inactif");
     }
     ligne = ligneA;
     b("fa-rotate", "<b>Demi-tour sur place</b><br><small>au pas ou à l'arrêt ; se replace à 2 cases au plus</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demiTour(td), 50); return "fermer"; }, ["pas", "arret"].includes(a) ? "" : "te-inactif");
     b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] || a === "pas" ? "te-plan" : "te-inactif");
     { const dejaF = freinDejaCeRound(td);
-      b("fa-hand", `<b>Freinage d'urgence</b> (action gratuite, une fois par round)<br><small>−2 crans, −1 de plus par niveau de succès (Supérieur −3, Spectaculaire −4) ; raté : −1 cran et dérapage<br>ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>${dejaF ? "<br><b>Déjà utilisé ce round</b>" : !ND_FREIN[a] ? "<br><small>au pas ou à l'arrêt : inutile</small>" : ""}`, () => freinageUrgence(td), ND_FREIN[a] && !dejaF ? "te-frein" : "te-inactif"); }
+      b("fa-hand", `<b>${bete ? "Arrêt brusque" : "Freinage d'urgence"}</b> (action gratuite, une fois par round${bete ? ", test d'Équitation" : ""})<br><small>−2 crans, −1 de plus par niveau de succès (Supérieur −3, Spectaculaire −4) ; raté : −1 cran et dérapage<br>ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>${dejaF ? "<br><b>Déjà utilisé ce round</b>" : !ND_FREIN[a] ? "<br><small>au pas ou à l'arrêt : inutile</small>" : ""}`, () => freinageUrgence(td), ND_FREIN[a] && !dejaF ? "te-frein" : "te-inactif"); }
   } catch (e) {}
 });
 /* Petite étiquette d'allure au-dessus du véhicule, à côté du badge « À bord » */
 function majEtiquetteAllure(tok) {
-  if (!tok || tok.destroyed || !estVehicule(tok.document) || estMonture(tok.document)) return;
+  if (!tok || tok.destroyed || !estConduit(tok.document)) return;
   const a = allureDe(tok.document);
   let E = tok._teAllure; if (E?.destroyed) E = tok._teAllure = null;
   if (a === "arret") { if (E) { E.destroy({ children: true }); tok._teAllure = null; } return; }
@@ -6748,7 +6764,7 @@ function majEtiquetteAllure(tok) {
     const g = canvas.grid.size, fs = Math.max(10, g * 0.15);
     const col = { pas: 0x5f7f5a, lente: 0x3d8b37, croisiere: 0xb59a17, rapide: 0xc9701b, max: 0xb3261e }[a];
     E = new PIXI.Container(); E.eventMode = "none"; E._a = a;
-    const tx = new PIXI.Text(NOM_ALLURE[a], { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: fs, fill: 0xffffff });
+    const tx = new PIXI.Text(nomAllure(tok.document, a), { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: fs, fill: 0xffffff });
     const pad = fs * 0.4, w = tx.width + pad * 2, h = tx.height + pad * 0.6;
     const fond = new PIXI.Graphics();
     if (V8()) fond.roundRect(-w / 2, -h / 2, w, h, h / 2).fill({ color: col, alpha: 0.92 });
@@ -6773,11 +6789,11 @@ const GAB_PORTEE = { lente: 1, croisiere: 1, rapide: 1, max: 1 };            // 
 /* Au pas : éventail vert devant ET derrière (marche arrière), pas de pas de côté ; 6 cases (4 pour un gros véhicule) */
 const pasCases = (td) => classeVehicule(td).k === "gros" ? 4 : 6;
 /* Marche arrière : moitié de la distance « au pas » pour les deux-roues (pas de vraie marche arrière) et les montures */
-const reculMax = (td) => (estMonture(td) || ["deuxRoues", "velo"].includes(classeVehicule(td).k)) ? Math.floor(pasCases(td) / 2) : pasCases(td);
+const reculMax = (td) => (estBete(td) || ["deuxRoues", "velo"].includes(classeVehicule(td).k)) ? Math.floor(pasCases(td) / 2) : pasCases(td);
 function marcheArriere(td, voulu, actuel, longueur = 0) {
   const arriere = Math.abs((((voulu - actuel) % 360) + 540) % 360 - 180) >= 135;
   if (!arriere) return false;
-  if (estMonture(td)) return longueur <= reculMax(td) + 0.5;     // une bête recule de quelques pas ; plus loin, elle se retourne
+  if (estBete(td)) return longueur <= reculMax(td) + 0.5;     // une bête recule de quelques pas ; plus loin, elle se retourne
   return estVehicule(td) && allureDe(td) === "pas";
 }
 /* Demi-tour sur place (au pas ou à l'arrêt) : le véhicule se retourne et peut se replacer à 2 cases au plus */
@@ -6797,13 +6813,14 @@ function porteeDe(td, a = allureDe(td)) {
   if (!GAB_PORTEE[a]) return 0;
   let cap = 80, taux = 0.5;
   try { cap = game.settings.get(MOD, "gabaritCases"); taux = game.settings.get(MOD, "gabaritTaux"); } catch (e) {}
-  const kmh = Number(td.actor?.system?.topSpeed?.kph) || 100;
-  return Math.min(cap, Math.max(GAB_PLANCHER[a], Math.round(kmhAllure(kmh, a) * taux)));
+  const kmh = kmhDe(td);
+  const kmhA = estBete(td) ? Math.round(kmh * ({ croisiere: 0.45, rapide: 1 }[a] ?? 1)) : kmhAllure(kmh, a);   // galop = pleine vitesse
+  return Math.min(cap, Math.max(GAB_PLANCHER[a], Math.round(kmhA * taux)));
 }
 /* Distance minimum = la case juste au-delà de la portée de la vitesse inférieure (Lente : au-delà du « pas ») */
 const minDe = (td, a = allureDe(td)) => {
-  const i = ALLURES.indexOf(a); if (!GAB_PORTEE[a] || i < 2) return 0;
-  return Math.min(porteeDe(td, a), porteeDe(td, ALLURES[i - 1]) + 1);
+  const i = listeAllures(td).indexOf(a); if (!GAB_PORTEE[a] || i < 2) return 0;
+  return Math.min(porteeDe(td, a), porteeDe(td, listeAllures(td)[i - 1]) + 1);
 };
 const GAB_PENTE = { lente: 0.6, croisiere: 0.35, rapide: 0.2, max: 0.12 };
 /* Les zones orange et rouge sont des zones de MANŒUVRE : on ralentit pour tourner, elles sont donc plus courtes que la verte */
@@ -6812,12 +6829,21 @@ const GAB_ND = { orange: { lente: 8, croisiere: 10, rapide: 11, max: 12 }, rouge
 function classeVehicule(td) {
   const n = (() => { try { return nomsVeh(td); } catch (e) { return `${td.name} ${td.actor?.name ?? ""}`; } })();
   const o = td.getFlag?.(MOD, "orient"), lg = Math.max(o?.w0 ?? td.width, o?.h0 ?? td.height), la = Math.min(o?.w0 ?? td.width, o?.h0 ?? td.height);
+  if (estBete(td)) return { k: "bete", nom: "monture", m: 1.5, adj: -1 };
   if (/v[ée]lo|bicyclette|\bbike\b/i.test(n)) return { k: "velo", nom: "vélo", m: 2, adj: -2 };
   if (RX_OUVERT.test(n) || (la <= 1 && lg <= 2)) return { k: "deuxRoues", nom: "deux-roues", m: 1.5, adj: -1 };
   if (lg >= 4 || /camion|bus\b|autocar|char\b|tank|blind[ée]|semi|poids lourd|tracteur/i.test(n)) return { k: "gros", nom: "gros véhicule", m: 0.5, adj: 2 };
   return { k: "voiture", nom: "voiture", m: 1, adj: 0 };
 }
-const capVehicule = (td) => ((td.getFlag?.(MOD, "orient")?.angle ?? 0) + 360) % 360;
+const capVehicule = (td) => ((td.getFlag?.(MOD, "orient")?.angle ?? td.getFlag?.(MOD, "capBete") ?? 0) + 360) % 360;
+/* Monture carrée (pas d'image orientée) : son « avant » = la direction de son dernier déplacement */
+Hooks.on("moveToken", (td, movement, operation, user) => {
+  try {
+    if ((user?.id ?? user) !== game.user.id || !estBete(td) || td.getFlag(MOD, "orient")) return;
+    const o = movement?.origin, d = movement?.destination; if (!o || !d) return;
+    const cap = capDepuis(o.x, o.y, d.x, d.y); if (cap !== undefined && cap !== td.getFlag(MOD, "capBete")) td.setFlag(MOD, "capBete", cap);
+  } catch (e) {}
+});
 /* zone d'un déplacement (en cases) relatif au cap : avant = fwd, côté = lat */
 function zoneGabarit(td, fwd, lat, allure = allureDe(td)) {
   if (allure === "pas") {
@@ -6852,7 +6878,7 @@ function effacerGabarit(id) { const g = _teGab.get(id); if (g && !g.destroyed) g
 function dessinerGabarit(tok) {
   try {
     const td = tok?.document;
-    if (!td || tok.destroyed || !estVehicule(td) || estMonture(td) || !tok.controlled || !td.isOwner || !game.settings.get(MOD, "gabarit")) return effacerGabarit(td?.id);
+    if (!td || tok.destroyed || !estConduit(td) || !tok.controlled || !td.isOwner || !game.settings.get(MOD, "gabarit")) return effacerGabarit(td?.id);
     const a = allureDe(td); if (!GAB_PORTEE[a] && a !== "pas") return effacerGabarit(td.id);
     const g = canvas.grid.size, cap = capVehicule(td), { f, l } = vecteursCap(cap);
     const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
@@ -6926,7 +6952,7 @@ function remplirGabarit(cont, td, cx, cy, cap, a, alpha = 1, kmax = porteeDe(td,
     else { gr.lineStyle(6, 0xffffff, 0.95); gr.moveTo(x1, y1); gr.lineTo(x2, y2); }
     lib(`Distance minimum : ${minDe(td, a)} cases (s'arrêter avant = freinage d'urgence)`, m + 0.6, 0xffffff);
   }
-  if (kmax > 0) lib(`${NOM_ALLURE[a]} : ${porteeDe(td, a)} cases${deja ? ` (reste ${Math.round(kmax)})` : ""}`, kmax, 0xffffff);
+  if (kmax > 0) lib(`${nomAllure(td, a)} : ${porteeDe(td, a)} cases${deja ? ` (reste ${Math.round(kmax)})` : ""}`, kmax, 0xffffff);
 }
 const majGabarits = () => { for (const id of [..._teGab.keys()]) if (!canvas.tokens.get(id)?.controlled) effacerGabarit(id); for (const t of canvas.tokens.controlled) dessinerGabarit(t); };
 Hooks.once("init", () => {
@@ -6954,7 +6980,7 @@ Hooks.on("preUpdateToken", (td, changes, options) => {
    tronçon ; au premier échec, le MJ reprend la main (tout droit, dérapage, placement, arrêt). */
 function planTrajetJoueur(td, movement) {
   if (!canvas.ready || td.parent !== canvas.scene || td._tePlan) return;
-  if (!estVehicule(td) || estMonture(td) || td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
+  if (!estConduit(td) || td._teLibre || td._tePercuEnCours || _teReorient.has(td.id)) return;
   if (allureDe(td) === "pas" && !game.user.isGM) {
     const g = td.parent.grid.size, w = [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].filter(p => p && Number.isFinite(p.x))];
     if (w.length < 2 && movement.destination) w.push(movement.destination);
@@ -7077,10 +7103,10 @@ async function executerPlanSuite(td, msg) {
   const lignes = plan.troncons.map((t, i) => `<li>Tronçon ${i + 1} : ${NOMZ[t.zone] ?? t.zone}${t.test ? ` — ND ${t.nd}${malus ? ` → <b>ND ${t.nd + malus}</b> avec les Actions multiples` : ""}` : ""}</li>`).join("");
   const choix = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : trajet planifié`, icon: "fa-solid fa-route" }, position: { width: 520 },
-    content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${NOM_ALLURE[a]}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
+    content: `<p><b>${msg.userName}</b> a planifié le trajet de <b>${td.name}</b> (allure ${nomAllure(td, a)}, ${classeVehicule(td).nom}, Maniabilité ${Number(td.actor?.system?.maneuver) || 0}) :</p><ul>${lignes}</ul>
       ${n ? `<p><b>${n} manœuvre(s)</b> : un seul jet de pilotage${n > 1 ? ` en <b>Actions multiples : ${n}</b> (−${malus}). Le joueur est prévenu de régler « Actions multiples » sur ${n} dans son jet ; s'il l'oublie, le malus est ajouté aux ND` : ""}, comparé à chaque ND dans l'ordre.</p>` : ""}
       ${plan.loin ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : plus long que la portée de l'allure (${porteeDe(td, a)}).</p>` : ""}
-      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${minDe(td, a)} cases en ${NOM_ALLURE[a]}). Pour s'arrêter là : <b>freinage d'urgence</b> (action gratuite, test ND ${ND_FREIN[a]}, −2 crans). Sinon il prolonge tout droit.</p>` : ""}
+      ${plan.court ? `<p>⚠️ Trajet de ${Math.round(plan.long)} cases : <b>moins que la distance minimum</b> (${minDe(td, a)} cases en ${nomAllure(td, a)}). Pour s'arrêter là : <b>freinage d'urgence</b> (action gratuite, test ND ${ND_FREIN[a]}, −2 crans). Sinon il prolonge tout droit.</p>` : ""}
       <p class="te-note">Au premier échec, tu reprends la main : tout droit, dérapage, placement libre ou arrêt.</p>`,
     buttons: [...(n ? [{ action: "jet", label: "Faire lancer le test", icon: "fa-solid fa-dice-d20", default: true }] : []),
               { action: "libre", label: n ? "Laisser passer sans test" : "Laisser rouler", icon: "fa-solid fa-check", default: !n },
@@ -7111,7 +7137,7 @@ async function distanceMinimum(td, plan, a) {
   let c = "prolonger";
   if (ND_FREIN[a]) c = await foundry.applications.api.DialogV2.wait({
     window: { title: `${td.name} : distance minimum`, icon: "fa-solid fa-hand" },
-    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${minDe(td, a)} minimum (${NOM_ALLURE[a]}).</p>`,
+    content: `<p>${td.name} n'a parcouru que ${Math.round(plan.long)} case(s) sur ${minDe(td, a)} minimum (${nomAllure(td, a)}).</p>`,
     buttons: [{ action: "frein", label: `Freinage d'urgence (gratuit, ND ${ND_FREIN[a]})`, icon: "fa-solid fa-hand", default: true },
               { action: "prolonger", label: `Prolonger tout droit (${minDe(td, a)} cases)`, icon: "fa-solid fa-arrow-up" },
               { action: "rien", label: "Laisser là", icon: "fa-solid fa-check" }],
@@ -7121,7 +7147,7 @@ async function distanceMinimum(td, plan, a) {
   if (c !== "prolonger") return;
   const g = td.parent.grid.size, { f } = vecteursCap(plan.capFin), reste = minDe(td, a) - plan.long;
   const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
-  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<p>🚗 <b>${td.name}</b> est lancé : il parcourt au moins ${minDe(td, a)} cases (${NOM_ALLURE[a]}).</p>` });
+  await ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: td }), content: `<p>🚗 <b>${td.name}</b> est lancé : il parcourt au moins ${minDe(td, a)} cases (${nomAllure(td, a)}).</p>` });
   return rouler(td, { x: cx + f.x * reste * g, y: cy + f.y * reste * g });
 }
 async function reprendreMain(td, t) {
@@ -7182,7 +7208,7 @@ function demarrerPlanif(td) {
     const essai = jugerTrajet(P.td, [...P.pts, q], P.cap0, P.a);
     if (["hors"].includes(essai.troncons.at(-1)?.zone)) return ui.notifications.warn("Hors gabarit : le véhicule ne peut pas tourner aussi serré à cette vitesse.");
     if (P.a === "pas" && essai.recul > reculMax(P.td) + 0.5) return ui.notifications.warn(`Marche arrière limitée à ${reculMax(P.td)} cases.`);
-    if (essai.long > porteeDe(P.td, P.a) + 0.5) return ui.notifications.warn(`Portée atteinte : ${porteeDe(P.td, P.a)} cases en ${NOM_ALLURE[P.a]} (il reste ${Math.max(0, Math.round(porteeDe(P.td, P.a) - jugerTrajet(P.td, P.pts, P.cap0, P.a).long))}).`);
+    if (essai.long > porteeDe(P.td, P.a) + 0.5) return ui.notifications.warn(`Portée atteinte : ${porteeDe(P.td, P.a)} cases en ${nomAllure(P.td, P.a)} (il reste ${Math.max(0, Math.round(porteeDe(P.td, P.a) - jugerTrajet(P.td, P.pts, P.cap0, P.a).long))}).`);
     P.pts.push(q); dessinerPlanif();
   };
   P.onCtx = (ev) => { if (ev.target === canvas.app?.view) { ev.preventDefault(); ev.stopPropagation(); } };
@@ -7253,7 +7279,7 @@ function dessinerPlanif() {
   }
   const NOMZ = { vert: "🟢", orange: "🟠", rouge: "🔴", hors: "⛔" };
   const liste = plan.troncons.map((t, i) => `${NOMZ[t.zone] ?? "·"}${t.test ? ` ND ${t.nd}` : ""}`).join(" → ") || "—";
-  P.panel.innerHTML = `<b><i class="fa-solid fa-route"></i> Trajet de ${td.name}</b> (${NOM_ALLURE[a]}, ${Math.round(plan.long)}/${porteeDe(td, a)} cases${minDe(td, a) ? `, minimum ${minDe(td, a)}` : ""})<br>
+  P.panel.innerHTML = `<b><i class="fa-solid fa-route"></i> Trajet de ${td.name}</b> (${nomAllure(td, a)}, ${Math.round(plan.long)}/${porteeDe(td, a)} cases${minDe(td, a) ? `, minimum ${minDe(td, a)}` : ""})<br>
     ${liste}<br>
     ${n ? `<b>${n} manœuvre(s)</b> : un seul jet${n > 1 ? `, <b>Actions multiples : ${n}</b> (à régler dans le jet, −${malus})` : ""}.` : "Aucune manœuvre à risque."}
     ${plan.court && P.pts.length > 1 ? `<br>⚠️ Moins que le minimum : freinage d'urgence ou il prolonge.` : ""}${plan.loin ? `<br>⚠️ Plus long que la portée de l'allure.` : ""}
