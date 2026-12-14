@@ -75,8 +75,13 @@ Hooks.on("renderJournalEntryPageSheet", (app, el) => { try { setTimeout(() => li
    un onglet de journal, qui reste noir (« Create New Entry / Vu récemment »). Écoute posée sur la fenêtre,
    en phase de capture : elle passe avant celle de Monk's. Le glisser sur la carte n'est pas touché. */
 window.addEventListener("click", async (ev) => {
-  const a = ev.target?.closest?.(".te-lien-acteur a.content-link"); if (!a || ev.button !== 0) return;
+  const a = ev.target?.closest?.(".te-lien-acteur a.content-link, .te-bandeau-scene a.content-link"); if (!a || ev.button !== 0) return;
   ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
-  try { const d = await fromUuid(a.dataset.uuid); if (d?.sheet) d.sheet.render({ force: true }); else ui.notifications.warn("Fiche introuvable."); }
+  try {
+    const d = await fromUuid(a.dataset.uuid);
+    // carte : clic = l'afficher pour moi (sans la montrer aux joueurs) ; Maj+clic = l'activer pour tout le monde
+    if (d?.documentName === "Scene") { if (ev.shiftKey && game.user.isGM) { await d.activate(); ui.notifications.info(`Carte « ${d.name} » activée pour tous.`); } else await d.view(); return; }
+    if (d?.sheet) d.sheet.render({ force: true }); else ui.notifications.warn("Fiche introuvable.");
+  }
   catch (e) { console.warn("Torg-MJ | ouverture fiche", e); }
 }, true);

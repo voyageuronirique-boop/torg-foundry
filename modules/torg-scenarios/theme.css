@@ -158,3 +158,9 @@ body.te-theme-journal .monks-enhanced-journal :is(.journal-entry-page, .journal-
   text-shadow: 0 1px 2px #000, 0 0 4px #000 !important; background-color: transparent !important; border-color: transparent !important;
 }
 body.te-theme-journal :is(.journal-page-header, header.journal-page-header) h1 { color: #1c2236 !important; -webkit-text-fill-color: #1c2236 !important; }
+/* Bandeau en tête de page de scénario : carte, livre, menaces, PJ */
+.te-bandeau-scene { background: #1c2236; color: #ffe9a6 !important; -webkit-text-fill-color: #ffe9a6; border-left: 4px solid #c9a24a; border-radius: 6px; padding: 6px 10px; margin: 0 0 8px; line-height: 1.7; font-size: 13px; }
+body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene, body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene * { color: #ffe9a6 !important; -webkit-text-fill-color: #ffe9a6 !important; }
+.te-bandeau-scene a.content-link, .te-bandeau-scene a.torg-livre { background: rgba(255,233,166,.12) !important; border: 1px solid rgba(255,233,166,.4) !important; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
+.te-illus img { cursor: zoom-in; }
+body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene { background: #1c2236 !important; text-shadow: none !important; }

@@ -2,9 +2,42 @@
 // Un journal par scénario, une page par grande partie (titres <h2>). Seul le MJ les voit.
 const MOD = "torg-scenarios";
 const SCENARIOS = [
-  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.html", version: 2, module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
-    nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios" }
+  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 3, module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
+    nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios",
+    // version 3 : journal unique et complet → les anciennes versions sont rangées (pas supprimées)
+    archiver: ["Jour Un – Empire du Nil : aventure (MJ)", "0 – Notes du MJ", "1 – Les sables de Gizeh", "2 – Dans l'ombre de Khéphren", "3 – Fuir Gizeh", "4 – Menaces et véhicules"],
+    dossierArchives: "Archives – Jour Un" },
+  { cle: "jour-un-nil-joueurs", fichier: "scenarios/jour-un-nil-joueurs.json", version: 1, joueurs: true,
+    nom: "Jour Un – Ton accroche (joueurs)", dossier: "Scénarios" }
 ];
+
+// Fichier .json : { pages: [{ name, level (1 = chapitre, 2 = page dessous), html, pj? }] }
+function pagesJSON(d) {
+  return (d.pages ?? []).map((p, i) => ({ name: p.name, type: "text", sort: (i + 1) * 100000,
+    title: { show: true, level: p.level ?? 1 }, text: { content: p.html, format: 1 }, flags: p.pj ? { [MOD]: { pj: p.pj } } : {} }));
+}
+// Journal des joueurs : chaque page « Ton accroche – X » n'est visible que par le(s) joueur(s) du pré-tiré X, s'il est attribué
+function droitsPages(donnees) {
+  const N = CONST.DOCUMENT_OWNERSHIP_LEVELS;
+  for (const p of donnees) {
+    const pj = p.flags?.[MOD]?.pj; if (!pj) continue;
+    const cle = pj.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/^le /, "");
+    const alias = { lion: "kamil" }[cle] ?? cle;
+    const a = game.actors.find(x => x.type === "stormknight" && x.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(alias));
+    const joueurs = a ? game.users.filter(u => !u.isGM && a.testUserPermission(u, "OWNER")) : [];
+    if (joueurs.length) p.ownership = { default: N.NONE, ...Object.fromEntries(joueurs.map(u => [u.id, N.OBSERVER])) };
+  }
+  return donnees;
+}
+async function archiver(s) {
+  if (!s.archiver?.length) return;
+  let f = game.folders.find(x => x.type === "JournalEntry" && x.name === s.dossierArchives);
+  const cibles = game.journal.filter(j => s.archiver.includes(j.name));
+  if (!cibles.length) return;
+  f ??= await Folder.create({ name: s.dossierArchives, type: "JournalEntry", color: "#555555", sorting: "a" });
+  for (const j of cibles) await j.update({ name: `${j.name} (archivé)`, folder: f.id });
+  ui.notifications.info(`${cibles.length} ancien(s) journal(aux) rangé(s) dans « ${s.dossierArchives} » (rien n'est supprimé).`);
+}
 
 function pages(html) {
   const morceaux = html.split(/(?=<h2[\s>])/i).map(s => s.trim()).filter(Boolean);
@@ -23,11 +56,12 @@ async function dossier(nom) {
 
 async function installer(s) {
   let html;
-  for (const c of [`torg-donnees/${s.fichier}`, `modules/${MOD}/${s.fichier}`]) { try { const r = await fetch(c); if (r.ok) { html = await r.text(); break; } } catch (e) {} }
+  for (const c of [`torg-donnees/${s.fichier}`, `modules/${MOD}/${s.fichier}`]) { try { const r = await fetch(c, { cache: "no-store" }); if (r.ok) { html = await r.text(); break; } } catch (e) {} }
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
   if (existant && (existant.getFlag(MOD, "version") ?? 0) >= s.version) return;
-  const donnees = pages(html);
+  let donnees = s.fichier.endsWith(".json") ? pagesJSON(JSON.parse(html)) : pages(html);
+  if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
     // Nouvelle version : on remplace les pages, le journal (et ses liens) reste le même
     await existant.deleteEmbeddedDocuments("JournalEntryPage", existant.pages.map(p => p.id));
@@ -37,7 +71,7 @@ async function installer(s) {
   } else {
     const f = await dossier(s.dossier);
     await JournalEntry.create({ name: s.nom, folder: f.id, pages: donnees,
-      ownership: { default: CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE },
+      ownership: { default: s.joueurs ? CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER : CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE },
       flags: { [MOD]: { cle: s.cle, version: s.version } } });
     ui.notifications.info(`${s.nom} : journal créé dans le dossier « ${s.dossier} ».`);
   }
@@ -47,7 +81,7 @@ Hooks.once("ready", async () => {
   if (!game.user.isGM) return;
   const gms = game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id));
   if (gms[0]?.id !== game.user.id) return;
-  for (const s of SCENARIOS) { try { await installer(s); } catch (e) { console.error(`${MOD} | ${s.nom}`, e); } }
+  for (const s of SCENARIOS) { try { await installer(s); if (game.journal.find(j => j.getFlag(MOD, "cle") === s.cle && (j.getFlag(MOD, "version") ?? 0) >= s.version)) await archiver(s); } catch (e) { console.error(`${MOD} | ${s.nom}`, e); } }
 });
 
 // Réglages : thème des journaux, épingles depuis le texte
