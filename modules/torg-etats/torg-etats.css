@@ -473,3 +473,6 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 #te-table-dommages .te-tb-pied { padding: 2px 8px 5px; font-size: 11px; }
 #te-table-dommages .te-tb-pied input { height: 20px; background: #fff; color: #2a2015; }
 #te-table-dommages .te-tb-jet { font-weight: bold; color: #b0322a; }
+/* allures accessibles ce tour : entourées ; les autres grisées (classe te-inactif) */
+#token-hud .te-allure.te-possible { outline: 2px solid #7fd36b; outline-offset: -2px; border-radius: 6px; }
+#token-hud .te-allure.te-frein { outline: 2px solid #ff6b5a; outline-offset: -2px; border-radius: 6px; }

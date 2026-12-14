@@ -6662,7 +6662,7 @@ async function changerAllure(vd, sens) {
   const i = ALLURES.indexOf(allureDe(vd)), j = i + sens;
   if (j < 0 || j >= ALLURES.length) return;
   if (sens > 0 && i === 0 && !game.user.isGM && !serrureDe(vd).demarre) return ui.notifications.warn(`${vd.name} : le moteur est éteint.`);
-  await majAllure(vd, ALLURES[j], sens > 0 ? (i === 0 ? "démarre" : "accélère") : (j === 0 ? "s'arrête" : "ralentit"));
+  await majAllure(vd, ALLURES[j], sens === 2 ? "pied au plancher (+2 crans)" : sens > 0 ? (i === 0 ? "démarre" : "accélère") : (j === 0 ? "s'arrête" : "ralentit"));
 }
 /* Freinage d'urgence : action GRATUITE (un jet, sans Actions multiples ni limite d'un changement par tour).
    Réussi : −2 crans de vitesse. Raté : −1 cran seulement et dérapage (test de Collision). ND selon la vitesse. */
@@ -6671,18 +6671,28 @@ async function majAllureGratuite(vd, a, texte) {
   await vd.update({ [`flags.${MOD}.allure`]: a });       // n'use pas le changement de vitesse du tour
   ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>🚦 <b>${vd.name}</b> : ${texte} → <b>${NOM_ALLURE[a]}</b>.</p>` });
 }
+/* Allures qu'on peut choisir ce tour : ±1 cran, ou +2 en accélérant (pied au plancher) ; une fois par tour */
+function allureAccessible(vd, k) {
+  const i = ALLURES.indexOf(allureDe(vd)), j = ALLURES.indexOf(k);
+  if (i === j || dejaChangeCeTour(vd)) return false;
+  return j - i === -1 || j - i === 1 || j - i === 2;
+}
+const freinDejaCeRound = (vd) => { const k = cleTour(); return !!k && vd.getFlag(MOD, "freinTour") === k; };
 async function freinageUrgence(vd) {
   const a = allureDe(vd);
   if (!ND_FREIN[a]) return ui.notifications.info(a === "pas" ? "Au pas, on s'arrête sans freinage d'urgence." : `${vd.name} est déjà à l'arrêt.`);
+  if (freinDejaCeRound(vd)) return ui.notifications.warn(`${vd.name} a déjà freiné en urgence ce round-ci (une fois par round).`);
   if (!game.user.isGM) { game.socket.emit(CANAL, { type: "freinage", vid: vd.uuid, userId: game.user.id }); return ui.notifications.info("Freinage d'urgence (action gratuite) : le MJ lance la suite."); }
   const i = ALLURES.indexOf(a), apres = ALLURES[Math.max(0, i - 2)], derape = ALLURES[Math.max(0, i - 1)];
-  const res = await resultatViaJet(vd, "freine en urgence (action gratuite)", "simple", ND_FREIN[a], `${NOM_ALLURE[a]} → ${NOM_ALLURE[apres]}`);
+  const res = await resultatViaJet(vd, "freine en urgence (action gratuite)", "simple", ND_FREIN[a], `${NOM_ALLURE[a]} : −2 crans, −1 de plus par niveau de succès`);
   if (!res) return;
+  { const k = cleTour(); if (k) try { await vd.setFlag(MOD, "freinTour", k); } catch (e) {} }
+  const crans = { simple: 2, superieur: 3, spectaculaire: 4 }[res] ?? 2, fin = ALLURES[Math.max(0, i - crans)];
   if (res === "echec") {
     ChatMessage.create({ speaker: ChatMessage.getSpeaker({ token: vd }), content: `<p>💥 <b>${vd.name}</b> freine trop fort et dérape !</p>` });
     await majAllureGratuite(vd, derape, "freinage raté, il ne perd qu'un cran");
     if (vd.object) await testCollision(vd.object, "un dérapage");
-  } else await majAllureGratuite(vd, apres, "freinage d'urgence réussi (−2 crans)");
+  } else await majAllureGratuite(vd, fin, `freinage d'urgence réussi (−${Math.min(crans, i)} cran${Math.min(crans, i) > 1 ? "s" : ""})`);
 }
 Hooks.once("ready", () => {
   game.socket.on(CANAL, async (msg) => {
@@ -6695,7 +6705,7 @@ async function choisirAllure(vd, voulu) {
   const a = allureDe(vd), i = ALLURES.indexOf(a), j = ALLURES.indexOf(voulu);
   if (i === j) return;
   if (game.user.isGM) return majAllure(vd, voulu, "le MJ règle l'allure");
-  if (Math.abs(j - i) > 1) return ui.notifications.warn(`Un seul cran à la fois (${NOM_ALLURE[a]} → ${NOM_ALLURE[ALLURES[i + Math.sign(j - i)]]}).`);
+  if (!allureAccessible(vd, voulu)) return ui.notifications.warn(j > i ? `Au plus 2 crans en accélérant (pied au plancher) : jusqu'à ${NOM_ALLURE[ALLURES[Math.min(ALLURES.length - 1, i + 2)]]}.` : `Un seul cran en ralentissant (${NOM_ALLURE[a]} → ${NOM_ALLURE[ALLURES[i - 1]]}) ; pour plus, freinage d'urgence ✋.`);
   return changerAllure(vd, j - i);
 }
 Hooks.on("renderTokenHUD", (hud, html) => {
@@ -6714,11 +6724,17 @@ Hooks.on("renderTokenHUD", (hud, html) => {
       ligne.append(x);
     };
     const ICO = { arret: "fa-stop", pas: "fa-person-walking", lente: "fa-gauge-simple", croisiere: "fa-gauge", rapide: "fa-gauge-simple-high", max: "fa-gauge-high" };
-    for (const k of ALLURES) b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${k === a ? " (actuelle)" : ""}`, () => choisirAllure(td, k), k === a ? "active" : "");
+    const iA = ALLURES.indexOf(a), deja = dejaChangeCeTour(td);
+    for (const k of ALLURES) {
+      const d = ALLURES.indexOf(k) - iA, ok = allureAccessible(td, k);
+      const note = k === a ? " (actuelle)" : deja ? "<br><small>déjà changé d'allure ce tour</small>" : d === 2 ? "<br><small>pied au plancher : +2 crans</small>" : ok ? "" : d < -1 ? "<br><small>trop bas : freinage d'urgence ✋</small>" : "<br><small>trop loin pour ce tour</small>";
+      b(ICO[k], `Allure : <b>${NOM_ALLURE[k]}</b>${note}${!ok && k !== a && game.user.isGM ? "<br><small>(MJ : réglage libre)</small>" : ""}`, () => choisirAllure(td, k), k === a ? "active" : ok ? "te-possible" : "te-inactif");
+    }
     ligne = ligneA;
     b("fa-rotate", "<b>Demi-tour sur place</b><br><small>au pas ou à l'arrêt ; se replace à 2 cases au plus</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demiTour(td), 50); return "fermer"; }, ["pas", "arret"].includes(a) ? "" : "te-inactif");
     b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] || a === "pas" ? "te-plan" : "te-inactif");
-    b("fa-hand", "Freinage d'urgence (action gratuite)<br><small>−2 crans ; ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>", () => freinageUrgence(td), ND_FREIN[a] ? "te-frein" : "te-inactif");
+    { const dejaF = freinDejaCeRound(td);
+      b("fa-hand", `<b>Freinage d'urgence</b> (action gratuite, une fois par round)<br><small>−2 crans, −1 de plus par niveau de succès (Supérieur −3, Spectaculaire −4) ; raté : −1 cran et dérapage<br>ND 8 Lente, 10 Croisière, 12 Rapide, 14 Maximale</small>${dejaF ? "<br><b>Déjà utilisé ce round</b>" : !ND_FREIN[a] ? "<br><small>au pas ou à l'arrêt : inutile</small>" : ""}`, () => freinageUrgence(td), ND_FREIN[a] && !dejaF ? "te-frein" : "te-inactif"); }
   } catch (e) {}
 });
 /* Petite étiquette d'allure au-dessus du véhicule, à côté du badge « À bord » */
