@@ -2199,6 +2199,24 @@ const DEPOT = "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foun
 const MODULES_DEPOT = ["torg-etats", "torg-menaces", "torg-scenarios", "torg-scene-bulle", "rappel-sauvegarde", "interaction-choix", "torg-cascade", "torg-glisser-attaque"];
 const MODULES_LOCAUX = ["torg-ecrans-mj", "torg-livres", "torg-jour-un"];
 const avertissements = [];
+/* Erreurs venant de nos modules depuis le chargement du monde (console rouge, erreurs non attrapées, erreurs de hook) */
+const erreursModules = [];
+const RE_NOS_MODULES = /modules\/(torg-[\w-]+|rappel-sauvegarde|interaction-choix)\//;
+function noterErreur(source, err) {
+  try {
+    const pile = String(err?.stack ?? ""), texte = String(err?.message ?? err ?? "");
+    const m = (pile + " " + texte).match(RE_NOS_MODULES) ?? texte.match(/^(torg-[\w-]+) \|/);
+    if (!m) return;
+    const ligne = `${m[1]} : ${texte.split("\n")[0].slice(0, 160)}`;
+    if (!erreursModules.includes(ligne) && erreursModules.length < 30) erreursModules.push(ligne);
+  } catch (e) {}
+}
+try {
+  const ce = console.error.bind(console);
+  console.error = (...args) => { try { const e = args.find(a => a instanceof Error) ?? args.map(String).join(" "); noterErreur("console", e); } catch (x) {} return ce(...args); };
+  window.addEventListener("error", (ev) => noterErreur("page", ev.error ?? ev.message));
+  window.addEventListener("unhandledrejection", (ev) => noterErreur("promesse", ev.reason));
+} catch (e) {}
 Hooks.once("init", () => {
   // Capte les avertissements « fonction obsolète » qui viennent de nos modules
   try {
@@ -2261,12 +2279,95 @@ async function diagnostic() {
   // Avertissements de fonctions obsolètes
   if (avertissements.length) ko(`${avertissements.length} avertissement(s) de fonction obsolète dans nos modules`, [...new Set(avertissements)].slice(0, 8).join(" | "));
   else ok("Aucun avertissement de fonction obsolète venant de nos modules", "depuis le chargement du monde");
+  await controlesStabilite(ok, at, ko);
   return L;
 }
-async function afficherDiagnostic() {
-  if (!game.user.isGM) return ui.notifications.warn("Diagnostic réservé au MJ.");
-  ui.notifications.info("Diagnostic en cours…");
-  const L = await diagnostic();
+
+/* ===== Contrôle de stabilité : ce qu'on attend de chaque module (voir doc « Controle-stabilite » du projet) =====
+   Lecture seule, sauf deux fenêtres de test ouvertes puis refermées (cascade). */
+async function controlesStabilite(ok, at, ko) {
+  const actifM = (id) => !!game.modules.get(id)?.active;
+  // Erreurs rouges de nos modules
+  if (erreursModules.length) ko(`${erreursModules.length} erreur(s) rouge(s) venant de nos modules`, erreursModules.slice(0, 8).join(" | "));
+  else ok("Aucune erreur rouge venant de nos modules", "depuis le chargement du monde");
+  // Modules maison désactivés / en double
+  const off = MODULES_DEPOT.filter(id => game.modules.get(id) && !actifM(id));
+  if (off.length) at(`Module(s) maison désactivé(s) : ${off.join(", ")}`, "voulu ? sinon : Gérer les modules");
+  if (actifM("torg-jour-un") && actifM("torg-jour-un-etoffe")) ko("Jour Un : version de base ET version étoffée actives", "doublons de journaux, scènes et épingles : n'en garder qu'une");
+  // Dépendances
+  if (!actifM("Rideable")) at("Rideable désactivé", "montures, passagers et attelages ne marcheront pas");
+  // torg-etats : outils attendus
+  const attendus = { "Table des bonus": globalThis.TorgTableBonus?.basculer, "Table des dommages": globalThis.TorgTableDommages?.basculer, "Aide des joueurs": globalThis.TorgAideJoueurs?.ouvrir,
+    "Orientation des véhicules": globalThis.TorgOrienter, "Trajet planifié": globalThis.TorgPlanifierTrajet, "Carte de menace": globalThis.TorgCarteMenace };
+  const manq = Object.entries(attendus).filter(([, f]) => typeof f !== "function").map(([k]) => k);
+  manq.length ? ko("torg-etats : outil(s) absent(s)", manq.join(", ")) : ok("torg-etats : outils présents", Object.keys(attendus).join(", "));
+  const boutons = [".te-tb-barre", ".te-td-barre"].filter(sel => !document.querySelector(sel));
+  boutons.length ? at("Boutons TB / TD absents de la barre", "recharge (F5) ; sinon copier le rapport") : ok("Boutons TB et TD présents");
+  const touches = ["tableDommages", "trouverMonJeton", "journalCombat"].filter(k => !game.keybindings.actions.has(`${MOD}.${k}`));
+  touches.length ? at("Raccourci(s) clavier manquant(s)", touches.join(", ")) : ok("Raccourcis clavier Torg enregistrés");
+  for (const k of ["percuVitesse", "gabaritCases", "fenetres"]) { try { game.settings.get(MOD, k); } catch (e) { ko(`Réglage torg-etats « ${k} » absent`); } }
+  // torg-menaces : compendiums
+  if (actifM("torg-menaces")) for (const [c, nom] of [["world.torg-menaces-fr", "Menaces"], ["world.torg-vehicules-fr", "Véhicules"]]) {
+    const p = game.packs.get(c); if (!p) { at(`Compendium « ${nom} » introuvable`, c); continue; }
+    try { const n = (await p.getIndex()).size; n ? ok(`Compendium ${nom} : ${n} fiches`) : ko(`Compendium ${nom} vide`); } catch (e) { ko(`Compendium ${nom} illisible`, String(e.message ?? e)); }
+  }
+  // torg-scenarios
+  if (actifM("torg-scenarios")) {
+    const reg = ["liensActeurs", "epingles", "themeJournal"].filter(k => { try { game.settings.get("torg-scenarios", k); return false; } catch (e) { return true; } });
+    reg.length ? ko("torg-scenarios : réglage(s) absent(s)", reg.join(", ")) : ok("torg-scenarios : liens, épingles et thème chargés");
+    const j = game.journal.find(x => x.getFlag("torg-scenarios", "cle") === "jour-un-nil");
+    j ? ok("Journal « Jour Un – Nil » présent", `${j.pages.size} pages`) : at("Journal « Jour Un – Nil » absent", "dossier torg-donnees/scenarios manquant ?");
+  }
+  // Conflit connu : Monk's Enhanced Journal ouvre les liens de fiches dans un onglet vide
+  if (actifM("monks-enhanced-journal")) {
+    let dehors = null; try { dehors = game.settings.get("monks-enhanced-journal", "open-outside"); } catch (e) {}
+    if (dehors === false) at("Monk's Enhanced Journal : « Open Links » décoché", "les liens vers une fiche ajoutés à la main s'ouvrent sur un onglet noir (les liens automatiques sont corrigés)");
+  }
+  // torg-cascade : vrai test, deux fenêtres ouvertes puis refermées
+  if (actifM("torg-cascade")) {
+    try {
+      const AV = foundry.applications.api.ApplicationV2;
+      class Essai extends AV { static DEFAULT_OPTIONS = { window: { title: "Test cascade" }, position: { width: 260, height: 120 } };
+        async _renderHTML() { const d = document.createElement("div"); d.textContent = "Test du diagnostic"; return d; } _replaceHTML(r, c) { c.replaceChildren(r); } }
+      const a = new Essai({ id: `te-essai-a-${Date.now()}` }), b = new Essai({ id: `te-essai-b-${Date.now()}` });
+      await a.render({ force: true }); await b.render({ force: true }); await new Promise(r => setTimeout(r, 150));
+      const pa = { ...a.position }, pb = { ...b.position }; await a.close({ animate: false }); await b.close({ animate: false });
+      (Math.abs(pa.left - pb.left) >= 10 || Math.abs(pa.top - pb.top) >= 10) ? ok("Fenêtres en cascade : test réussi", `2 fenêtres à ${Math.round(pa.left)} et ${Math.round(pb.left)}`)
+        : ko("Fenêtres en cascade : les fenêtres se superposent", `les deux à ${Math.round(pa.left)},${Math.round(pa.top)}`);
+    } catch (e) { at("Fenêtres en cascade : test impossible", String(e.message ?? e)); }
+  }
+  // Sauvegarde du monde
+  const sv = game.settings.get(MOD, "derniereSauvegarde");
+  const jours = sv ? Math.floor((Date.now() - sv) / 86400000) : null;
+  if (jours === null) at("Sauvegarde : date inconnue", "fais une sauvegarde (écran d'accueil → clic droit sur le monde → Take Backup) puis clique « J'ai sauvegardé »");
+  else if (jours >= 1) at(`Dernière sauvegarde notée il y a ${jours} jour(s)`, "avant une séance ou une mise à jour : sauvegarder, puis « J'ai sauvegardé »");
+  else ok("Sauvegarde notée aujourd'hui");
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "derniereSauvegarde", { scope: "world", config: false, type: Number, default: 0 });
+  game.settings.register(MOD, "diagQuotidien", { name: "Diagnostic automatique chaque jour", hint: "Au premier lancement de la journée (MJ) : contrôle de stabilité. Tout vert → simple message ; orange ou rouge → le rapport s'ouvre.", scope: "client", config: true, type: Boolean, default: true });
+  game.settings.register(MOD, "diagDernierJour", { scope: "client", config: false, type: String, default: "" });
+});
+Hooks.once("ready", () => {
+  if (!game.user.isGM) return;
+  try {
+    if (!game.settings.get(MOD, "diagQuotidien")) return;
+    const jour = new Date().toISOString().slice(0, 10);
+    if (game.settings.get(MOD, "diagDernierJour") === jour) return;
+    setTimeout(async () => {
+      try {
+        const L = await diagnostic(); await game.settings.set(MOD, "diagDernierJour", jour);
+        const ko = L.filter(l => l[0] === "ko").length, at = L.filter(l => l[0] === "at").length;
+        if (!ko && !at) ui.notifications.info(`Diagnostic du jour : tout est vert (${L.length} contrôles).`);
+        else afficherDiagnostic(L);
+      } catch (e) { console.error("torg-etats | diagnostic du jour", e); }
+    }, 8000);   // laisser les autres modules finir de se charger
+  } catch (e) {}
+});
+async function afficherDiagnostic(dejaFait) {
+  // aussi lançable par un joueur (lecture seule) : sert au contrôle fait avec le compte « test »
+  if (!Array.isArray(dejaFait)) ui.notifications.info("Diagnostic en cours…");
+  const L = Array.isArray(dejaFait) ? dejaFait : await diagnostic();
   const ic = { ok: "🟢", at: "🟠", ko: "🔴" };
   const texte = L.map(([e, t, d]) => `${ic[e]} ${t}${d ? " — " + d : ""}`).join("\n");
   const html = `<div class="te-diag"><table>${L.map(([e, t, d]) => `<tr class="${e}"><td>${ic[e]}</td><td><b>${t}</b>${d ? `<br><small>${d}</small>` : ""}</td></tr>`).join("")}</table></div>`;
@@ -2277,6 +2378,7 @@ async function afficherDiagnostic() {
     content: html,
     buttons: [
       { action: "copier", label: "Copier le rapport (pour Claude)", icon: "fa-solid fa-copy", callback: async () => { try { await navigator.clipboard.writeText(texte); ui.notifications.info("Rapport copié : colle-le dans la conversation."); } catch (e) { console.log(texte); ui.notifications.warn("Copie impossible : le rapport est dans la console (F12)."); } } },
+      { action: "sauve", label: "J'ai sauvegardé", icon: "fa-solid fa-floppy-disk", callback: async () => { await game.settings.set(MOD, "derniereSauvegarde", Date.now()); ui.notifications.info("Sauvegarde notée."); } },
       { action: "fermer", label: "Fermer", default: true }
     ],
     rejectClose: false
