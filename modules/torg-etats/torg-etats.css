@@ -460,3 +460,16 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 #token-hud.te-large .col.left { transform: translateX(calc(-1 * var(--te-ecart, 0px))); }
 #token-hud.te-large .col.right { transform: translateX(var(--te-ecart, 0px)); }
 #token-hud.te-large .col.middle { overflow: visible; }
+
+/* Table des dommages : même habillage que la table des bonus */
+#te-table-dommages { position: fixed; left: 50%; bottom: 230px; transform: translateX(-50%); z-index: 65; background: rgba(250,244,230,.96); color: #2a2015; border: 2px solid #b08a3e; border-radius: 8px; box-shadow: 0 3px 12px #0008; font-size: 12px; }
+#te-table-dommages .te-tb-titre { display: flex; align-items: center; gap: 6px; padding: 3px 8px; background: #2a2015; color: #e8c66a; font-weight: bold; cursor: move; border-radius: 6px 6px 0 0; touch-action: none; }
+#te-table-dommages .te-tb-titre small { opacity: .7; font-weight: normal; flex: 1; }
+#te-table-dommages .te-tb-x { cursor: pointer; color: #e8c66a; }
+#te-table-dommages table { border-collapse: collapse; margin: 4px; width: auto; background: none; border: none; }
+#te-table-dommages th, #te-table-dommages td { border: 1px solid #b08a3e66; padding: 2px 4px; text-align: center; white-space: nowrap; }
+#te-table-dommages th { background: #e8d9b5; }
+#te-table-dommages td.te-actif { background: #e8c66a; font-weight: bold; outline: 2px solid #b0322a; }
+#te-table-dommages .te-tb-pied { padding: 2px 8px 5px; font-size: 11px; }
+#te-table-dommages .te-tb-pied input { height: 20px; background: #fff; color: #2a2015; }
+#te-table-dommages .te-tb-jet { font-weight: bold; color: #b0322a; }

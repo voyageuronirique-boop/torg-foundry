@@ -4490,7 +4490,7 @@ function defenseCible(cible, objet) {
 async function percuterJeton(tok, cible) {
   const td = tok.document, actor = tok.actor, ca = cible.actor;
   if (actor?.type !== "vehicle") return ui.notifications.warn("Seul un véhicule peut percuter.");
-  const resC = Number(ca?.system?.toughness);
+  const resC = ca?.type === "vehicle" ? Number(ca.system?.toughness) : Number(ca?.system?.defenses?.toughness ?? ca?.system?.toughness);
   const objet = !Number.isFinite(resC) || resC <= 0;
   const optsMat = Object.entries(MATERIAUX_MUR).map(([k, v]) => `<option value="${k}" ${k === "bois" ? "selected" : ""}>${v.nom} — Résistance ${v.res}, ${v.bles} Blessure(s)</option>`).join("");
   const r = await foundry.applications.api.DialogV2.wait({
@@ -6016,6 +6016,46 @@ for (const h of ["renderPlayers", "renderPlayerList"]) Hooks.on(h, () => setTime
 Hooks.once("init", () => game.keybindings.register(MOD, "tableBonus", { name: "Afficher / masquer la table des bonus", editable: [{ key: "KeyB", modifiers: ["Shift"] }], onDown: () => { basculerTableBonus(); return true; } }));
 Hooks.once("ready", () => { try { if (localStorage.getItem(`${MOD}.tableBonus`) === "1") basculerTableBonus(); } catch (e) {} });
 
+/* ===== 63 bis. Table des dommages (Règles p.116) : même fenêtre flottante que la table des bonus, avec un petit calcul =====
+   Dommages − Résistance : −6 ou moins rien ; −5 à −1 : 1 Choc ; 0 à 4 : 2 Chocs ; puis tous les 5 points : 1 Blessure et 2 Chocs. */
+const TABLE_DOMMAGES = [[-99, -6, "Aucun effet"], [-5, -1, "1 Choc"], [0, 4, "2 Chocs"], [5, 9, "1 Blessure<br>2 Chocs"], [10, 14, "2 Blessures<br>4 Chocs"], [15, 19, "3 Blessures<br>6 Chocs"], [20, 24, "4 Blessures<br>8 Chocs"]];
+function effetDommages(d) {
+  if (d <= -6) return "aucun effet"; if (d < 0) return "1 Choc"; if (d < 5) return "2 Chocs";
+  const b = Math.floor(d / 5); return `${b} Blessure${b > 1 ? "s" : ""} et ${2 * b} Chocs`;
+}
+function basculerTableDommages() {
+  let p = document.getElementById("te-table-dommages");
+  if (p) { p.remove(); try { localStorage.setItem(`${MOD}.tableDommages`, "0"); } catch (e) {} return; }
+  p = document.createElement("div"); p.id = "te-table-dommages"; p.className = "te-table-flottante";
+  const cel = (a, b) => a === -99 ? `${b} ou moins` : `${a >= 0 ? a : "−" + Math.abs(a)} à ${b >= 0 ? b : "−" + Math.abs(b)}`;
+  p.innerHTML = `<div class="te-tb-titre"><i class="fa-solid fa-burst"></i> Table des dommages <small>(Règles p.116)</small><a class="te-tb-x" data-tooltip="Fermer"><i class="fa-solid fa-xmark"></i></a></div>
+    <table><tr><th>Dommages − Résistance</th>${TABLE_DOMMAGES.map(([a, b]) => `<td data-a="${a}" data-b="${b}">${cel(a, b)}</td>`).join("")}<td>+5</td></tr>
+    <tr><th>Effet</th>${TABLE_DOMMAGES.map(([a, b, v]) => `<td data-a="${a}" data-b="${b}">${v}</td>`).join("")}<td>+1 Blessure<br>+2 Chocs</td></tr></table>
+    <div class="te-tb-pied">Dommages <input type="number" class="te-td-dom" style="width:4em"> contre Résistance <input type="number" class="te-td-res" style="width:4em"> <span class="te-tb-jet"></span>
+    <br>Véhicule : pas de Choc, chaque Choc va aux passagers. Objet : seules les Blessures comptent.</div>`;
+  document.body.append(p);
+  try { const pos = JSON.parse(localStorage.getItem(`${MOD}.tableDommagesPos`) ?? "null"); if (pos) Object.assign(p.style, { left: `${pos.x}px`, top: `${pos.y}px`, bottom: "auto", transform: "none" }); localStorage.setItem(`${MOD}.tableDommages`, "1"); } catch (e) {}
+  p.querySelector(".te-tb-x").addEventListener("click", basculerTableDommages);
+  const calc = () => {
+    const d = p.querySelector(".te-td-dom").value, r = p.querySelector(".te-td-res").value, out = p.querySelector(".te-tb-jet");
+    const ok = d !== "" && r !== "", diff = Number(d) - Number(r);
+    p.querySelectorAll("td[data-a]").forEach(td => td.classList.toggle("te-actif", ok && diff >= Number(td.dataset.a) && diff <= Number(td.dataset.b)));
+    out.textContent = ok ? `écart ${diff >= 0 ? "+" : "−"}${Math.abs(diff)} → ${effetDommages(diff)}` : "";
+  };
+  p.querySelectorAll("input").forEach(i => i.addEventListener("input", calc));
+  const t = p.querySelector(".te-tb-titre");
+  t.addEventListener("pointerdown", (ev) => {
+    if (ev.button !== 0 || ev.target.closest(".te-tb-x")) return;
+    const r = p.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top; t.setPointerCapture(ev.pointerId);
+    const bouger = (e) => Object.assign(p.style, { left: `${Math.max(0, e.clientX - dx)}px`, top: `${Math.max(0, e.clientY - dy)}px`, bottom: "auto", transform: "none" });
+    const lacher = () => { t.removeEventListener("pointermove", bouger); t.removeEventListener("pointerup", lacher); const r2 = p.getBoundingClientRect(); try { localStorage.setItem(`${MOD}.tableDommagesPos`, JSON.stringify({ x: r2.left, y: r2.top })); } catch (e) {} };
+    t.addEventListener("pointermove", bouger); t.addEventListener("pointerup", lacher);
+  });
+}
+globalThis.TorgTableDommages = { basculer: basculerTableDommages, effet: effetDommages };
+Hooks.once("init", () => game.keybindings.register(MOD, "tableDommages", { name: "Afficher / masquer la table des dommages", editable: [{ key: "KeyD", modifiers: ["Shift"] }], onDown: () => { basculerTableDommages(); return true; } }));
+Hooks.once("ready", () => { try { if (localStorage.getItem(`${MOD}.tableDommages`) === "1") basculerTableDommages(); } catch (e) {} });
+
 /* ===== 64. Véhicules verrouillés / moteur éteint, portes verrouillées =====
    Par défaut : un véhicule est FERMÉ et ÉTEINT (sans clés) ; une porte nouvellement tracée est OUVERTE.
    Le MJ règle tout depuis le menu du pion (cadenas, clés, moteur). Un joueur qui monte dans un véhicule fermé
@@ -7328,12 +7368,18 @@ function boutonTBBarre() {
   b.innerHTML = '<b style="font-size:11px;letter-spacing:-.5px">TB</b>';
   b.addEventListener("click", (ev) => { ev.preventDefault(); basculerTableBonus(); });
   col.append(b);
+  const d = document.createElement("button"); d.type = "button"; d.className = "ui-control icon te-td-barre";
+  d.dataset.tooltip = "Table des dommages (Maj+D)"; d.setAttribute("aria-label", "Table des dommages");
+  d.innerHTML = '<b style="font-size:11px;letter-spacing:-.5px">TD</b>';
+  d.addEventListener("click", (ev) => { ev.preventDefault(); basculerTableDommages(); });
+  col.append(d);
 }
 Hooks.on("renderHotbar", () => setTimeout(boutonTBBarre, 50));
 Hooks.once("ready", () => setTimeout(boutonTBBarre, 500));
 const RACC = [
   { nom: "Table des bonus", cmd: "TorgTableBonus?.basculer?.()", img: "icons/svg/d20-highlight.svg", slot: 9 },
-  { nom: "Aide des joueurs", cmd: "TorgAideJoueurs?.ouvrir()", img: "icons/svg/book.svg", slot: 10 }
+  { nom: "Aide des joueurs", cmd: "TorgAideJoueurs?.ouvrir()", img: "icons/svg/book.svg", slot: 10 },
+  { nom: "Table des dommages", cmd: "TorgTableDommages?.basculer?.()", img: "icons/svg/explosion.svg", slot: 8 }
 ];
 Hooks.once("ready", () => setTimeout(async () => {
   try {
