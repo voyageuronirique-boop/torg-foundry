@@ -4336,7 +4336,7 @@ async function percuterMur(tok, m) {
     content: `<div class="te-aura-form">
       <label>Matériau du mur <select name="mat">${opts}</select></label>
       ${etat.bles ? `<p><b>Mur déjà fissuré :</b> ${etat.bles} Blessure(s).</p>` : ""}
-      ${vehiculeLeger(actor) ? `<p class="te-alerte"><b>Véhicule léger :</b> contre un mur aussi solide que lui (Résistance ${Number(actor.system?.toughness) || "?"} ou plus), il sera détruit, sans réparation possible.</p>` : ""}
+      ${vehiculeLeger(actor) ? `<p class="te-alerte"><b>Véhicule léger :</b> contre un mur aussi solide que lui (Résistance ${Number(actor.system?.toughness) || "?"} ou plus), il sera détruit, sans réparation possible${percuVitesse() ? " (à allure Rapide ou Maximale)" : ""}.</p>` : ""}
       <p class="te-note">Le conducteur fait un test de <b>Véhicules</b> contre <b>ND 6</b> (objet immobile, Règles p.125) puis indique le résultat. Percussion : Règles p.133.</p>
       ${champAllure(actor, allureChoc(td))}
       <label>Résultat du test <select name="res">
@@ -4345,9 +4345,9 @@ async function percuterMur(tok, m) {
         <option value="superieur">Succès Supérieur : le mur prend +1 DB</option>
         <option value="spectaculaire">Succès Spectaculaire : le mur prend +2 DB</option></select></label>
       <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
-      <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
+      <p class="te-note">${percuVitesse() ? "Règle maison : la Résistance comptée dépend de l'allure (Au pas 0, Lente ÷3, Croisière ÷2, Rapide normal, Maximale ×1,5), pour les deux protagonistes. " : "Règles p.133 : la Percussion ne tient pas compte de la vitesse. "}Les dommages en plus s'ajoutent aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-car-burst", callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
+      { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), cle: b.form.elements.allure?.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-car-burst", callback: (ev, b) => ({ mat: b.form.elements.mat.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), cle: b.form.elements.allure?.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }
     ],
     rejectClose: false
@@ -4372,14 +4372,15 @@ async function percuterMur(tok, m) {
     const dbM = await lancerDB(nMur); if (dbM.roll) rolls.push(dbM.roll);
     const dbV = await lancerDB(nVeh); if (dbV.roll) rolls.push(dbV.roll);
     const P = r.plus || 0, txtP = P ? ` + ${P} (vitesse)` : "";
-    const dmgMur = resV + dbM.total + P; dmgVeh = mat.res + dbV.total + P;
+    const rV = partRes(resV, r.cle), rM = partRes(mat.res, r.cle), tf = txtFacteur(r.cle);
+    const dmgMur = rV + dbM.total + P; dmgVeh = rM + dbV.total + P;
     blessMur = calc(dmgMur, mat.res).wounds;
-    lignes.push(`Le mur (${mat.nom}, Résistance ${mat.res}) prend ${resV} (Résistance du véhicule) + ${nMur} DB (${dbM.total})${txtP} = <b>${dmgMur}</b> → <b>${blessMur} Blessure(s)</b>.`);
-    lignes.push(`Le véhicule prend ${mat.res} + ${nVeh ? `1 DB (${dbV.total})` : "0 DB"}${txtP} = <b>${dmgVeh}</b> dommages.`);
+    lignes.push(`Le mur (${mat.nom}, Résistance ${mat.res}) prend ${rV} (Résistance du véhicule ${resV}${tf}) + ${nMur} DB (${dbM.total})${txtP} = <b>${dmgMur}</b> → <b>${blessMur} Blessure(s)</b>.`);
+    lignes.push(`Le véhicule prend ${rM} (${mat.res}${tf}) + ${nVeh ? `1 DB (${dbV.total})` : "0 DB"}${txtP} = <b>${dmgVeh}</b> dommages.`);
   }
   // dommages au véhicule (Blessures seulement ; le Choc va aux passagers)
   const dv = calc(dmgVeh, resV);
-  if (vehiculeLeger(actor) && mat.res >= resV) {
+  if (vehiculeLeger(actor) && mat.res >= resV && pulverisable(r.cle)) {
     // moto, charrette, quad… contre un mur au moins aussi solide qu'eux : détruits, irrécupérables
     const max = Number(actor.system?.wounds?.max) || 1, deja = Number(actor.system?.wounds?.value) || 0;
     try { await actor.update({ "system.wounds.value": deja + Math.max(dv.wounds, max - deja + 1) }); } catch (e) {}
@@ -4499,16 +4500,16 @@ async function percuterJeton(tok, cible) {
       ${objet ? `<label>De quoi est fait « ${cible.name} » ? <select name="mat">${optsMat}</select></label>
         <p class="te-note">Objet immobile : test de <b>Véhicules</b> du conducteur contre <b>ND 6</b> (Règles p.125).</p>`
         : `<p><b>${cible.name}</b> : Résistance ${resC}. Test de <b>Véhicules</b> du conducteur contre sa <b>défense : ${defenseCible(cible, false).nd}</b> (${defenseCible(cible, false).texte}). Si la cible a déclaré une Défense active à son tour, elle compte déjà. Règles p.133.</p>`}
-      ${objet ? champAllure(actor, allureChoc(td)) : ""}
+      ${champAllure(actor, allureChoc(td))}
       <label>Résultat du test <select name="res">
         <option value="echec">Échec : ${objet ? "collision, le véhicule s'écrase dessus" : "la cible esquive"}</option>
         <option value="simple" selected>Succès Simple : les deux prennent +1 DB</option>
         <option value="superieur">Succès Supérieur : la cible prend +1 DB</option>
         <option value="spectaculaire">Succès Spectaculaire : la cible prend +2 DB</option></select></label>
       <label>Dommages en plus (vitesse excessive, circonstances) <input type="number" name="plus" value="0" min="0" step="1" style="width:5em"></label>
-      <p class="te-note">Règles p.133 : la Percussion ne tient pas compte de la vitesse ; « le MJ peut ajouter d'autres dommages à cause d'une vitesse trop importante ». Ajoutés aux deux protagonistes.</p></div>`,
+      <p class="te-note">${percuVitesse() ? "Règle maison : la Résistance comptée dépend de l'allure (Au pas 0, Lente ÷3, Croisière ÷2, Rapide normal, Maximale ×1,5), pour les deux protagonistes. " : "Règles p.133 : la Percussion ne tient pas compte de la vitesse. "}Les dommages en plus s'ajoutent aux deux protagonistes.</p></div>`,
     buttons: [
-      { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-car-burst", callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
+      { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: true, callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), cle: b.form.elements.allure?.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-car-burst", callback: (ev, b) => ({ mat: b.form.elements.mat?.value, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), cle: b.form.elements.allure?.value, plus: Math.max(0, Number(b.form.elements.plus?.value) || 0) }) },
       { action: "non", label: "Renoncer", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
@@ -4536,9 +4537,10 @@ async function percuterJeton(tok, cible) {
     const dbC = await lancerDB(nC); if (dbC.roll) rolls.push(dbC.roll);
     const dbV = await lancerDB(nV); if (dbV.roll) rolls.push(dbV.roll);
     const P = r.plus || 0, txtP = P ? ` + ${P} (vitesse)` : "";
-    dmgCible = resV + dbC.total + P; dmgVeh = resCible + dbV.total + P;
-    lignes.push(`${cible.name} prend ${resV} (Résistance du véhicule) + ${nC} DB (${dbC.total})${txtP} = <b>${dmgCible}</b> dommages.`);
-    lignes.push(`Le véhicule prend ${resCible} (Résistance de ${cible.name}) + ${nV ? `1 DB (${dbV.total})` : "0 DB"}${txtP} = <b>${dmgVeh}</b> dommages.`);
+    const rV = partRes(resV, r.cle), rC = partRes(resCible, r.cle), tf = txtFacteur(r.cle);
+    dmgCible = rV + dbC.total + P; dmgVeh = rC + dbV.total + P;
+    lignes.push(`${cible.name} prend ${rV} (Résistance du véhicule ${resV}${tf}) + ${nC} DB (${dbC.total})${txtP} = <b>${dmgCible}</b> dommages.`);
+    lignes.push(`Le véhicule prend ${rC} (Résistance de ${cible.name} ${resCible}${tf}) + ${nV ? `1 DB (${dbV.total})` : "0 DB"}${txtP} = <b>${dmgVeh}</b> dommages.`);
   }
   const blesser = async (a, nom, dmg, res, vehicule) => {
     if (!dmg) return;
@@ -4674,6 +4676,19 @@ function champAllure(actor, defaut = "lente") {
   return `<label>Allure au moment du choc <select name="allure">${["pas", "lente", "croisiere", "rapide", "max"].map(k => o(k, `${NOM_ALLURE[k]} (≈${kmhAllure(a.kmh, k) || "?"} km/h)`)).join("")}</select></label>`;
 }
 const allureChoisie = (actor, form) => allures(actor)[form?.elements?.allure?.value] ?? allures(actor).lente;
+/* Règle maison (réglage « percuVitesse ») : la part « Résistance » des dégâts de Percussion dépend de l'allure au choc.
+   Au pas 0 (seulement les DB), Lente ÷3, Croisière ÷2, Rapide ×1 (règle du livre, p.133), Maximale ×1,5. */
+const FACTEUR_PERCU = { pas: 0, lente: 1 / 3, croisiere: 0.5, rapide: 1, max: 1.5 };
+const percuVitesse = () => { try { return game.settings.get(MOD, "percuVitesse"); } catch (e) { return true; } };
+const facteurPercu = (cle) => percuVitesse() ? (FACTEUR_PERCU[cle] ?? 1) : 1;
+const partRes = (res, cle) => Math.floor(res * facteurPercu(cle));
+const txtFacteur = (cle) => { if (!percuVitesse()) return ""; const f = { pas: "×0", lente: "÷3", croisiere: "÷2", max: "×1,5" }[cle]; return f ? ` ${f}, ${NOM_ALLURE[cle] ?? cle}` : ""; };
+// moto, vélo… pulvérisés contre plus solide qu'eux : seulement à grande vitesse avec la règle maison
+const pulverisable = (cle) => !percuVitesse() || !cle || cle === "rapide" || cle === "max";
+Hooks.once("init", () => game.settings.register(MOD, "percuVitesse", {
+  name: "Percussion selon la vitesse (règle maison)",
+  hint: "La Résistance comptée dans les dégâts de Percussion dépend de l'allure au choc : Au pas 0 (seulement les dés bonus), Lente ÷3, Croisière ÷2, Rapide normal, Maximale ×1,5. Décoché : règle du livre (p.133), la vitesse ne compte pas.",
+  scope: "world", config: true, type: Boolean, default: true }));
 
 /* ----- Le test de conduite est lancé par le conducteur (son joueur, ou le MJ pour un PNJ), puis le MJ valide ----- */
 const competenceConduite = (vd) => estMonture(vd) ? "beastRiding" : ({ air: "airVehicles", water: "waterVehicles" }[vd?.actor?.system?.type] ?? "landVehicles");
@@ -4807,7 +4822,7 @@ async function testCollision(tok, obstacle) {
       <label>Qui le place ? <select name="qui"><option value="joueur" selected>Le joueur qui conduit (zone)</option><option value="mj">Le MJ, librement (saut, cascade…)</option><option value="aucun">Personne : il reste là</option></select></label>
       <label><input type="checkbox" name="toujours"> Se dégager aussi après un Échec, Simple ou Supérieur</label></div>`,
     buttons: [...(Z.nd == null ? [{ action: "libre", label: "Évité sans test", icon: "fa-solid fa-check", default: true, callback: () => ({ libre: true }) }] : []),
-              { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: Z.nd != null, callback: (ev, b) => ({ nd: Number(b.form.elements.nd.value) || 10, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-check", callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
+              { action: "jet", label: "Faire lancer le test au conducteur", icon: "fa-solid fa-dice-d20", default: Z.nd != null, callback: (ev, b) => ({ nd: Number(b.form.elements.nd.value) || 10, res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), cle: b.form.elements.allure?.value, rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked , jet: true }) }, { action: "ok", label: "Résultat choisi ci-dessus", icon: "fa-solid fa-check", callback: (ev, b) => ({ res: b.form.elements.res.value, vit: allureChoisie(actor, b.form), cle: b.form.elements.allure?.value, rayon: Math.max(1, Number(b.form.elements.rayon.value) || 4), qui: b.form.elements.qui.value, toujours: b.form.elements.toujours.checked }) },
               { action: "non", label: "Annuler", icon: "fa-solid fa-xmark" }],
     rejectClose: false
   });
