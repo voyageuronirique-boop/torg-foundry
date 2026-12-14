@@ -146,3 +146,18 @@ body.te-theme-journal article.journal-entry-page section h1 {
   color: #ffd76a !important; text-shadow: 0 1px 2px #000, 0 0 4px #000 !important;
 }
 body.te-theme-journal :is(.journal-page-content, .tl-corps, .editor-content) h1 a.content-link { color: #ffd76a !important; background: rgba(0,0,0,.25); border-color: rgba(255,215,106,.5); }
+/* (1.8.2) titres h1 dans le texte, y compris dans Monk's Enhanced Journal : texte et lien jaunes sur le bandeau bleu */
+body.te-theme-journal article.journal-entry-page h1:not(.journal-page-header *):not(header *),
+body.te-theme-journal .monks-enhanced-journal .editor-content h1 {
+  color: #ffd76a !important; text-shadow: 0 1px 2px #000, 0 0 4px #000 !important;
+}
+body.te-theme-journal article.journal-entry-page h1:not(.journal-page-header *) :is(a, a.content-link, i, span),
+body.te-theme-journal .monks-enhanced-journal .editor-content h1 :is(a, a.content-link, i, span) {
+  color: #ffd76a !important; background: transparent !important; border: none !important; text-shadow: inherit !important;
+}
+/* page vide de Monk's Enhanced Journal (« Create New Entry », « Vu récemment ») : texte clair sur le fond sombre */
+body.te-theme-journal .monks-enhanced-journal .sheet.monks-journal-sheet.blank,
+body.te-theme-journal .monks-enhanced-journal .sheet.monks-journal-sheet.blank :is(h1, h2, h3, h4, div, span, a, i, label) {
+  color: #f3e9d2 !important; text-shadow: 0 1px 2px #000 !important;
+}
+body.te-theme-journal .monks-enhanced-journal .sheet.monks-journal-sheet.blank :is(h1, h2, h3, h4) { color: #ffd76a !important; }

@@ -29,7 +29,9 @@ async function lierActeurs(racine) {
   if (!racine || !game.settings.get(MOD_L, "liensActeurs")) return;
   if (!game.user.isGM && game.settings.get(MOD_L, "liensActeursMJ")) return;
   const idx = await indexActeurs(); if (!idx.size) return;
-  const cibles = racine.querySelectorAll("h1, h2, h3, h4, h5, strong, b, th, td:first-child, dt");
+  // pas le titre de la page lui-même (en-tête) : seulement le texte
+  const cibles = [...racine.querySelectorAll("h1, h2, h3, h4, h5, strong, b, th, td:first-child, dt")]
+    .filter(el => !el.closest(".journal-page-header, header, .window-header, .sheet-header, nav, .directory, .journal-sidebar"));
   const TE = foundry.applications.ux.TextEditor.implementation;
   for (const el of cibles) {
     if (el.dataset.teLien || el.closest("a, .content-link, .te-lien-acteur") || el.querySelector("a, .content-link, img")) continue;
@@ -68,3 +70,13 @@ Hooks.on("renderApplicationV2", (app, el) => {
   } catch (e) {}
 });
 Hooks.on("renderJournalEntryPageSheet", (app, el) => { try { setTimeout(() => lierActeurs(el instanceof HTMLElement ? el : el?.[0]), 50); } catch (e) {} });
+
+/* Clic sur un de ces liens : on ouvre la FICHE nous-mêmes. Sinon Monk's Enhanced Journal ouvre l'acteur dans
+   un onglet de journal, qui reste noir (« Create New Entry / Vu récemment »). Écoute posée sur la fenêtre,
+   en phase de capture : elle passe avant celle de Monk's. Le glisser sur la carte n'est pas touché. */
+window.addEventListener("click", async (ev) => {
+  const a = ev.target?.closest?.(".te-lien-acteur a.content-link"); if (!a || ev.button !== 0) return;
+  ev.preventDefault(); ev.stopImmediatePropagation(); ev.stopPropagation();
+  try { const d = await fromUuid(a.dataset.uuid); if (d?.sheet) d.sheet.render({ force: true }); else ui.notifications.warn("Fiche introuvable."); }
+  catch (e) { console.warn("Torg-MJ | ouverture fiche", e); }
+}, true);
