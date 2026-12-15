@@ -2,7 +2,7 @@
 // Un journal par scénario, une page par grande partie (titres <h2>). Seul le MJ les voit.
 const MOD = "torg-scenarios";
 const SCENARIOS = [
-  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 3, module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
+  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 4, dossierScenes: "Jour Un – Empire du Nil", module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
     nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios",
     // version 3 : journal unique et complet → les anciennes versions sont rangées (pas supprimées)
     archiver: ["Jour Un – Empire du Nil : aventure (MJ)", "0 – Notes du MJ", "1 – Les sables de Gizeh", "2 – Dans l'ombre de Khéphren", "3 – Fuir Gizeh", "4 – Menaces et véhicules"],
@@ -49,6 +49,39 @@ function pages(html) {
   });
 }
 
+// Scènes du scénario ({ scenes: [...] } dans le .json) : créées une seule fois, avec un identifiant fixe
+// pour que les liens du journal marchent. Une scène existante n'est jamais modifiée.
+// Si l'image n'est pas encore dans torg-donnees, la scène est créée au prochain chargement.
+async function creerScenes(s, liste) {
+  if (!liste?.length || !globalThis.Scene) return;
+  const manquantes = []; let nb = 0, dos = null;
+  for (const sc of liste) {
+    if (game.scenes.get(sc.id)) continue;
+    const src = `torg-donnees/${sc.img}`;
+    try { const r = await fetch(src, { method: "HEAD", cache: "no-store" }); if (!r.ok) { manquantes.push(sc.court ?? sc.nom); continue; } }
+    catch (e) { manquantes.push(sc.court ?? sc.nom); continue; }
+    try {
+      dos ??= game.folders.find(f => f.type === "Scene" && f.name === s.dossierScenes)
+           ?? await Folder.create({ name: s.dossierScenes, type: "Scene", color: "#7a5c1e" });
+      const tac = sc.mode === "tactique";
+      const scene = await Scene.create({
+        _id: sc.id, name: sc.nom, navName: sc.court ?? sc.nom, navigation: false, folder: dos.id,
+        width: sc.w, height: sc.h, padding: tac ? 0.1 : 0, backgroundColor: "#000000", tokenVision: false,
+        grid: tac ? { type: CONST.GRID_TYPES.SQUARE, size: sc.grille ?? 50, distance: sc.distance ?? 1, units: "m" }
+                  : { type: CONST.GRID_TYPES.GRIDLESS, size: 100, distance: 1, units: "m" },
+        background: { src }, flags: { [MOD]: { cle: s.cle, scene: sc.cle } }
+      }, { keepId: true });
+      // Foundry 14 : le fond d'une scène est porté par son niveau (Level)
+      const niv = scene?.levels?.get?.(scene.initialLevel) ?? scene?.levels?.contents?.[0];
+      if (niv && niv.background?.src !== src) await niv.update({ "background.src": src });
+      try { const t = await scene.createThumbnail({ img: src }); if (t?.thumb) await scene.update({ thumb: t.thumb }); } catch (e) {}
+      nb++;
+    } catch (e) { console.error(`${MOD} | scène ${sc.nom}`, e); }
+  }
+  if (nb) ui.notifications.info(`${s.nom} : ${nb} scène(s) créée(s) dans le dossier de scènes « ${s.dossierScenes} ».`);
+  if (manquantes.length) ui.notifications.warn(`${s.nom} : ${manquantes.length} image(s) pas encore dans torg-donnees (${manquantes.join(", ")}) — les scènes seront créées dès qu'elles y seront.`);
+}
+
 async function dossier(nom) {
   return game.folders.find(f => f.type === "JournalEntry" && f.name === nom)
       ?? await Folder.create({ name: nom, type: "JournalEntry", color: "#7a5c1e" });
@@ -58,9 +91,11 @@ async function installer(s) {
   let html;
   for (const c of [`torg-donnees/${s.fichier}`, `modules/${MOD}/${s.fichier}`]) { try { const r = await fetch(c, { cache: "no-store" }); if (r.ok) { html = await r.text(); break; } } catch (e) {} }
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
+  const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
+  if (json?.scenes) await creerScenes(s, json.scenes);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
   if (existant && (existant.getFlag(MOD, "version") ?? 0) >= s.version) return;
-  let donnees = s.fichier.endsWith(".json") ? pagesJSON(JSON.parse(html)) : pages(html);
+  let donnees = json ? pagesJSON(json) : pages(html);
   if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
     // Nouvelle version : on remplace les pages, le journal (et ses liens) reste le même
