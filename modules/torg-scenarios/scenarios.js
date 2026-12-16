@@ -2,7 +2,7 @@
 // Un journal par scénario, une page par grande partie (titres <h2>). Seul le MJ les voit.
 const MOD = "torg-scenarios";
 const SCENARIOS = [
-  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 5, dossierScenes: "Jour Un – Empire du Nil", module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
+  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 6, dossierScenes: "Jour Un – Empire du Nil", module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
     nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios",
     // version 3 : journal unique et complet → les anciennes versions sont rangées (pas supprimées)
     archiver: ["Jour Un – Empire du Nil : aventure (MJ)", "0 – Notes du MJ", "1 – Les sables de Gizeh", "2 – Dans l'ombre de Khéphren", "3 – Fuir Gizeh", "4 – Menaces et véhicules"],
@@ -106,6 +106,22 @@ async function appliquerPortraits(liste) {
   }
   if (faits.length) ui.notifications.info(`Portraits posés sur les fiches : ${faits.join(", ")}.`);
 }
+// Fiches à reprendre d'un compendium ({ importer: [...] }) : copiées une seule fois, avec le même identifiant
+// (les liens du journal marchent tout de suite). Rien n'est fait si la fiche est déjà dans le monde.
+async function importerActeurs(liste) {
+  for (const x of liste ?? []) {
+    const source = `Compendium.${x.pack}.Actor.${x.id}`;
+    if (game.actors.get(x.id) || game.actors.some(a => a._stats?.compendiumSource === source)) continue;
+    const pack = game.packs.get(x.pack);
+    if (!pack) { console.warn(`${MOD} | compendium ${x.pack} introuvable`); continue; }
+    try {
+      const dos = game.folders.find(f => f.type === "Actor" && f.name === x.dossier);
+      const a = await game.actors.importFromCompendium(pack, x.id, dos ? { folder: dos.id } : {}, { keepId: true });
+      if (a) ui.notifications.info(`Fiche « ${a.name} » ajoutée au monde depuis le compendium${dos ? ` (dossier « ${x.dossier} »)` : ""}.`);
+    } catch (e) { console.error(`${MOD} | import ${x.nom}`, e); }
+  }
+}
+
 // Revenir aux anciens portraits (console F12 : TorgScenarios.annulerPortraits())
 globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), async annulerPortraits() {
   for (const a of game.actors.filter(x => x.getFlag(MOD, "ancienPortrait"))) {
@@ -126,6 +142,7 @@ async function installer(s) {
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
   if (json?.scenes) await creerScenes(s, json.scenes);
+  if (json?.importer) await importerActeurs(json.importer);
   if (json?.portraits) await appliquerPortraits(json.portraits);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
   if (existant && (existant.getFlag(MOD, "version") ?? 0) >= s.version) return;
