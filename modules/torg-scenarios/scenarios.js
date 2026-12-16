@@ -2,7 +2,7 @@
 // Un journal par scénario, une page par grande partie (titres <h2>). Seul le MJ les voit.
 const MOD = "torg-scenarios";
 const SCENARIOS = [
-  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 4, dossierScenes: "Jour Un – Empire du Nil", module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
+  { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 5, dossierScenes: "Jour Un – Empire du Nil", module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
     nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios",
     // version 3 : journal unique et complet → les anciennes versions sont rangées (pas supprimées)
     archiver: ["Jour Un – Empire du Nil : aventure (MJ)", "0 – Notes du MJ", "1 – Les sables de Gizeh", "2 – Dans l'ombre de Khéphren", "3 – Fuir Gizeh", "4 – Menaces et véhicules"],
@@ -82,6 +82,39 @@ async function creerScenes(s, liste) {
   if (manquantes.length) ui.notifications.warn(`${s.nom} : ${manquantes.length} image(s) pas encore dans torg-donnees (${manquantes.join(", ")}) — les scènes seront créées dès qu'elles y seront.`);
 }
 
+// Portraits des pré-tirés ({ portraits: [...] } dans le .json) : posés une seule fois par fiche.
+// L'ancien portrait est gardé (flag ancienPortrait) ; un portrait changé à la main ensuite n'est plus touché.
+async function existe(src) { try { return (await fetch(src, { method: "HEAD", cache: "no-store" })).ok; } catch (e) { return false; } }
+async function appliquerPortraits(liste) {
+  const faits = [];
+  for (const p of liste ?? []) {
+    const a = game.actors.get(p.id);
+    if (!a || a.getFlag(MOD, "portrait") === p.img) continue;
+    const img = `torg-donnees/${p.img}`, jeton = `torg-donnees/${p.jeton}`;
+    if (!(await existe(img)) || !(await existe(jeton))) continue;
+    try {
+      const ancien = { img: a.img, jeton: a.prototypeToken?.texture?.src ?? null, pied: a.getFlag("torg-etats", "portraitPied") ?? null };
+      await a.update({ img, "prototypeToken.texture.src": jeton, "flags.torg-etats.portraitPied": img,
+        [`flags.${MOD}.portrait`]: p.img, [`flags.${MOD}.portraitApres`]: p.apres ? `torg-donnees/${p.apres}` : null, [`flags.${MOD}.ancienPortrait`]: ancien });
+      // Jetons déjà posés qui montraient l'ancienne image
+      for (const sc of game.scenes) {
+        const maj = sc.tokens.filter(t => t.actorId === a.id && t.texture?.src === ancien.jeton).map(t => ({ _id: t.id, "texture.src": jeton }));
+        if (maj.length) await sc.updateEmbeddedDocuments("Token", maj);
+      }
+      faits.push(a.name);
+    } catch (e) { console.error(`${MOD} | portrait ${p.nom}`, e); }
+  }
+  if (faits.length) ui.notifications.info(`Portraits posés sur les fiches : ${faits.join(", ")}.`);
+}
+// Revenir aux anciens portraits (console F12 : TorgScenarios.annulerPortraits())
+globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), async annulerPortraits() {
+  for (const a of game.actors.filter(x => x.getFlag(MOD, "ancienPortrait"))) {
+    const o = a.getFlag(MOD, "ancienPortrait");
+    await a.update({ img: o.img, "prototypeToken.texture.src": o.jeton, "flags.torg-etats.portraitPied": o.pied, [`flags.${MOD}.portrait`]: "annulé" });
+  }
+  ui.notifications.info("Anciens portraits remis.");
+} };
+
 async function dossier(nom) {
   return game.folders.find(f => f.type === "JournalEntry" && f.name === nom)
       ?? await Folder.create({ name: nom, type: "JournalEntry", color: "#7a5c1e" });
@@ -93,6 +126,7 @@ async function installer(s) {
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
   if (json?.scenes) await creerScenes(s, json.scenes);
+  if (json?.portraits) await appliquerPortraits(json.portraits);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
   if (existant && (existant.getFlag(MOD, "version") ?? 0) >= s.version) return;
   let donnees = json ? pagesJSON(json) : pages(html);
