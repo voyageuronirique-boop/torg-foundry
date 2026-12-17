@@ -144,21 +144,23 @@ async function installer(s) {
   if (json?.scenes) await creerScenes(s, json.scenes);
   if (json?.importer) await importerActeurs(json.importer);
   if (json?.portraits) await appliquerPortraits(json.portraits);
+  // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
+  const version = Math.max(s.version, Number(json?.version) || 0);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
-  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= s.version) return;
+  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) return;
   let donnees = json ? pagesJSON(json) : pages(html);
   if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
     // Nouvelle version : on remplace les pages, le journal (et ses liens) reste le même
     await existant.deleteEmbeddedDocuments("JournalEntryPage", existant.pages.map(p => p.id));
     await existant.createEmbeddedDocuments("JournalEntryPage", donnees);
-    await existant.update({ [`flags.${MOD}.version`]: s.version });
+    await existant.update({ [`flags.${MOD}.version`]: version });
     ui.notifications.info(`${s.nom} : journal mis à jour.`);
   } else {
     const f = await dossier(s.dossier);
     await JournalEntry.create({ name: s.nom, folder: f.id, pages: donnees,
       ownership: { default: s.joueurs ? CONST.DOCUMENT_OWNERSHIP_LEVELS.OBSERVER : CONST.DOCUMENT_OWNERSHIP_LEVELS.NONE },
-      flags: { [MOD]: { cle: s.cle, version: s.version } } });
+      flags: { [MOD]: { cle: s.cle, version } } });
     ui.notifications.info(`${s.nom} : journal créé dans le dossier « ${s.dossier} ».`);
   }
 }
