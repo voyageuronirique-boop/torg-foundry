@@ -2659,7 +2659,7 @@ function planifierOrient(td) {
 const _teReorient = new Set();
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient) return;   // simple rotation sur place
+    if (td._teRotation || operation?.teOrient || libreSur(td)) return;   // simple rotation sur place
     // Conducteur qui « conduit » en déplaçant son propre pion : on prend la main AVANT Rideable.
     // Rideable déplaçait le véhicule pendant que nous le faisions pivoter, et les deux se répondaient
     // (véhicule qui saute d'une case à l'autre, surtout en arrivant sur la case d'un autre pion).
@@ -3487,6 +3487,17 @@ const JC = {
     return !!k && k.min != null && k.max != null && k.min >= k.max;
   },
   esc: (t) => foundry.utils.escapeHTML(String(t ?? "")),
+  /* Modificateurs du jet : une ligne repliée (total), le détail au clic (texte préparé par le système Torg) */
+  detailModifs(T) {
+    const m = Number(T.modifiers); const txt = String(T.modifierText ?? "");
+    if (!m && !txt) return "";
+    const brut = txt.replace(/<br\s*\/?>/gi, "\n").replace(/<[^>]+>/g, "");
+    const lignes = brut.split("\n").map(x => x.trim()).filter(Boolean);
+    const ajuste = lignes.some(l => /^Ajustement/i.test(l));
+    const cls = m < 0 ? "neg" : m > 0 ? "pos" : "";
+    return `<details class="te-jc-mod"><summary>modif. <b class="${cls}">${m > 0 ? "+" : ""}${m || 0}</b>${ajuste ? ' <span data-tooltip="Ajustement saisi à la main">✎</span>' : ""}</summary>
+      <div>${lignes.map(l => JC.esc(l)).join(" · ") || "—"}</div></details>`;
+  },
   estEntree: (m) => !!(m.system?.testType || m.getFlag?.(MOD, "impact")),
   ligneImpact(msg, I) {
     const esc = JC.esc, qui = msg.speaker?.alias || "?";
@@ -3538,6 +3549,7 @@ const JC = {
       <div class="te-jc-tete"><span class="te-jc-heure">${heure}</span> <b class="te-jc-${camp}">${esc(qui)}</b> — ${esc(quoi)} ${sansCible}
         ${T.resultText ? `<span class="te-jc-res ${classe}">${esc(T.resultText)}</span>` : ""}</div>
       ${extras.length ? `<div class="te-jc-extras">${extras.join(" ")}</div>` : ""}
+      ${JC.detailModifs(T)}
       ${lignesCibles}</div>`;
   },
   construire() {
@@ -5078,7 +5090,7 @@ const etapes = (td, movement) => [{ x: td.x, y: td.y }, ...[...(movement.passed?
   ...(movement.destination ? [{ x: movement.destination.x, y: movement.destination.y }] : [])];
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
     if (!game.user.isGM || !actif("percussion") || !canvas.ready || td.parent !== canvas.scene) return;
     // 1) on déplace le véhicule lui-même
     if (td.actor?.type === "vehicle") {
@@ -6309,7 +6321,7 @@ async function remonter(rider, vd) { try { if (rider && vd) await game.Rideable?
 /* --- Démarrer : un véhicule éteint ne bouge pas (joueurs comme MJ) ; le MJ a en plus « Démarrer sans jet » --- */
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
     if (!canvas.ready || td._teLibre || td._tePercuEnCours || game.user.isGM) return;   // le MJ déplace librement
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) vd = v.document; }
@@ -6490,7 +6502,7 @@ Hooks.on("canvasReady", () => setTimeout(() => { for (const t of canvas.tokens.p
 // une épave ne bouge plus (ni elle, ni son conducteur qui voudrait la faire rouler)
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
     if (game.user.isGM && estVehicule(td)) return;   // le MJ peut déplacer (remorquer) une épave
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) { let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {} if (mode === "RiderMovement-moveridden") vd = v.document; } }
@@ -6660,10 +6672,10 @@ async function arreterEtPercuter(vd, hit) {
   } catch (e) { console.warn("Torg-MJ | percussion d'un jeton", e); }
   finally { vd._tePercuEnCours = false; }
 }
-Hooks.on("preMoveToken", (td, movement, operation) => { if (td._teRotation || operation?.teOrient) return; try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
+Hooks.on("preMoveToken", (td, movement, operation) => { if (td._teRotation || operation?.teOrient || libreSur(td)) return; try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
     if (!canvas.ready || td.parent !== canvas.scene || !actif("percussion")) return;
     if (!estVehicule(td) || estMonture(td) || td._teLibre || _teReorient.has(td.id)) return;
     if (game.user.isGM && !occupe(td)) return;        // véhicule vide déplacé par le MJ : simple placement
@@ -6876,6 +6888,15 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     b("fa-route", "<b>Planifier le trajet</b><br><small>clic : étapes, Entrée : valider</small>", async () => { try { await hud.close?.(); } catch (e) {} setTimeout(() => demarrerPlanif(td), 50); return "fermer"; }, GAB_PORTEE[a] || a === "pas" ? "te-plan" : "te-inactif");
     { const dejaF = freinDejaCeRound(td), aF = allureBaseFrein(td);
       b("fa-hand", `<b>${bete ? "Arrêt brusque" : "Freinage d'urgence"}</b> (action gratuite, une fois par round${bete ? ", test d'Équitation" : ""})<br><small>−2 ${bete ? "allures" : "crans"}, −1 de plus par niveau de succès (Supérieur −3, Spectaculaire −4) ; raté : −1 cran et dérapage<br>${bete ? "ND 6 au trot, 8 au galop" : "ND 6 Lente et Croisière, 8 Rapide et Maximale"} (le MJ peut l'ajuster)<br>remplace le ralentissement du round</small>${dejaF ? "<br><b>Déjà utilisé ce round</b>" : !ND_FREIN[aF] ? "<br><small>au pas ou à l'arrêt : inutile</small>" : ""}`, () => freinageUrgence(td), ND_FREIN[aF] && !dejaF ? "te-frein" : "te-inactif"); }
+    { // Actions multiples du conducteur (Règles p.119 et p.132 : conduire = action simple ; manœuvre, attaque, défense = action)
+      const pil = (() => { try { return conducteurDe(td)?.tok ?? null; } catch (e) { return null; } })();
+      const cb = game.combat?.combatants.find(c => c.tokenId === (pil?.id ?? td.id)) ?? game.combat?.combatants.find(c => c.tokenId === td.id);
+      if (cb && game.settings.get(MOD, "actionsAnnoncees")) {
+        const an = annonceDe(cb), n = an?.n ?? 1;
+        b("fa-layer-group", `<b>Actions ce round : ${n}</b>${n > 1 ? ` (malus ${signeAj(-2 * (n - 1))} sur la manœuvre, le tir…)` : ""}<br><small>clic : changer (1 à 4) · conduire seul est une action simple, sans malus ; le freinage reste gratuit</small>`,
+          async () => { await annoncer(cb, (n % 4) + 1); }, n > 1 ? "te-plan" : "");
+      }
+    }
   } catch (e) {}
 });
 /* Petite étiquette d'allure au-dessus du véhicule, à côté du badge « À bord » */
@@ -7003,7 +7024,7 @@ function effacerGabarit(id) { const g = _teGab.get(id); if (g && !g.destroyed) g
 function dessinerGabarit(tok) {
   try {
     const td = tok?.document;
-    if (!td || tok.destroyed || !estConduit(td) || !tok.controlled || !td.isOwner || !game.settings.get(MOD, "gabarit")) return effacerGabarit(td?.id);
+    if (!td || tok.destroyed || !estConduit(td) || libreSur(td) || !tok.controlled || !td.isOwner || !game.settings.get(MOD, "gabarit")) return effacerGabarit(td?.id);
     const a = allureDe(td); if (!GAB_PORTEE[a] && a !== "pas") return effacerGabarit(td.id);
     const g = canvas.grid.size, cap = capVehicule(td), { f, l } = vecteursCap(cap);
     const cx = td.x + td.width * g / 2, cy = td.y + td.height * g / 2;
@@ -7611,3 +7632,182 @@ Hooks.on("renderTokenHUD", (hud, html) => {
     if (ecart > 0) { el.classList.add("te-large"); el.style.setProperty("--te-ecart", `${Math.ceil(ecart)}px`); }
   } catch (e) {}
 });
+
+/* ===== 80. Case « Adjust » (façon Fantasy Grounds), Actions multiples annoncées, vitesse de la cible =====
+   S'appuie sur la fenêtre de jet du système Torg (TestDialog) : on remplit ses champs natifs
+   (Malus d'Actions multiples, lignes « Autre modificateur »), on ne recalcule rien soi-même.
+   - Case Adjust à gauche de la barre de macros : molette ±1, clic = saisir, clic droit = 0 ; ajoutée au jet suivant
+     puis remise à 0 (sauf cadenas).
+   - Actions multiples : au premier jet du round, le joueur choisit 1 à 4 actions dans la fenêtre de jet ;
+     tous ses jets du round prennent ensuite le malus (Règles p.119). Compteur « 2/3 » sur le jeton.
+   - Vitesse : une cible véhicule à allure Rapide ou Maximale (monture au galop) donne son malus (Règles p.132). */
+const AJ = { v: 0 };
+const AJ_EXCLUS = new Set(["soak", "activeDefenseUpdate"]);     // tests qui ne sont pas une action
+Hooks.once("init", () => {
+  game.settings.register(MOD, "ajustVerrou", { scope: "client", config: false, type: Boolean, default: false });
+  game.settings.register(MOD, "actionsAnnoncees", { name: "Actions multiples annoncées au premier jet du round",
+    hint: "Dans la fenêtre de jet, demande combien d'actions le personnage fera ce round, puis applique le malus à tous ses jets du round (Règles p.119).",
+    scope: "world", config: true, type: Boolean, default: true });
+});
+const signeAj = (n) => n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : "0";
+function majCaseAjust() {
+  const el = document.getElementById("te-ajust"); if (!el) return;
+  const c = el.querySelector(".te-aj-val"); c.textContent = signeAj(AJ.v);
+  c.classList.toggle("pos", AJ.v > 0); c.classList.toggle("neg", AJ.v < 0);
+  el.querySelector(".te-aj-verrou").classList.toggle("actif", !!game.settings.get(MOD, "ajustVerrou"));
+}
+function poserAjust(v) { AJ.v = Math.max(-20, Math.min(20, Math.round(Number(v) || 0))); majCaseAjust(); }
+function caseAjust() {
+  const hb = document.getElementById("hotbar"); if (!hb || document.getElementById("te-ajust")) return;
+  const el = document.createElement("div"); el.id = "te-ajust";
+  el.innerHTML = `<div class="te-aj-val" tabindex="0" data-tooltip="<b>Ajustement du prochain jet</b><br>Molette : ±1 · clic : saisir · clic droit : 0">0</div>
+    <div class="te-aj-pied"><span>Adjust</span><a class="te-aj-verrou" data-tooltip="Garder la valeur après le jet"><i class="fa-solid fa-lock"></i></a></div>`;
+  const c = el.querySelector(".te-aj-val");
+  c.addEventListener("wheel", (ev) => { ev.preventDefault(); poserAjust(AJ.v + (ev.deltaY < 0 ? 1 : -1)); }, { passive: false });
+  c.addEventListener("contextmenu", (ev) => { ev.preventDefault(); poserAjust(0); });
+  c.addEventListener("click", () => {
+    const inp = document.createElement("input"); inp.type = "number"; inp.step = "1"; inp.value = AJ.v; inp.className = "te-aj-saisie";
+    c.replaceChildren(inp); inp.focus(); inp.select();
+    const fin = () => { poserAjust(inp.value); };
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") inp.blur(); if (e.key === "Escape") { inp.value = AJ.v; inp.blur(); } e.stopPropagation(); });
+    inp.addEventListener("blur", fin, { once: true });
+  });
+  el.querySelector(".te-aj-verrou").addEventListener("click", async () => { await game.settings.set(MOD, "ajustVerrou", !game.settings.get(MOD, "ajustVerrou")); majCaseAjust(); });
+  const gauche = document.getElementById("hotbar-controls-left");
+  if (gauche?.parentElement === hb) gauche.after(el); else hb.prepend(el);
+  majCaseAjust();
+}
+Hooks.on("renderHotbar", () => setTimeout(caseAjust, 60));
+Hooks.once("ready", () => setTimeout(caseAjust, 600));
+globalThis.TorgAjust = { get: () => AJ.v, set: poserAjust };
+
+/* Combattant du personnage qui lance, et ses actions annoncées pour ce round */
+function combattantDe(actorUuid) {
+  try { const a = fromUuidSync(actorUuid); const c = game.combat; if (!a || !c?.started) return null;
+    return c.getCombatantsByActor(a)?.[0] ?? null; } catch (e) { return null; }
+}
+const cleRound = () => game.combat?.started ? `${game.combat.id}:${game.combat.round}` : null;
+function annonceDe(cb) { const f = cb?.getFlag(MOD, "actions"); return f && f.k === cleRound() ? f : null; }
+async function annoncer(cb, n) {
+  try { await cb.setFlag(MOD, "actions", { k: cleRound(), n, faites: annonceDe(cb)?.faites ?? 0 }); } catch (e) { console.warn("Torg-MJ | actions annoncées", e); }
+  majCompteurs();
+}
+/* Malus de vitesse d'une cible (véhicule ou monture à pleine vitesse) */
+function malusVitesseCibles() {
+  let pire = null, nom = "";
+  for (const t of game.user.targets) {
+    const td = t.document; let m = 0;
+    if (estConduit(td) && ["rapide", "max"].includes(allureDe(td))) m = Number(td.actor?.system?.topSpeed?.penalty) || 0;
+    if (pire === null || m > pire) { pire = m; nom = td.name; }   // plusieurs cibles : le malus le plus faible
+  }
+  return pire ? { m: pire, nom } : null;
+}
+function remplirLigneAutre(form, texte, val, preferes = [3, 2, 1]) {
+  for (const i of preferes) {
+    const mod = form.querySelector(`[name="other${i}Modifier"]`), des = form.querySelector(`[name="other${i}Description"]`);
+    if (!mod || !des || (Number(mod.value) && des.value !== texte)) continue;
+    mod.value = val; des.value = texte; mod.dispatchEvent(new Event("change", { bubbles: true })); return true;
+  }
+  return false;
+}
+Hooks.on("renderTestDialog", (app, element) => {
+  try {
+    if (app.mode === "update") return;
+    const form = element instanceof HTMLElement ? element : element?.[0]; if (!form) return;
+    const T = app.test ?? {};
+    // 1) Ajustement
+    if (AJ.v && !app._teAjust) { if (remplirLigneAutre(form, "Ajustement", AJ.v)) app._teAjust = AJ.v; }
+    // 2) Vitesse de la cible (attaques)
+    if (["attack", "power"].includes(T.testType) && !app._teVit) {
+      const v = malusVitesseCibles(); if (v && remplirLigneAutre(form, `Vitesse de la cible (${v.nom})`, v.m, [2, 1, 3])) app._teVit = v.m;
+    }
+    // 3) Actions multiples annoncées
+    if (!game.settings.get(MOD, "actionsAnnoncees") || AJ_EXCLUS.has(T.testType)) return;
+    const cb = combattantDe(T.actor); if (!cb || form.querySelector(".te-annonce")) return;
+    const an = annonceDe(cb);
+    const radio = (n) => form.querySelector(`input[name="multiModifier"][value="${-2 * (n - 1)}"]`);
+    const bloc = document.createElement("fieldset"); bloc.className = "te-annonce" + (an ? "" : " te-a-choisir");
+    bloc.innerHTML = `<legend>Actions ce round (${foundry.utils.escapeHTML(cb.name)})</legend>
+      <div class="te-annonce-boutons">${[1, 2, 3, 4].map(n => `<button type="button" data-n="${n}" class="${an?.n === n ? "actif" : ""}">${n}</button>`).join("")}</div>
+      <p class="te-annonce-note">${an ? `Action ${Math.min((an.faites ?? 0) + 1, an.n)} sur ${an.n} · malus ${an.n > 1 ? signeAj(-2 * (an.n - 1)) : "aucun"} (Règles p.119)` : "Combien d'actions ce round ? Le malus (−2 par action en plus) s'appliquera à tous tes jets du round."}</p>`;
+    bloc.querySelectorAll("button").forEach(b => b.addEventListener("click", async () => {
+      const n = Number(b.dataset.n); const r = radio(n);
+      if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); }
+      bloc.querySelectorAll("button").forEach(x => x.classList.toggle("actif", x === b)); bloc.classList.remove("te-a-choisir");
+      bloc.querySelector(".te-annonce-note").textContent = `${n} action${n > 1 ? "s" : ""} · malus ${n > 1 ? signeAj(-2 * (n - 1)) : "aucun"} sur tous tes jets du round`;
+      await annoncer(cb, n);
+    }));
+    const cible = form.querySelector(".window-content") ?? form; cible.prepend(bloc);
+    if (an && an.n > 1 && !Number(T.multiModifier)) { const r = radio(an.n); if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); } }
+  } catch (e) { console.warn("Torg-MJ | fenêtre de jet", e); }
+});
+Hooks.on("torgTestDialogRolled", (app) => {
+  try {
+    if (app.mode === "update") return;
+    if (app._teAjust && !game.settings.get(MOD, "ajustVerrou")) poserAjust(0);
+    const T = app.test ?? {}; if (AJ_EXCLUS.has(T.testType)) return;
+    const cb = combattantDe(T.actor); const an = annonceDe(cb); if (!cb || !an) return;
+    const faites = (an.faites ?? 0) + 1;
+    cb.setFlag(MOD, "actions", { ...an, faites }).then(majCompteurs).catch(() => {});
+    if (faites > an.n) {
+      const txt = `${cb.name} fait une ${faites}ᵉ action alors qu'il en avait annoncé ${an.n}.`;
+      ChatMessage.create({ content: `<p>⚠️ ${foundry.utils.escapeHTML(txt)}</p>`, whisper: game.users.filter(u => u.isGM).map(u => u.id) });
+    }
+  } catch (e) { console.warn("Torg-MJ | après le jet", e); }
+});
+/* Compteur « 2/3 » au-dessus du jeton tant que le round dure */
+function majCompteurs() {
+  if (!canvas?.ready) return;
+  for (const tok of canvas.tokens.placeables) {
+    const cb = game.combat?.combatants.find(c => c.tokenId === tok.id);
+    const an = annonceDe(cb); let E = tok._teActions; if (E?.destroyed) E = tok._teActions = null;
+    if (!an || an.n < 2) { if (E) { E.destroy({ children: true }); tok._teActions = null; } continue; }
+    const txt = `${Math.min(an.faites ?? 0, 99)}/${an.n} actions`;
+    if (!E || E._t !== txt) {
+      if (E) E.destroy({ children: true });
+      const fs = Math.max(10, canvas.grid.size * 0.14);
+      E = new PIXI.Container(); E.eventMode = "none"; E._t = txt;
+      const tx = new PIXI.Text(txt, { fontFamily: "Signika, sans-serif", fontWeight: "700", fontSize: fs, fill: 0xffffff });
+      const pad = fs * 0.4, w = tx.width + pad * 2, h = tx.height + pad * 0.5, col = (an.faites ?? 0) > an.n ? 0xb3261e : 0x3c3489;
+      const fond = new PIXI.Graphics();
+      if (V8()) fond.roundRect(-w / 2, -h / 2, w, h, h / 2).fill({ color: col, alpha: 0.9 });
+      else { fond.beginFill(col, 0.9); fond.drawRoundedRect(-w / 2, -h / 2, w, h, h / 2); fond.endFill(); }
+      tx.anchor?.set?.(0.5, 0.5); E.addChild(fond, tx); tok.addChild(E); tok._teActions = E;
+    }
+    E.position.set(tok.w / 2, -canvas.grid.size * 0.18);
+  }
+}
+for (const h of ["updateCombatant", "updateCombat", "deleteCombat", "canvasReady", "createCombatant", "deleteCombatant"]) Hooks.on(h, () => setTimeout(majCompteurs, 100));
+Hooks.on("refreshToken", (tok) => { if (tok._teActions && !tok._teActions.destroyed) tok._teActions.position.set(tok.w / 2, -canvas.grid.size * 0.18); });
+
+/* ===== 81. Mode de déplacement libre (narratif) =====
+   Sur une scène « libre », les règles de conduite (allures, gabarit, trajet planifié, percussion, démarrage, épave)
+   ne s'appliquent pas : on pose les jetons où l'on veut. Par défaut : libre sur les scènes sans grille
+   (scènes « illustration »), tactique sur les autres. Bouton dans les outils Jetons pour basculer (MJ). */
+function libreSur(td) {
+  const sc = td?.parent; if (!sc) return false;
+  const m = sc.getFlag?.(MOD, "mode");
+  if (m === "libre") return true; if (m === "tactique") return false;
+  return sc.grid?.type === CONST.GRID_TYPES.GRIDLESS;
+}
+globalThis.TorgModeLibre = { sur: libreSur };
+Hooks.on("getSceneControlButtons", (controls) => {
+  try {
+    if (!game.user.isGM) return;
+    const tok = controls.tokens ?? controls.token; if (!tok?.tools) return;
+    const sc = canvas?.scene; const libre = sc ? libreSur({ parent: sc }) : false;
+    tok.tools.teModeLibre = {
+      name: "teModeLibre", order: 99, toggle: true, active: libre,
+      title: libre ? "Déplacement libre (narratif) — clic : passer en tactique" : "Déplacement tactique (règles de conduite) — clic : passer en libre",
+      icon: libre ? "fa-solid fa-feather" : "fa-solid fa-chess-knight",
+      onChange: async (ev, actif) => {
+        const s = canvas?.scene; if (!s) return;
+        await s.setFlag(MOD, "mode", actif ? "libre" : "tactique");
+        ui.notifications.info(`Scène « ${s.name} » : déplacement ${actif ? "libre (narratif)" : "tactique"}.`);
+        try { majGabarits(); } catch (e) {}
+        ui.controls?.render?.();
+      }
+    };
+  } catch (e) { console.warn("Torg-MJ | bouton mode libre", e); }
+});
+Hooks.on("canvasReady", () => { try { ui.controls?.render?.(); } catch (e) {} });
