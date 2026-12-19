@@ -7742,11 +7742,18 @@ function malusVitesseCibles() {
   }
   return pire ? { m: pire, nom } : null;
 }
-function remplirLigneAutre(form, texte, val, preferes = [3, 2, 1]) {
+// Remplit une ligne « Autre modificateur » libre, dans la page ET dans le test du système
+// (la fenêtre de jet d'attaque se redessine après coup : sans ça, la ligne disparaissait).
+function remplirLigneAutre(form, texte, val, preferes = [3, 2, 1], app = null) {
+  const T = app?.test;
+  for (const i of preferes) if (T && T[`other${i}Description`] === texte) return true;   // déjà posée
   for (const i of preferes) {
     const mod = form.querySelector(`[name="other${i}Modifier"]`), des = form.querySelector(`[name="other${i}Description"]`);
-    if (!mod || !des || (Number(mod.value) && des.value !== texte)) continue;
-    mod.value = val; des.value = texte; mod.dispatchEvent(new Event("change", { bubbles: true })); return true;
+    if (!mod || !des) continue;
+    if ((Number(mod.value) || Number(T?.[`other${i}Modifier`])) && des.value !== texte) continue;
+    mod.value = val; des.value = texte;
+    if (T) { T[`other${i}Modifier`] = val; T[`other${i}Description`] = texte; }
+    mod.dispatchEvent(new Event("change", { bubbles: true })); return true;
   }
   return false;
 }
@@ -7756,10 +7763,10 @@ Hooks.on("renderTestDialog", (app, element) => {
     const form = element instanceof HTMLElement ? element : element?.[0]; if (!form) return;
     const T = app.test ?? {};
     // 1) Ajustement
-    if (AJ.v && !app._teAjust) { if (remplirLigneAutre(form, "Ajustement", AJ.v)) app._teAjust = AJ.v; }
+    if (AJ.v && (!app._teAjust || app._teAjust === AJ.v)) { if (remplirLigneAutre(form, "Ajustement", AJ.v, [3, 2, 1], app)) app._teAjust = AJ.v; }
     // 2) Vitesse de la cible (attaques)
-    if (["attack", "power"].includes(T.testType) && !app._teVit) {
-      const v = malusVitesseCibles(); if (v && remplirLigneAutre(form, `Vitesse de la cible (${v.nom})`, v.m, [2, 1, 3])) app._teVit = v.m;
+    if (["attack", "power"].includes(T.testType)) {
+      const v = malusVitesseCibles(); if (v && remplirLigneAutre(form, `Vitesse de la cible (${v.nom})`, v.m, [2, 1, 3], app)) app._teVit = v.m;
     }
     // 3) Actions multiples annoncées
     if (!game.settings.get(MOD, "actionsAnnoncees") || AJ_EXCLUS.has(T.testType)) return;
@@ -7771,14 +7778,14 @@ Hooks.on("renderTestDialog", (app, element) => {
       <div class="te-annonce-boutons">${[1, 2, 3, 4].map(n => `<button type="button" data-n="${n}" class="${an?.n === n ? "actif" : ""}">${n}</button>`).join("")}</div>
       <p class="te-annonce-note">${an ? `Action ${Math.min((an.faites ?? 0) + 1, an.n)} sur ${an.n} · malus ${an.n > 1 ? signeAj(-2 * (an.n - 1)) : "aucun"} (Règles p.119)` : "Combien d'actions ce round ? Le malus (−2 par action en plus) s'appliquera à tous tes jets du round."}</p>`;
     bloc.querySelectorAll("button").forEach(b => b.addEventListener("click", async () => {
-      const n = Number(b.dataset.n); const r = radio(n);
+      const n = Number(b.dataset.n); const r = radio(n); if (app.test) app.test.multiModifier = -2 * (n - 1);
       if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); }
       bloc.querySelectorAll("button").forEach(x => x.classList.toggle("actif", x === b)); bloc.classList.remove("te-a-choisir");
       bloc.querySelector(".te-annonce-note").textContent = `${n} action${n > 1 ? "s" : ""} · malus ${n > 1 ? signeAj(-2 * (n - 1)) : "aucun"} sur tous tes jets du round`;
       await annoncer(cb, n);
     }));
     const cible = form.querySelector(".window-content") ?? form; cible.prepend(bloc);
-    if (an && an.n > 1 && !Number(T.multiModifier)) { const r = radio(an.n); if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); } }
+    if (an && an.n > 1 && !Number(T.multiModifier)) { T.multiModifier = -2 * (an.n - 1); const r = radio(an.n); if (r) { r.checked = true; r.dispatchEvent(new Event("change", { bubbles: true })); } }
   } catch (e) { console.warn("Torg-MJ | fenêtre de jet", e); }
 });
 Hooks.on("torgTestDialogRolled", (app) => {
