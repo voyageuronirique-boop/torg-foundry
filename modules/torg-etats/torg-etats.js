@@ -164,8 +164,8 @@ const EXCLUSIFS = [[/^stymied$/i, /very.?stymied/i], [/^vulnerable$/i, /very.?vu
 Hooks.once("init", () => {
   game.settings.register(MOD, "palettePos", { scope: "client", config: false, type: Object, default: {} });
   game.settings.register(MOD, "palette", {
-    name: "Afficher la palette d'états rapides (MJ)",
-    hint: "Boutons à gauche de l'écran : sélectionne un ou plusieurs jetons, puis clique sur un état pour le poser ou l'enlever.",
+    name: "Afficher la palette d'états rapides",
+    hint: "Boutons à gauche de l'écran : sélectionne un ou plusieurs jetons, puis clique sur un état pour le poser ou l'enlever. Molette : faire défiler ; poignée du bas : changer la hauteur ; « – » : réduire.",
     scope: "client", config: true, type: Boolean, default: true, onChange: () => dessinerPalette()
   });
   game.settings.register(MOD, "liste", {
@@ -186,21 +186,31 @@ function trouverStatut(nom) {
   return s ?? null;
 }
 
+/* Palette compacte : les états principaux visibles (Déstabilisé… Très vulnérable, Déconnecté), le reste en
+   défilant à la molette. Hauteur réglable par la poignée du bas, « – » pour la réduire à sa poignée.
+   Aussi pour les joueurs (ils ne peuvent changer que leurs propres jetons). Place et taille mémorisées par joueur. */
 function dessinerPalette() {
   let div = document.getElementById("torg-palette");
-  if (!game.user.isGM) { div?.remove(); return; }
   if (!div) { div = document.createElement("div"); div.id = "torg-palette"; document.body.appendChild(div); }
   if (!game.settings.get(MOD, "palette")) return div.classList.add("cache");
   div.classList.remove("cache");
+  const pos = game.settings.get(MOD, "palettePos") ?? {};
+  div.classList.toggle("reduite", !!pos.reduite);
 
   const entrees = game.settings.get(MOD, "liste").split(",").map(t => t.trim()).filter(Boolean);
   div.innerHTML = "";
-  // Poignée : glisser pour déplacer la palette, double-clic pour la remettre à sa place
+  // Poignée : glisser pour déplacer la palette, double-clic pour la remettre à sa place ; « – » pour la réduire
   const poignee = document.createElement("div");
   poignee.className = "tp-poignee";
   poignee.dataset.tooltip = "Glisser pour déplacer · double-clic : remettre à sa place";
-  poignee.innerHTML = '<i class="fa-solid fa-grip-lines"></i>';
+  poignee.innerHTML = '<i class="fa-solid fa-grip-lines"></i><a class="tp-reduire" data-tooltip="Réduire / déplier"><i class="fa-solid fa-minus"></i></a>';
+  poignee.querySelector(".tp-reduire").addEventListener("click", async (ev) => {
+    ev.stopPropagation();
+    const p = game.settings.get(MOD, "palettePos") ?? {};
+    await game.settings.set(MOD, "palettePos", { ...p, reduite: !p.reduite }); div.classList.toggle("reduite", !p.reduite); placerPalette();
+  });
   poignee.addEventListener("pointerdown", (ev) => {
+    if (ev.target.closest(".tp-reduire")) return;
     ev.preventDefault();
     const r = div.getBoundingClientRect(), dx = ev.clientX - r.left, dy = ev.clientY - r.top;
     const bouger = (e) => {
@@ -209,14 +219,16 @@ function dessinerPalette() {
     };
     const lacher = () => {
       window.removeEventListener("pointermove", bouger); window.removeEventListener("pointerup", lacher);
-      game.settings.set(MOD, "palettePos", { left: parseInt(div.style.left), top: parseInt(div.style.top) });
+      const p = game.settings.get(MOD, "palettePos") ?? {};
+      game.settings.set(MOD, "palettePos", { ...p, left: parseInt(div.style.left), top: parseInt(div.style.top) });
     };
     window.addEventListener("pointermove", bouger); window.addEventListener("pointerup", lacher);
   });
-  poignee.addEventListener("dblclick", async () => { await game.settings.set(MOD, "palettePos", {}); placerPalette(); });
+  poignee.addEventListener("dblclick", async (ev) => { if (ev.target.closest(".tp-reduire")) return; const p = game.settings.get(MOD, "palettePos") ?? {}; await game.settings.set(MOD, "palettePos", { hauteur: p.hauteur, reduite: p.reduite }); placerPalette(); });
   div.appendChild(poignee);
+  const liste = document.createElement("div"); liste.className = "tp-liste";
   for (const nom of entrees) {
-    if (nom === "|") { const sep = document.createElement("div"); sep.className = "tp-sep"; div.appendChild(sep); continue; }
+    if (nom === "|") { const sep = document.createElement("div"); sep.className = "tp-sep"; liste.appendChild(sep); continue; }
     const statut = trouverStatut(nom);
     const b = document.createElement("button");
     b.type = "button";
@@ -230,15 +242,38 @@ function dessinerPalette() {
       b.dataset.tooltip = `« ${nom} » introuvable : clique sur ? pour voir les noms exacts`;
       b.textContent = "?";
     }
-    div.appendChild(b);
+    liste.appendChild(b);
   }
   const aide = document.createElement("button");
   aide.type = "button"; aide.className = "tp-aide"; aide.textContent = "?";
   aide.dataset.tooltip = "Lister dans le chat les noms d'états disponibles";
   aide.addEventListener("click", listerStatuts);
-  div.appendChild(aide);
+  liste.appendChild(aide);
+  div.appendChild(liste);
+  // Hauteur : par défaut jusqu'à « Déconnecté » (le premier bouton après le séparateur) ; réglable par la poignée du bas
+  const bas = document.createElement("div"); bas.className = "tp-hauteur"; bas.dataset.tooltip = "Glisser pour changer la hauteur · double-clic : hauteur d'origine";
+  bas.addEventListener("pointerdown", (ev) => {
+    ev.preventDefault(); const y0 = ev.clientY, h0 = liste.clientHeight;
+    const bouger = (e) => { liste.style.maxHeight = `${Math.max(40, Math.min(window.innerHeight - 120, h0 + e.clientY - y0))}px`; };
+    const lacher = () => {
+      window.removeEventListener("pointermove", bouger); window.removeEventListener("pointerup", lacher);
+      const p = game.settings.get(MOD, "palettePos") ?? {}; game.settings.set(MOD, "palettePos", { ...p, hauteur: liste.clientHeight });
+    };
+    window.addEventListener("pointermove", bouger); window.addEventListener("pointerup", lacher);
+  });
+  bas.addEventListener("dblclick", async () => { const p = game.settings.get(MOD, "palettePos") ?? {}; delete p.hauteur; await game.settings.set(MOD, "palettePos", p); hauteurPalette(); });
+  div.appendChild(bas);
+  hauteurPalette();
   placerPalette();
   marquerActifs();
+}
+function hauteurPalette() {
+  const div = document.getElementById("torg-palette"), liste = div?.querySelector(".tp-liste"); if (!liste) return;
+  const h = (game.settings.get(MOD, "palettePos") ?? {}).hauteur;
+  if (Number.isFinite(h)) { liste.style.maxHeight = `${h}px`; return; }
+  const sep = liste.querySelector(".tp-sep"), apres = sep?.nextElementSibling;
+  const cible = apres ?? liste.children[Math.min(4, liste.children.length - 1)];
+  liste.style.maxHeight = cible ? `${cible.offsetTop - liste.offsetTop + cible.offsetHeight + 2}px` : "";
 }
 
 function placerPalette() {
@@ -3552,45 +3587,26 @@ const JC = {
       ${JC.detailModifs(T)}
       ${lignesCibles}</div>`;
   },
-  construire() {
-    if (JC.el) return JC.el;
-    const el = document.createElement("div");
-    el.id = "te-journal-combat";
-    el.innerHTML = `<header><i class="fa-solid fa-scroll"></i> Journal de combat
-      <a class="te-jc-vider" data-tooltip="Vider l'affichage (le chat n'est pas touché)"><i class="fa-solid fa-broom"></i></a>
-      <a class="te-jc-fermer" data-tooltip="Fermer (Maj+J)"><i class="fa-solid fa-xmark"></i></a></header>
-      <div class="te-jc-liste"></div>`;
-    document.body.appendChild(el);
-    const pos = game.settings.get(MOD, "journalPos") ?? {};
-    Object.assign(el.style, { left: `${pos.left ?? 60}px`, top: `${pos.top ?? Math.max(60, window.innerHeight - 560)}px`, width: `${pos.width ?? 470}px`, height: `${pos.height ?? 380}px` });
-    el.querySelector(".te-jc-fermer").addEventListener("click", () => JC.fermer());
-    el.querySelector(".te-jc-vider").addEventListener("click", () => { el.querySelector(".te-jc-liste").innerHTML = ""; JC.videApres = Date.now(); });
-    // déplacer par l'en-tête
-    const tete = el.querySelector("header");
-    tete.addEventListener("pointerdown", (ev) => {
-      if (ev.target.closest("a")) return;
-      const x0 = ev.clientX - el.offsetLeft, y0 = ev.clientY - el.offsetTop;
-      const bouger = (e) => { el.style.left = `${Math.max(0, e.clientX - x0)}px`; el.style.top = `${Math.max(0, e.clientY - y0)}px`; };
-      const lacher = () => { window.removeEventListener("pointermove", bouger); window.removeEventListener("pointerup", lacher); JC.memoriser(); };
-      window.addEventListener("pointermove", bouger); window.addEventListener("pointerup", lacher);
-    });
-    new ResizeObserver(foundry.utils.debounce(() => JC.memoriser(), 400)).observe(el);
-    JC.el = el; return el;
-  },
-  memoriser() {
-    const el = JC.el; if (!el || el.style.display === "none") return;
-    game.settings.set(MOD, "journalPos", { left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight });
-  },
+  /* Fenêtre Foundry standard (ApplicationV2) : déplaçable, redimensionnable, et détachable sur un autre écran
+     (bouton « Détacher » de Foundry 14). JC.el = la fenêtre ; on cherche toujours la liste DEDANS (pas dans document),
+     pour que ça marche aussi quand la fenêtre est dans une autre fenêtre du navigateur. */
+  app: null,
+  estOuvert: () => !!JC.app?.rendered,
+  construire() { if (!JC.app) JC.app = new JournalCombatApp(); return JC.app; },
+  memoriser: foundry.utils.debounce(() => {
+    const p = JC.app?.position; if (!JC.estOuvert() || !p || JC.app.window?.windowId) return;   // détachée : on garde la place dans Foundry
+    game.settings.set(MOD, "journalPos", { left: p.left, top: p.top, width: p.width, height: p.height });
+  }, 400),
   videApres: 0,
   remplir() {
-    const liste = JC.construire().querySelector(".te-jc-liste");
+    const liste = JC.el?.querySelector(".te-jc-liste"); if (!liste) return;
     const msgs = game.messages.contents.filter(m => JC.estEntree(m) && m.timestamp > JC.videApres).slice(-JC.max);
     liste.innerHTML = msgs.map(m => JC.ligne(m)).filter(Boolean).join("");
     liste.scrollTop = liste.scrollHeight;
   },
   maj(msg) {
-    if (!JC.el || JC.el.style.display === "none" || !JC.estEntree(msg)) return;
-    const liste = JC.el.querySelector(".te-jc-liste");
+    if (!JC.estOuvert() || !JC.estEntree(msg)) return;
+    const liste = JC.el?.querySelector(".te-jc-liste"); if (!liste) return;
     const html = JC.ligne(msg); if (!html) return;
     const ancien = liste.querySelector(`[data-id="${msg.id}"]`);
     const bas = liste.scrollHeight - liste.scrollTop - liste.clientHeight < 30;
@@ -3598,15 +3614,35 @@ const JC = {
     while (liste.children.length > JC.max) liste.firstElementChild.remove();
     if (bas || !ancien) liste.scrollTop = liste.scrollHeight;
   },
-  ouvrir() { JC.construire().style.display = ""; JC.remplir(); },
-  fermer() { if (JC.el) JC.el.style.display = "none"; },
-  basculer() { if (!actif("journal")) return ui.notifications.info("Journal de combat désactivé (Fonctions Torg-MJ)."); (JC.el && JC.el.style.display !== "none") ? JC.fermer() : JC.ouvrir(); }
+  async ouvrir() {
+    const app = JC.construire();
+    if (!app.rendered) {
+      const pos = game.settings.get(MOD, "journalPos") ?? {};
+      await app.render({ force: true, position: { left: pos.left ?? 60, top: pos.top ?? Math.max(60, window.innerHeight - 560), width: pos.width ?? 470, height: pos.height ?? 380 } });
+    } else app.bringToFront?.();
+    JC.el = app.element; JC.remplir();
+  },
+  fermer() { JC.app?.close(); },
+  basculer() { if (!actif("journal")) return ui.notifications.info("Journal de combat désactivé (Fonctions Torg-MJ)."); JC.estOuvert() ? JC.fermer() : JC.ouvrir(); }
 };
+class JournalCombatApp extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-journal-combat", classes: ["te-jc-app"],
+    window: { title: "Journal de combat", icon: "fa-solid fa-scroll", resizable: true,
+      controls: [{ action: "vider", icon: "fa-solid fa-broom", label: "Vider l'affichage (le chat n'est pas touché)" }] },
+    position: { width: 470, height: 380 },
+    actions: { vider: function () { const l = this.element?.querySelector(".te-jc-liste"); if (l) l.innerHTML = ""; JC.videApres = Date.now(); } }
+  };
+  async _renderHTML() { const d = document.createElement("div"); d.className = "te-jc-liste"; return d; }
+  _replaceHTML(result, content) { if (!content.querySelector(".te-jc-liste")) content.replaceChildren(result); JC.el = this.element; }
+  setPosition(position) { const r = super.setPosition(position); JC.memoriser(); return r; }
+  _onClose(options) { super._onClose?.(options); JC.el = null; }
+}
 globalThis.TorgJournalCombat = JC;
 Hooks.on("createChatMessage", (m) => setTimeout(() => JC.maj(m), 50));
 Hooks.on("updateChatMessage", (m) => JC.maj(m));
 Hooks.on("deleteChatMessage", (m) => JC.el?.querySelector(`[data-id="${m.id}"]`)?.remove());
-Hooks.on("updateActor", (a, ch) => { if (foundry.utils.hasProperty(ch, `flags.${MOD}.connu`) && JC.el?.style.display !== "none" && JC.el) JC.remplir(); });
+Hooks.on("updateActor", (a, ch) => { if (foundry.utils.hasProperty(ch, `flags.${MOD}.connu`) && JC.estOuvert()) JC.remplir(); });
 Hooks.on("updateCombat", (c, ch) => { if (ch.round === 1 && actif("journal") && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
 Hooks.on("combatStart", () => { if (actif("journal") && game.settings.get(MOD, "journalAuto")) JC.ouvrir(); });
 
