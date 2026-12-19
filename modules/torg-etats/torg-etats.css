@@ -502,3 +502,6 @@ body.te-sans-scenes #scene-navigation { display: none !important; }
 #te-journal-combat .te-jc-mod b.neg { color: #ff8a80; }
 #te-journal-combat .te-jc-mod b.pos { color: #7fd17f; }
 #te-journal-combat .te-jc-mod > div { padding: 2px 0 2px 12px; opacity: .9; }
+
+/* ===== 83. Barre de navigation des scènes masquée (MJ) ===== */
+body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none !important; }

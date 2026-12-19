@@ -139,30 +139,63 @@ async function rangerScenes(s, arbo, version) {
   if (!game.user.isGM || !globalThis.Scene) return;
   try {
     const fait = game.settings.get(MOD, "arboScenes") ?? {};
+    const deja = (fait[s.cle] ?? 0) >= version;
     const parent = game.folders.find(f => f.type === "Scene" && f.name === s.dossierScenes && !f.folder)
       ?? await Folder.create({ name: s.dossierScenes, type: "Scene", color: "#7a5c1e", sorting: "m" });
     if (parent.sorting !== "m") await parent.update({ sorting: "m" });
     const maj = [], dossiers = [];
-    for (const [i, d] of arbo.entries()) {
-      let f = game.folders.find(x => x.type === "Scene" && x.name === d.dossier && x.folder?.id === parent.id);
-      if (!f) f = await Folder.create({ name: d.dossier, type: "Scene", folder: parent.id, sorting: "m", sort: (i + 1) * 1000, color: d.couleur ?? null });
-      else dossiers.push({ _id: f.id, sort: (i + 1) * 1000, sorting: "m" });
-      for (const [j, id] of d.scenes.entries()) {
-        const sc = game.scenes.get(id); if (!sc) continue;
-        const deja = (fait[s.cle] ?? 0) >= version;
-        const aMoi = sc.getFlag(MOD, "cle") === s.cle;
-        // déjà rangé pour cette version : on ne revient que sur nos propres scènes restées hors de l'arborescence
-        if (deja && (!aMoi || sc.folder?.id !== parent.id)) continue;
-        if (sc.folder?.id !== f.id || sc.sort !== (j + 1) * 1000) maj.push({ _id: id, folder: f.id, sort: (j + 1) * 1000 });
+    const niveau = async (liste, pere) => {
+      for (const [i, d] of liste.entries()) {
+        let f = game.folders.find(x => x.type === "Scene" && x.name === d.dossier && x.folder?.id === pere.id);
+        if (!f) f = await Folder.create({ name: d.dossier, type: "Scene", folder: pere.id, sorting: "m", sort: (i + 1) * 1000, color: d.couleur ?? null });
+        else if (!deja) dossiers.push({ _id: f.id, sort: (i + 1) * 1000, sorting: "m" });
+        for (const [j, id] of (d.scenes ?? []).entries()) {
+          const sc = game.scenes.get(id); if (!sc) continue;
+          const aMoi = sc.getFlag(MOD, "cle") === s.cle;
+          // déjà rangé pour cette version : on ne revient que sur nos propres scènes restées hors de l'arborescence
+          if (deja && (!aMoi || sc.folder?.id !== parent.id)) continue;
+          if (sc.folder?.id !== f.id || sc.sort !== (j + 1) * 1000) maj.push({ _id: id, folder: f.id, sort: (j + 1) * 1000 });
+        }
+        if (d.sous?.length) await niveau(d.sous, f);
       }
-    }
+    };
+    await niveau(arbo, parent);
     if (dossiers.length) await Folder.updateDocuments(dossiers);
     if (maj.length) await Scene.updateDocuments(maj);
-    if ((fait[s.cle] ?? 0) < version) {
+    if (!deja) {
       await game.settings.set(MOD, "arboScenes", { ...fait, [s.cle]: version });
       if (maj.length) ui.notifications.info(`${s.nom} : ${maj.length} scène(s) rangée(s) par acte dans « ${s.dossierScenes} ».`);
     }
   } catch (e) { console.warn(`${MOD} | rangement des scènes`, e); }
+}
+
+// Liens scène → journal ({ liensScenes: [{ scene, pages: [noms] }] }) : sur chaque scène créée par le module,
+// une épingle « Narration » (note de carte native, MJ seul) par page qui décrit l'image, empilées sur le bord gauche.
+// Clic : ouvre le journal sur la bonne page, on navigue ensuite normalement. Jamais en double ; une épingle déplacée reste où on l'a mise.
+async function lierScenes(s, liens) {
+  if (!game.user.isGM) return;
+  const j = game.journal.find(x => x.getFlag(MOD, "cle") === s.cle); if (!j) return;
+  let n = 0;
+  for (const l of liens ?? []) {
+    const sc = game.scenes.get(l.scene); if (!sc || sc.getFlag(MOD, "cle") !== s.cle) continue;
+    const g = sc.grid?.size || 100, ox = Math.ceil((sc.width * (sc.padding ?? 0)) / g) * g, oy = Math.ceil((sc.height * (sc.padding ?? 0)) / g) * g;
+    const taille = Math.max(40, Math.round(Math.min(sc.width, sc.height) / 14));
+    const nouvelles = [];
+    for (const [i, nom] of (l.pages ?? []).entries()) {
+      const pg = j.pages.find(p => p.name === nom); if (!pg) continue;
+      const deja = sc.notes.find(no => no.getFlag(MOD, "auto") === nom);
+      if (deja) { if (deja.pageId !== pg.id || deja.entryId !== j.id) await deja.update({ entryId: j.id, pageId: pg.id }); continue; }   // journal refait : la page a changé d'identifiant
+      nouvelles.push({ entryId: j.id, pageId: pg.id, x: ox + Math.round(taille * 0.9), y: oy + Math.round(taille * (0.9 + i * 1.6)),
+        text: `📖 ${nom.replace(/\s*[🗺️🖼️\uFE0F]+/gu, "").trim()}`, texture: { src: "icons/svg/book.svg", tint: "#d4a937" },
+        iconSize: taille, fontSize: Math.max(18, Math.round(taille * 0.45)), textAnchor: CONST.TEXT_ANCHOR_POINTS.RIGHT,
+        flags: { [MOD]: { type: "narration", auto: nom } } });
+    }
+    if (nouvelles.length) { try { await sc.createEmbeddedDocuments("Note", nouvelles); n += nouvelles.length; } catch (e) { console.warn(`${MOD} | épingles de ${sc.name}`, e); } }
+  }
+  if (n) {
+    ui.notifications.info(`${s.nom} : ${n} lien(s) vers le journal posé(s) sur les scènes illustrées (épingles 📖, visibles par le MJ seul).`);
+    try { if (!game.settings.get("core", "notesDisplayToggle")) await game.settings.set("core", "notesDisplayToggle", true); } catch (e) {}
+  }
 }
 
 async function dossier(nom) {
@@ -182,7 +215,7 @@ async function installer(s) {
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
   const version = Math.max(s.version, Number(json?.version) || 0);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
-  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) return;
+  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) { if (json?.liensScenes) await lierScenes(s, json.liensScenes); return; }
   let donnees = json ? pagesJSON(json) : pages(html);
   if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
@@ -198,6 +231,7 @@ async function installer(s) {
       flags: { [MOD]: { cle: s.cle, version } } });
     ui.notifications.info(`${s.nom} : journal créé dans le dossier « ${s.dossier} ».`);
   }
+  if (json?.liensScenes) await lierScenes(s, json.liensScenes);
 }
 
 Hooks.once("ready", async () => {

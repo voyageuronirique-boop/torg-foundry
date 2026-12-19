@@ -3665,7 +3665,9 @@ function placerNettoyage() {
   const p = canvas.stage.worldTransform.apply(new PIXI.Point(r.x, r.y));
   const cv = canvas.app.view.getBoundingClientRect();
   const gauche = Math.round((document.getElementById("scene-controls")?.getBoundingClientRect().right ?? 50) + 6);
-  const haut = Math.round((document.getElementById("navigation")?.getBoundingClientRect().bottom ?? 40) + 6);
+  const nav = ui.nav?.element ?? document.getElementById("scene-navigation") ?? document.getElementById("navigation");
+  const navVisible = nav && nav.offsetParent !== null && getComputedStyle(nav).display !== "none";
+  const haut = Math.round((navVisible ? nav.getBoundingClientRect().bottom : 8) + 6);   // sous la barre de navigation des scènes (Foundry 14 : #scene-navigation)
   const x = Math.min(Math.max(cv.left + p.x + 6, gauche), window.innerWidth - b.offsetWidth - 320);
   const y = Math.min(Math.max(cv.top + p.y + 6, haut), window.innerHeight - 60);
   b.style.left = `${x}px`; b.style.top = `${y}px`;
@@ -4123,7 +4125,9 @@ function placerSelection() {
   const rn = n && n.style.display !== "none" ? n.getBoundingClientRect() : null;
   if (rn && rn.width) { b.style.left = `${Math.round(rn.right + 8)}px`; b.style.top = `${Math.round(rn.top)}px`; return; }
   const gauche = Math.round((document.getElementById("scene-controls")?.getBoundingClientRect().right ?? 50) + 6);
-  const haut = Math.round((document.getElementById("navigation")?.getBoundingClientRect().bottom ?? 40) + 6);
+  const nav = ui.nav?.element ?? document.getElementById("scene-navigation") ?? document.getElementById("navigation");
+  const navVisible = nav && nav.offsetParent !== null && getComputedStyle(nav).display !== "none";
+  const haut = Math.round((navVisible ? nav.getBoundingClientRect().bottom : 8) + 6);   // sous la barre de navigation des scènes (Foundry 14 : #scene-navigation)
   b.style.left = `${gauche}px`; b.style.top = `${haut}px`;
 }
 let _teSelPrevu = false;
@@ -7849,3 +7853,17 @@ Hooks.once("ready", () => setTimeout(async () => {
     await game.settings.set(MOD, "rangementCopies", true);
   } catch (e) { console.warn("Torg-MJ | rangement des copies", e); }
 }, 4000));
+
+
+/* ===== 83. Barre de navigation des scènes (en haut à gauche) masquée pour le MJ =====
+   Jérémy préfère l'onglet Scènes (à droite, avec les vignettes). Réglage client, coché par défaut pour le MJ ;
+   les joueurs gardent la barre (elle ne montre que les scènes que le MJ y a mises). */
+Hooks.once("init", () => game.settings.register(MOD, "masquerNavScenes", {
+  name: "Masquer la barre de navigation des scènes (MJ)",
+  hint: "La barre de scènes en haut à gauche est cachée ; on navigue par l'onglet Scènes à droite.",
+  scope: "client", config: true, type: Boolean, default: true,
+  onChange: () => { appliquerNavScenes(); setTimeout(placerNettoyage, 50); }
+}));
+function appliquerNavScenes() { document.body.classList.toggle("te-sans-nav", !!(game.user?.isGM && game.settings.get(MOD, "masquerNavScenes"))); }
+Hooks.once("ready", () => { appliquerNavScenes(); setTimeout(placerNettoyage, 300); });
+Hooks.on("renderSceneNavigation", () => setTimeout(placerNettoyage, 50));
