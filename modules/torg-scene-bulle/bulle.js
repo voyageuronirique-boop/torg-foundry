@@ -25,14 +25,48 @@ Hooks.once("init", () => {
 
 function estMasquee() { return document.body.classList.contains("tsb-masquee"); }
 
-function masquer() { document.body.classList.add("tsb-masquee"); majBulle(); }
+/* Plusieurs cartes masquées = plusieurs bulles (une par scène). Clic : rappeler cette carte ;
+ * ✕ : fermer la bulle ; clic droit (MJ) : montrer cette carte à tous les joueurs. Mémorisé par joueur et par monde. */
+const cleCachees = () => `${MOD}.cachees.${game.world?.id ?? ""}`;
+let cachees = [];
+const sauverCachees = () => { try { localStorage.setItem(cleCachees(), JSON.stringify(cachees)); } catch (e) {} };
+let _tsbAttente = null;   // scène à afficher dès qu'elle sera chargée
 
+function masquer() {
+  const sc = canvas?.scene;
+  if (sc && !cachees.some(c => c.id === sc.id)) { cachees.push({ id: sc.id, nom: sc.navName || sc.name }); sauverCachees(); }
+  document.body.classList.add("tsb-masquee"); rendreBulles();
+}
+function retirer(id) { cachees = cachees.filter(c => c.id !== id); sauverCachees(); rendreBulles(); }
 function afficher({ centrer = false } = {}) {
   document.body.classList.remove("tsb-masquee");
+  if (canvas?.scene) retirer(canvas.scene.id);
   if (centrer) centrerSurMonPerso();
 }
-
+function rappeler(id) {
+  const sc = game.scenes.get(id);
+  if (!sc) return retirer(id);
+  if (canvas?.scene?.id === id) return afficher({ centrer: true });
+  _tsbAttente = id; sc.view();
+}
 function basculer() { estMasquee() ? afficher({ centrer: true }) : masquer(); }
+
+/* MJ : montrer une carte à tous les joueurs (elle devient la scène active, et elle réapparaît chez ceux qui l'avaient masquée) */
+async function montrerATous(id) {
+  if (!game.user.isGM) return;
+  const sc = game.scenes.get(id ?? canvas?.scene?.id); if (!sc) return;
+  try {
+    if (!sc.active) await sc.activate();
+    await sc.setFlag(MOD, "montrer", Date.now());
+    if (canvas?.scene?.id !== sc.id) { _tsbAttente = sc.id; await sc.view(); } else afficher();
+    ui.notifications.info(`« ${sc.navName || sc.name} » est montrée à tous les joueurs.`);
+  } catch (e) { console.warn("torg-scene-bulle | montrer", e); }
+}
+Hooks.on("updateScene", (sc, ch) => {
+  if (!foundry.utils.hasProperty(ch, `flags.${MOD}.montrer`)) return;
+  retirer(sc.id);
+  if (canvas?.scene?.id === sc.id) afficher(); else _tsbAttente = sc.id;
+});
 
 function monJeton() {
   const perso = game.user.character;
@@ -45,38 +79,60 @@ function centrerSurMonPerso() {
   if (t) canvas.animatePan({ x: t.center.x, y: t.center.y, duration: 400 });
 }
 
-function majBulle() {
-  const bulle = document.getElementById("tsb-bulle");
-  if (!bulle) return;
-  const img = game.user.character?.img;
-  bulle.innerHTML = (img ? `<img src="${img}" alt="">` : `<i class="fa-solid fa-map fa-2x"></i>`) + `<span>Carte</span>`;
+function rendreBulles() {
+  const zone = document.getElementById("tsb-bulle");
+  if (!zone) return;
+  cachees = cachees.filter(c => game.scenes.get(c.id));
+  zone.classList.toggle("tsb-vide", !cachees.length);
+  const perso = game.user.character?.img;
+  zone.replaceChildren(...cachees.map(c => {
+    const sc = game.scenes.get(c.id), img = sc?.thumb || perso;
+    const b = document.createElement("div"); b.className = "tsb-une"; b.dataset.scene = c.id;
+    b.dataset.tooltip = `<b>${foundry.utils.escapeHTML(c.nom)}</b><br>clic : rappeler la carte${game.user.isGM ? "<br>clic droit : la montrer à tous les joueurs" : ""}<br>✕ : fermer la bulle`;
+    b.innerHTML = (img ? `<img src="${img}" alt="">` : `<i class="fa-solid fa-map fa-2x"></i>`) + `<span>${foundry.utils.escapeHTML(c.nom)}</span><a class="tsb-x" aria-label="Fermer">✕</a>`;
+    if (game.user.isGM) b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); montrerATous(c.id); });
+    return b;
+  }));
 }
+const majBulle = rendreBulles;
 
 Hooks.once("ready", () => {
+  try { cachees = JSON.parse(localStorage.getItem(cleCachees()) ?? "[]"); } catch (e) { cachees = []; }
   const fermer = document.createElement("button");
   fermer.id = "tsb-fermer"; fermer.type = "button";
   fermer.innerHTML = `<i class="fa-solid fa-xmark"></i> Masquer la carte`;
   fermer.dataset.tooltip = "Voir seulement le fond d'écran (Maj+M)";
   fermer.addEventListener("click", masquer);
 
-  const bulle = document.createElement("button");
-  bulle.id = "tsb-bulle"; bulle.type = "button";
-  bulle.dataset.tooltip = "Rappeler la carte (Maj+M)";
-  rendreDeplacable(bulle, () => afficher({ centrer: true }));
-
+  const bulle = document.createElement("div");
+  bulle.id = "tsb-bulle";
+  rendreDeplacable(bulle, (cible) => {
+    const une = cible?.closest?.(".tsb-une"); if (!une) return;
+    if (cible.closest(".tsb-x")) return retirer(une.dataset.scene);
+    rappeler(une.dataset.scene);
+  });
   document.body.append(fermer, bulle);
-  majBulle();
+
+  if (game.user.isGM) {
+    const montrer = document.createElement("button");
+    montrer.id = "tsb-montrer"; montrer.type = "button";
+    montrer.innerHTML = `<i class="fa-solid fa-eye"></i> Montrer à tous`;
+    montrer.dataset.tooltip = "Rendre cette carte active et l'afficher chez tous les joueurs (même s'ils l'avaient masquée)";
+    montrer.addEventListener("click", () => montrerATous());
+    document.body.append(montrer);
+  }
+  rendreBulles();
 
   // Tout ce qui recentre la vue (ex. le bouton « cible » de la fiche pour retrouver son jeton) rappelle aussi la carte
   const Canvas = foundry.canvas?.Canvas ?? globalThis.Canvas;
   const original = Canvas?.prototype?.animatePan;
   if (original) {
     Canvas.prototype.animatePan = function (...args) {
-      if (estMasquee()) document.body.classList.remove("tsb-masquee");
+      if (estMasquee()) { document.body.classList.remove("tsb-masquee"); if (canvas?.scene) retirer(canvas.scene.id); }
       return original.apply(this, args);
     };
   }
-  console.log("torg-scene-bulle | v1.1 chargé");
+  console.log("torg-scene-bulle | v1.5 chargé");
 });
 
 // La bulle se déplace en la faisant glisser ; un simple clic rappelle la carte. Sa place est mémorisée.
@@ -105,7 +161,7 @@ function rendreDeplacable(el, auClic) {
       if (glisse) {
         const r2 = el.getBoundingClientRect();
         try { localStorage.setItem(CLE_POS, JSON.stringify({ x: r2.left, y: r2.top })); } catch (e) {}
-      } else auClic();
+      } else auClic(ev.target);
     };
     el.addEventListener("pointermove", bouger);
     el.addEventListener("pointerup", lacher);
@@ -121,7 +177,11 @@ function placer(el, x, y) {
 
 Hooks.on("canvasReady", () => {
   document.body.classList.toggle("tsb-sans-scene", !canvas?.scene);
-  if (game.settings.get(MOD, "rouvrirAuChangement")) document.body.classList.remove("tsb-masquee");
+  const id = canvas?.scene?.id;
+  if (_tsbAttente && _tsbAttente === id) { _tsbAttente = null; afficher({ centrer: true }); }
+  else if (game.settings.get(MOD, "rouvrirAuChangement")) { document.body.classList.remove("tsb-masquee"); if (id) retirer(id); }
+  else document.body.classList.toggle("tsb-masquee", !!id && cachees.some(c => c.id === id));
+  rendreBulles();
 });
 Hooks.on("updateUser", (user) => { if (user.id === game.user.id) majBulle(); });
 
