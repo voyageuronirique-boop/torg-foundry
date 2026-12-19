@@ -179,16 +179,24 @@ async function lierScenes(s, liens) {
   for (const l of liens ?? []) {
     const sc = game.scenes.get(l.scene); if (!sc || sc.getFlag(MOD, "cle") !== s.cle) continue;
     const g = sc.grid?.size || 100, ox = Math.ceil((sc.width * (sc.padding ?? 0)) / g) * g, oy = Math.ceil((sc.height * (sc.padding ?? 0)) / g) * g;
-    const taille = Math.max(40, Math.round(Math.min(sc.width, sc.height) / 14));
+    const taille = Math.max(56, Math.round(Math.min(sc.width, sc.height) / 11));
     const nouvelles = [];
     for (const [i, nom] of (l.pages ?? []).entries()) {
       const pg = j.pages.find(p => p.name === nom); if (!pg) continue;
+      // Bord gauche, à partir du tiers de la hauteur : le coin haut-gauche est caché par les outils et la carte en fenêtre
+      const px = ox + Math.round(Math.max(taille, sc.width * 0.06)), py = oy + Math.round(sc.height * 0.3 + i * taille * 1.7);
       const deja = sc.notes.find(no => no.getFlag(MOD, "auto") === nom);
-      if (deja) { if (deja.pageId !== pg.id || deja.entryId !== j.id) await deja.update({ entryId: j.id, pageId: pg.id }); continue; }   // journal refait : la page a changé d'identifiant
-      nouvelles.push({ entryId: j.id, pageId: pg.id, x: ox + Math.round(taille * 0.9), y: oy + Math.round(taille * (0.9 + i * 1.6)),
+      if (deja) {
+        const maj = {};
+        if (deja.pageId !== pg.id || deja.entryId !== j.id) Object.assign(maj, { entryId: j.id, pageId: pg.id });   // journal refait : la page a changé d'identifiant
+        if (!deja.getFlag(MOD, "v2")) Object.assign(maj, { x: px, y: py, iconSize: taille, [`flags.${MOD}.v2`]: true });   // 1re version posée dans le coin : on la sort de là une fois
+        if (Object.keys(maj).length) await deja.update(maj);
+        continue;
+      }
+      nouvelles.push({ entryId: j.id, pageId: pg.id, x: px, y: py,
         text: `📖 ${nom.replace(/\s*[🗺️🖼️\uFE0F]+/gu, "").trim()}`, texture: { src: "icons/svg/book.svg", tint: "#d4a937" },
         iconSize: taille, fontSize: Math.max(18, Math.round(taille * 0.45)), textAnchor: CONST.TEXT_ANCHOR_POINTS.RIGHT,
-        flags: { [MOD]: { type: "narration", auto: nom } } });
+        flags: { [MOD]: { type: "narration", auto: nom, v2: true } } });
     }
     if (nouvelles.length) { try { await sc.createEmbeddedDocuments("Note", nouvelles); n += nouvelles.length; } catch (e) { console.warn(`${MOD} | épingles de ${sc.name}`, e); } }
   }
