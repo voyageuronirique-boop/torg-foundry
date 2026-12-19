@@ -150,7 +150,22 @@ function appliquerCadre() {
     } else board.style.clipPath = "";
   }
   if (el && cadre.actif) { const { x, y, w, h } = rectCadre(); Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` }); }
+  ajusterZoomMin();
   Hooks.callAll("torgCadreCarte", cadre.actif);
+}
+/* Dézoom : Foundry limite le zoom arrière d'après la taille de TOUT l'écran. Dans une petite fenêtre,
+ * on ne pouvait donc pas voir la carte entière. On abaisse la limite pour que la scène tienne dans le cadre
+ * (avec une marge), et on remet la limite d'origine en plein écran. */
+function ajusterZoomMin() {
+  try {
+    const d = canvas?.dimensions, s = d?.scale; if (!s) return;
+    if (s._tsbMin === undefined) s._tsbMin = s.min;
+    if (cadre.actif && !estMasquee()) {
+      const r = rectCadre();
+      const tenir = 0.9 * Math.min(r.w / (d.sceneWidth || d.width), r.h / (d.sceneHeight || d.height));
+      s.min = Math.max(0.02, Math.min(s._tsbMin, tenir));
+    } else s.min = s._tsbMin;
+  } catch (e) { console.warn("torg-scene-bulle | zoom minimum", e); }
 }
 function basculerFenetre(actif = !cadre.actif) {
   cadre.actif = actif; sauverCadre();
