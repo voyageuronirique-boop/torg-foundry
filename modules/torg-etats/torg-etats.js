@@ -7811,3 +7811,41 @@ Hooks.on("getSceneControlButtons", (controls) => {
   } catch (e) { console.warn("Torg-MJ | bouton mode libre", e); }
 });
 Hooks.on("canvasReady", () => { try { ui.controls?.render?.(); } catch (e) {} });
+
+/* ===== 82. Fiches venues d'un compendium avec un dossier inconnu =====
+   Glisser un véhicule ou une menace d'un compendium sur une carte crée une copie dans le monde, qui garde
+   l'identifiant de dossier du compendium : ce dossier n'existe pas dans le monde, la fiche s'affiche en vrac.
+   - À l'avenir : la copie est rangée dans « Importés des compendiums » (Véhicules / Menaces / Personnages).
+   - Une seule fois (validé par Jérémy le 19/12) : les copies déjà en vrac sont rangées, sans rien supprimer :
+     celles qu'utilise un jeton → « Posés sur les cartes », les autres → « À trier – copies de compendium ». */
+const IMPORTS = { racine: "Importés des compendiums", vehicle: "Véhicules", threat: "Menaces", stormknight: "Personnages" };
+Hooks.once("init", () => game.settings.register(MOD, "rangementCopies", { scope: "world", config: false, type: Boolean, default: false }));
+const dossierActeur = (nom, parent = null) => game.folders.find(f => f.type === "Actor" && f.name === nom && (f.folder?.id ?? null) === (parent?.id ?? null));
+async function assurerDossierActeur(nom, parent = null, couleur = "#5a4a2a") {
+  return dossierActeur(nom, parent) ?? await Folder.create({ name: nom, type: "Actor", folder: parent?.id ?? null, color: couleur });
+}
+Hooks.on("preCreateActor", (doc, data) => {
+  try {
+    const f = data.folder; if (!f || game.folders.get(f)) return;
+    const racine = dossierActeur(IMPORTS.racine);
+    const sous = racine ? dossierActeur(IMPORTS[doc.type] ?? "Autres", racine) : null;
+    doc.updateSource({ folder: sous?.id ?? racine?.id ?? null });
+  } catch (e) { console.warn("Torg-MJ | rangement d'une copie", e); }
+});
+Hooks.once("ready", () => setTimeout(async () => {
+  try {
+    if (!estMJActif()) return;
+    const racine = await assurerDossierActeur(IMPORTS.racine);
+    for (const t of ["vehicle", "threat", "stormknight"]) await assurerDossierActeur(IMPORTS[t], racine);
+    if (game.settings.get(MOD, "rangementCopies")) return;
+    const perdues = game.actors.filter(a => a._source.folder && !game.folders.get(a._source.folder));
+    if (perdues.length) {
+      const utilisees = new Set(); for (const sc of game.scenes) for (const t of sc.tokens) if (t.actorId) utilisees.add(t.actorId);
+      const poses = await assurerDossierActeur("Posés sur les cartes"), trier = await assurerDossierActeur("À trier – copies de compendium", null, "#7a2a2a");
+      await Actor.updateDocuments(perdues.map(a => ({ _id: a.id, folder: utilisees.has(a.id) ? poses.id : trier.id })));
+      const n = perdues.filter(a => utilisees.has(a.id)).length;
+      ui.notifications.info(`${perdues.length} fiches rangées : ${n} dans « Posés sur les cartes », ${perdues.length - n} dans « À trier – copies de compendium » (rien n'a été supprimé).`, { permanent: true });
+    }
+    await game.settings.set(MOD, "rangementCopies", true);
+  } catch (e) { console.warn("Torg-MJ | rangement des copies", e); }
+}, 4000));
