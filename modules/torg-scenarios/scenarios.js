@@ -131,6 +131,40 @@ globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), async annulerP
   ui.notifications.info("Anciens portraits remis.");
 } };
 
+// Arborescence des scènes ({ arbo: [{ dossier, scenes: [ids dans l'ordre] }] }) : sous-dossiers en tri manuel
+// sous le dossier du scénario, scènes rangées dans l'ordre du récit. Fait une fois par version (réglage
+// « arboScenes ») ; une scène créée plus tard (image arrivée après coup) est rangée au chargement suivant.
+// Ne supprime ni ne renomme rien.
+async function rangerScenes(s, arbo, version) {
+  if (!game.user.isGM || !globalThis.Scene) return;
+  try {
+    const fait = game.settings.get(MOD, "arboScenes") ?? {};
+    const parent = game.folders.find(f => f.type === "Scene" && f.name === s.dossierScenes && !f.folder)
+      ?? await Folder.create({ name: s.dossierScenes, type: "Scene", color: "#7a5c1e", sorting: "m" });
+    if (parent.sorting !== "m") await parent.update({ sorting: "m" });
+    const maj = [], dossiers = [];
+    for (const [i, d] of arbo.entries()) {
+      let f = game.folders.find(x => x.type === "Scene" && x.name === d.dossier && x.folder?.id === parent.id);
+      if (!f) f = await Folder.create({ name: d.dossier, type: "Scene", folder: parent.id, sorting: "m", sort: (i + 1) * 1000, color: d.couleur ?? null });
+      else dossiers.push({ _id: f.id, sort: (i + 1) * 1000, sorting: "m" });
+      for (const [j, id] of d.scenes.entries()) {
+        const sc = game.scenes.get(id); if (!sc) continue;
+        const deja = (fait[s.cle] ?? 0) >= version;
+        const aMoi = sc.getFlag(MOD, "cle") === s.cle;
+        // déjà rangé pour cette version : on ne revient que sur nos propres scènes restées hors de l'arborescence
+        if (deja && (!aMoi || sc.folder?.id !== parent.id)) continue;
+        if (sc.folder?.id !== f.id || sc.sort !== (j + 1) * 1000) maj.push({ _id: id, folder: f.id, sort: (j + 1) * 1000 });
+      }
+    }
+    if (dossiers.length) await Folder.updateDocuments(dossiers);
+    if (maj.length) await Scene.updateDocuments(maj);
+    if ((fait[s.cle] ?? 0) < version) {
+      await game.settings.set(MOD, "arboScenes", { ...fait, [s.cle]: version });
+      if (maj.length) ui.notifications.info(`${s.nom} : ${maj.length} scène(s) rangée(s) par acte dans « ${s.dossierScenes} ».`);
+    }
+  } catch (e) { console.warn(`${MOD} | rangement des scènes`, e); }
+}
+
 async function dossier(nom) {
   return game.folders.find(f => f.type === "JournalEntry" && f.name === nom)
       ?? await Folder.create({ name: nom, type: "JournalEntry", color: "#7a5c1e" });
@@ -142,6 +176,7 @@ async function installer(s) {
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
   if (json?.scenes) await creerScenes(s, json.scenes);
+  if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1);
   if (json?.importer) await importerActeurs(json.importer);
   if (json?.portraits) await appliquerPortraits(json.portraits);
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
@@ -174,6 +209,7 @@ Hooks.once("ready", async () => {
 
 // Réglages : thème des journaux, épingles depuis le texte
 Hooks.once("init", () => {
+  game.settings.register(MOD, "arboScenes", { scope: "world", config: false, type: Object, default: {} });
   game.settings.register(MOD, "themeJournal", {
     name: "Thème Torg des journaux", hint: "Fond bleu nuit et or, pages en parchemin, liste de droite assortie (Monk's Enhanced Journal compris).",
     scope: "client", config: true, type: Boolean, default: true,
