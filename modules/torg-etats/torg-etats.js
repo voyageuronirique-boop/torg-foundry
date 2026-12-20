@@ -5664,6 +5664,57 @@ Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
 });
 globalThis.TorgSignature = { ouvrir: ouvrirSignature, de: signatureDe, motifs: SIG_MOTIFS, couleurs: SIG_COULEURS };
 
+/* ===== 52 quinquies. Possibilité dépensée : implosion rouge et violette =====
+   Les Possibilités sont rouges et violettes dans Torg. Quand un personnage en dépense une (bouton du message de jet,
+   fiche, éclat de Possibilité), tous les joueurs voient : un voile rouge-violet sur tout l'écran, puis une énergie énorme
+   qui se resserre de l'extérieur vers le personnage (implosion, pas explosion), et un éclat final sur lui.
+   Déclenché sur la baisse du compteur de Possibilités (chez celui qui la dépense ; Sequencer l'envoie à tous). */
+const POSS_ECRAN = J("screen_overlay.01.bad_omen");
+const POSS_IMPLOSION = J("template_circle.aura.03.inward.001.complete.combined", "template_circle.aura.03.inward", "extras.tmfx.inflow.circle.01");
+const POSS_ANNEAU = J("extras.tmfx.inflow.circle.01", "extras.tmfx.inpulse.circle.01.normal");
+const POSS_PARTICULES = J("particles.inward.greenyellow.02.01", "particles.inward");
+const POSS_ECLAT = J("impact.010.orange", "impact.004");
+const POSS_ECLAT2 = J("explosion.02.blue", "explosion.04.blue");
+function jouerPossibilite(tok) {
+  if (!actif("animations") || !globalThis.Sequence || !tok) return;
+  const g = canvas.dimensions?.size ?? 100, seq = new Sequence(), f = (l) => entreeSequencer(l);
+  const ecran = f(POSS_ECRAN), imp = f(POSS_IMPLOSION), ann = f(POSS_ANNEAU), part = f(POSS_PARTICULES), ecl = f(POSS_ECLAT), ecl2 = f(POSS_ECLAT2);
+  let rien = true;
+  // 1. Voile sur tout l'écran de chacun
+  if (ecran) { seq.effect().file(ecran).screenSpace().screenSpaceAboveUI().screenSpaceScale({ fitX: true, fitY: true }).tint("#d0207a").opacity(0.55).fadeIn(250).fadeOut(700).duration(1900); rien = false; }
+  // 2. Implosion : deux vagues géantes (rouge puis violette) qui se resserrent sur le personnage en tournant
+  if (imp) for (const [i, c] of [["#ff2a3a", 0], ["#a23cff", 250]].entries()) {
+    seq.effect().file(imp).atLocation(tok).size(g * 16).tint(c[0]).opacity(0.9).delay(c[1])
+      .scaleOut(0.04, 1500, { ease: "easeInCubic" }).rotateIn(i ? -200 : 200, 1500, { ease: "easeInCubic" }).fadeIn(200).duration(1700);
+    rien = false;
+  }
+  if (ann) { seq.effect().file(ann).atLocation(tok).size(g * 6).tint("#ff3fa0").opacity(0.85).delay(500).scaleOut(0.1, 1100, { ease: "easeInQuad" }).duration(1300); rien = false; }
+  if (part) { seq.effect().file(part).atLocation(tok).scaleToObject(4).filter("ColorMatrix", { hue: 220 }).delay(300).duration(1600).fadeOut(300); rien = false; }   // vert-jaune → magenta
+  // 3. Éclat final sur le personnage
+  if (ecl) { seq.effect().file(ecl).atLocation(tok).scaleToObject(2.6).filter("ColorMatrix", { hue: -60 }).delay(1550); rien = false; }   // orange → rouge-magenta
+  if (ecl2) { seq.effect().file(ecl2).atLocation(tok).scaleToObject(2.2).filter("ColorMatrix", { hue: 65 }).opacity(0.8).delay(1600); rien = false; }   // bleu → violet
+  if (!rien) seq.play();
+}
+const jetonDe = (a) => a ? (a.isToken ? a.token?.object : canvas.tokens?.placeables.find(t => t.actor?.id === a.id)) : null;
+Hooks.on("preUpdateActor", (a, ch) => {
+  try {
+    const n = foundry.utils.getProperty(ch, "system.other.possibilities.value");
+    const avant = Number(a.system?.other?.possibilities?.value);
+    if (n === undefined || !(Number(n) < avant)) return;
+    jouerPossibilite(jetonDe(a));
+  } catch (e) { console.warn("Torg-MJ | effet de Possibilité", e); }
+});
+// Éclat de Possibilité (objet) : l'effet va sur le personnage de celui qui la dépense, sinon sur le porteur de l'éclat
+Hooks.on("preUpdateItem", (it, ch) => {
+  try {
+    const n = foundry.utils.getProperty(ch, "system.possibilities.value");
+    const avant = Number(it.system?.possibilities?.value);
+    if (n === undefined || !(Number(n) < avant)) return;
+    jouerPossibilite(jetonDe(game.user.character) ?? jetonDe(it.parent));
+  } catch (e) { console.warn("Torg-MJ | effet de Possibilité", e); }
+});
+globalThis.TorgPossibilite = { jouer: (tok = canvas.tokens?.controlled[0]) => jouerPossibilite(tok) };
+
 /* ===== 52 bis. Sons d'attaque =====
    Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
    Un jeu de base est dans le module (sons/) ; tes fichiers dans torg-donnees/sons/armes/ passent devant. Choix, du plus précis au plus général :
