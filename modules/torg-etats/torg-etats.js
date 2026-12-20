@@ -5360,6 +5360,14 @@ Hooks.on("createChatMessage", (msg) => {
       const k = ["purple", "blue", "green"][Math.floor(Math.random() * 3)];
       c = { tir: [`jb2a.magic_missile.${k}`, `jb2a.eldritch_blast.${k}`, ...ANIM_CANDIDATS.arcane.tir], impact: [`jb2a.impact.010.${k}`, `jb2a.impact.008.${k}`, ...ANIM_CANDIDATS.arcane.impact] };
     }
+    // Armes à zone (roquette, grenade…) : traînée de feu puis explosion ; armes de jet : pierre, flèche
+    const nomArme = armeDuTest(test)?.name ?? "";
+    if (nat.blast) c = { tir: ["jb2a.fireball.beam.orange", "jb2a.fireball.beam", ...c.tir], impact: ["jb2a.explosion.01.orange", "jb2a.explosion", "jb2a.fireball.explosion.orange", ...c.impact] };
+    else if (test.skillName === "missileWeapons" || armeDuTest(test)?.type === "missileweapon") {
+      const jet = /fronde|sling|pierre|caillou|rock|stone/i.test(nomArme) ? ["jb2a.boulder.toss.02.01.stone.brown", "jb2a.boulder.toss"]
+        : ["jb2a.arrow.physical.white.01", "jb2a.arrow.physical", "jb2a.arrow"];
+      c = { tir: [...jet, ...c.tir], impact: ["jb2a.impact.004.orange", "jb2a.impact.004"] };
+    }
     const tir = entreeSequencer(c.tir), imp = entreeSequencer(c.impact);
     if (!tir && !imp) return;
     let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
@@ -5393,7 +5401,8 @@ Hooks.on("createChatMessage", (msg) => {
         continue;
       }
       if (tir && tokA && tokA !== tok) seq.effect().file(tir).atLocation(tokA).stretchTo(tok).missed(!touche).waitUntilFinished(-500);
-      if (imp && touche) seq.effect().file(imp).atLocation(tok).scaleToObject(1.4);
+      if (imp && touche) seq.effect().file(imp).atLocation(tok).scaleToObject(nat.blast ? 3 : 1.4);
+      else if (imp && nat.blast) seq.effect().file(imp).atLocation(tok, { randomOffset: 1.5 }).scaleToObject(3);   // roquette ratée : elle explose à côté
     }
     seq.play();
   } catch (e) { console.warn("Torg-MJ | animation", e); }
@@ -5427,7 +5436,7 @@ const SORT_FAMILLES = [
     lance: J("magic_signs.rune.illusion", "shimmer.01.blue"), trajet: [], cible: J("smoke.puff.ring.01.white", "shimmer.01.blue") },
   { n: "teleport", rx: /t[ée]l[ée]port|clignot|blink|transloc|portail|porte dimension|passage|d[ée]placement instant/i,
     lance: J("misty_step.01.blue", "teleport.01.blue"), trajet: [], cible: J("misty_step.02.blue", "teleport.01.blue") },
-  { n: "affaiblir", rx: /affaibl|faiblesse|ralent|lenteur|aveugl|maladr|fl[ée]tri|[ée]puis|fatigu|d[ée]bilit/i,
+  { n: "affaiblir", rx: /diminu|r[ée]duc|r[ée]tr[ée]ci|affaibl|faiblesse|ralent|lenteur|aveugl|maladr|fl[ée]tri|[ée]puis|fatigu|d[ée]bilit/i,
     lance: J("magic_signs.rune.necromancy"), trajet: J("energy_strands.range.standard.purple.01"), cible: J("condition.curse.01", "markers.stun.purple.01") },
   { n: "malediction", rx: /mal[ée]dic|mauvais (sort|œil|oeil)|curse|hex|envo[ûu]tement|ch[âa]timent|jet de sort/i,
     lance: J("magic_signs.rune.necromancy", "darkness.black"), trajet: J("energy_strands.range.standard.dark_red", "energy_strands.range.standard.purple.01"), cible: J("condition.curse.01", "markers.drop.red.01") },
@@ -5459,10 +5468,10 @@ const SORT_FAMILLES = [
     lance: J("cast_generic.fire.01.orange"), trajet: J("fireball.beam.orange", "fire_bolt.orange"), cible: J("fireball.explosion.orange", "explosion.01.orange") },
   { n: "feu", rx: /feu|flamm|fire|incend|br[ûu]l|braise|lave|magma|soleil|chaleur|ardent|enfer/i,
     lance: J("cast_generic.fire.01.orange", "flames.orange.03.1x1"), trajet: J("fire_bolt.orange", "scorching_ray.01.orange", "fire_jet.orange"), cible: J("impact.fire.01.orange", "explosion.01.orange", "ground_cracks.orange.01") },
-  { n: "foudre", rx: /[ée]clair|foudre|lightning|[ée]lectr|tonnerre|orage|[ée]tincel/i,
-    lance: J("static_electricity.01.blue"), trajet: J("chain_lightning.primary.blue", "lightning_bolt.narrow.blue", "witch_bolt.blue"), cible: J("static_electricity.02.blue", "lightning_strike.blue") },
   { n: "glace", rx: /glace|givre|\bgel|froid|ice|frost|neige|blizzard|cristal/i,
     lance: J("cast_generic.water.02.blue", "impact.frost.white.01"), trajet: J("ray_of_frost.blue", "spell_projectile.ice_shard.blue", "snowball_toss"), cible: J("impact.frost.white.01", "ice_spikes.radial.burst.white", "side_impact.ice_shard.blue") },
+  { n: "foudre", rx: /[ée]clair|foudre|lightning|[ée]lectr|tonnerre|orage|[ée]tincel/i,
+    lance: J("static_electricity.01.blue"), trajet: J("chain_lightning.primary.blue", "lightning_bolt.narrow.blue", "witch_bolt.blue"), cible: J("static_electricity.02.blue", "lightning_strike.blue") },
   { n: "eau", rx: /\beau\b|vague|noy|pluie|mar[ée]e|torrent|aqua/i,
     lance: J("cast_generic.water.02.blue"), trajet: J("ranged.03.projectile.01.bluegreen", "liquid.splash_side.blue"), cible: J("impact.water.02.blue", "liquid.splash.blue", "water_splash") },
   { n: "air", rx: /vent|\bair\b|temp[êe]te|tourbillon|bourrasque|cyclone|souffle/i,
@@ -5476,9 +5485,9 @@ const SORT_FAMILLES = [
   { n: "lumiere", rx: /lumi[èe]re|lueur|[ée]clat|rayon|briller|aveuglant|[ée]blou|flash/i,
     lance: J("markers.light", "dancing_light"), trajet: J("guiding_bolt.01.blueyellow", "ranged.02.projectile.01.yellow"), cible: J("markers.light", "sacred_flame.target.yellow") },
   // — esprit, perception, psi —
-  { n: "divination", rx: /d[ée]tect|vision|voir|clairvoy|divin(ation)?|lire|sens\b|localis|scrut|r[ée]v[ée]l|pist|trouv|analys|savoir|conna[iî]/i,
+  { n: "divination", rx: /percep|cartograph|\bcarte|plan du|rep[ée]r|d[ée]tect|vision|voir|clairvoy|divin(ation)?|lire|sens\b|localis|scrut|r[ée]v[ée]l|pist|trouv|analys|savoir|conna[iî]/i,
     lance: J("extras.tmfx.radar.circle.pulse.01.normal", "magic_signs.rune.divination", "detect_magic"), trajet: [], cible: J("hunters_mark.pulse.01.green", "eyes.01.dark_green.single") },
-  { n: "psi", rx: /psi|mental|t[ée]l[ée]path|esprit|pens[ée]e|cerveau|m[ée]moire|psych|warp|[ée]ther/i,
+  { n: "psi", rx: /conscien|psi|mental|t[ée]l[ée]path|esprit|pens[ée]e|cerveau|m[ée]moire|psych|warp|[ée]ther/i,
     lance: J("energy_strands.02.marker.bluepurple", "energy_conduit.bluepurple.circle.01"), trajet: J("energy_strands.range.standard.purple.01", "energy_strands.range.multiple.purple.01"), cible: J("extras.tmfx.inpulse.circle.01.normal", "markers.stun.purple.01") }
 ];
 // Indéterminé : effet arcanique, couleur au hasard (violet, bleu, vert)
@@ -5667,7 +5676,8 @@ function signatureDe(a) {
   if (s?.motif === "aucune") return null;
   if (s?.motif && SIG_MOTIFS[s.motif]) return { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine", taille: s.taille };
   // par défaut : un motif tiré du personnage lui-même (toujours le même pour lui)
-  const cles = Object.keys(SIG_MOTIFS); let h = 0;
+  // signature d'office : seulement parmi les motifs « Magie » (neutres), pas un panthéon ni une créature au hasard
+  const cles = (SIG_GROUPES.find(g => g[0] === "Magie")?.[1] ?? Object.keys(SIG_MOTIFS)).filter(k => SIG_MOTIFS[k]); let h = 0;
   for (const ch of String(a.id ?? a.name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
   return { motif: cles[h % cles.length], couleur: "origine" };
 }
