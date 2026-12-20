@@ -169,6 +169,16 @@ async function rangerScenes(s, arbo, version) {
   } catch (e) { console.warn(`${MOD} | rangement des scènes`, e); }
 }
 
+// Ces épingles automatiques ne se dessinent plus sur l'image : l'icône 📖 de la barre du haut (torg-scene-bulle ≥ 1.6) les remplace.
+// Elles restent dans la scène, car elles portent le lien scène ↔ page (icône, coches « Terminée »). Sans cette barre, on les laisse visibles.
+Hooks.on("refreshNote", (note) => {
+  if (!note.document?.flags?.[MOD]?.auto) return;
+  const barre = game.modules.get("torg-scene-bulle");
+  const cacher = !!barre?.active && foundry.utils.isNewerVersion(barre.version, "1.5.99");
+  note.renderable = !cacher;
+  if (cacher) note.visible = false;
+});
+
 // Liens scène → journal ({ liensScenes: [{ scene, pages: [noms] }] }) : sur chaque scène créée par le module,
 // une épingle « Narration » (note de carte native, MJ seul) par page qui décrit l'image, empilées sur le bord gauche.
 // Clic : ouvre le journal sur la bonne page, on navigue ensuite normalement. Jamais en double ; une épingle déplacée reste où on l'a mise.
@@ -201,7 +211,7 @@ async function lierScenes(s, liens) {
     if (nouvelles.length) { try { await sc.createEmbeddedDocuments("Note", nouvelles); n += nouvelles.length; } catch (e) { console.warn(`${MOD} | épingles de ${sc.name}`, e); } }
   }
   if (n) {
-    ui.notifications.info(`${s.nom} : ${n} lien(s) vers le journal posé(s) sur les scènes illustrées (épingles 📖, visibles par le MJ seul).`);
+    ui.notifications.info(`${s.nom} : ${n} lien(s) vers le journal posé(s) sur les scènes illustrées (icône 📖 en haut de la carte, pour le MJ seul).`);
     try { if (!game.settings.get("core", "notesDisplayToggle")) await game.settings.set("core", "notesDisplayToggle", true); } catch (e) {}
   }
 }

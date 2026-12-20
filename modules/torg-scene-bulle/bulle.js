@@ -120,6 +120,7 @@ Hooks.once("ready", () => {
     montrer.dataset.tooltip = "Rendre cette carte active et l'afficher chez tous les joueurs (même s'ils l'avaient masquée)";
     montrer.addEventListener("click", () => montrerATous());
     document.body.append(montrer);
+    creerIcones();
   }
   rendreBulles();
 
@@ -132,7 +133,7 @@ Hooks.once("ready", () => {
       return original.apply(this, args);
     };
   }
-  console.log("torg-scene-bulle | v1.5 chargé");
+  console.log("torg-scene-bulle | v1.6 chargé");
 });
 
 // La bulle se déplace en la faisant glisser ; un simple clic rappelle la carte. Sa place est mémorisée.
@@ -184,6 +185,59 @@ Hooks.on("canvasReady", () => {
   rendreBulles();
 });
 Hooks.on("updateUser", (user) => { if (user.id === game.user.id) majBulle(); });
+
+/* ===== Petites icônes du MJ, à gauche de « Montrer à tous » =====
+ *  📖 ouvre le journal à la page de cette scène (petit menu s'il y en a plusieurs ; cachée si la scène n'a pas de page)
+ *  ▶ active la scène (bouton « Activer » de Foundry) ; dorée quand c'est déjà la scène des joueurs.
+ * Les pages viennent des épingles de la scène : toute nouvelle scène liée au journal a donc son icône d'office. */
+function pagesDeLaScene(sc) {
+  const notes = (sc?.notes?.contents ?? []).filter(n => n.entryId && n.pageId);
+  const auto = notes.filter(n => n.flags?.["torg-scenarios"]?.auto);
+  const vues = new Set(), out = [];
+  for (const n of (auto.length ? auto : notes)) {
+    const p = game.journal.get(n.entryId)?.pages.get(n.pageId);
+    if (p && !vues.has(p.id)) { vues.add(p.id); out.push(p); }
+  }
+  return out;
+}
+const ouvrirPage = (p) => p.parent.sheet.render(true, { pageId: p.id });
+function fermerMenuPages() { document.getElementById("tsb-menu-pages")?.remove(); }
+function creerIcones() {
+  const zone = document.createElement("div"); zone.id = "tsb-icones";
+  const bouton = (id, icone, action) => {
+    const b = document.createElement("button"); b.type = "button"; b.id = id;
+    b.innerHTML = `<i class="fa-solid ${icone}"></i>`; b.addEventListener("click", action); zone.append(b); return b;
+  };
+  bouton("tsb-journal", "fa-book-open", () => {
+    if (document.getElementById("tsb-menu-pages")) return fermerMenuPages();
+    const pages = pagesDeLaScene(canvas?.scene);
+    if (pages.length < 2) { if (pages[0]) ouvrirPage(pages[0]); return; }
+    const menu = document.createElement("div"); menu.id = "tsb-menu-pages";
+    for (const p of pages) {
+      const a = document.createElement("button"); a.type = "button"; a.textContent = p.name;
+      a.addEventListener("click", () => { fermerMenuPages(); ouvrirPage(p); }); menu.append(a);
+    }
+    zone.append(menu);
+  });
+  bouton("tsb-activer", "fa-play", async () => {
+    const sc = canvas?.scene; if (!sc || sc.active) return;
+    try { await sc.activate(); ui.notifications.info(`« ${sc.navName || sc.name} » est maintenant la scène active.`); }
+    catch (e) { console.warn("torg-scene-bulle | activer", e); ui.notifications.error("La scène n'a pas pu être activée (détail dans la console F12)."); }
+  });
+  document.body.append(zone);
+  document.addEventListener("pointerdown", (ev) => { if (!ev.target?.closest?.("#tsb-icones")) fermerMenuPages(); });
+  majIcones();
+}
+function majIcones() {
+  const j = document.getElementById("tsb-journal"), a = document.getElementById("tsb-activer"); if (!j || !a) return;
+  const sc = canvas?.scene, pages = pagesDeLaScene(sc);
+  j.style.display = pages.length ? "" : "none";
+  j.dataset.tooltip = pages.length > 1 ? "Ouvrir le journal de cette scène" : `Journal : ${foundry.utils.escapeHTML(pages[0]?.name ?? "")}`;
+  a.classList.toggle("tsb-actif", !!sc?.active);
+  a.dataset.tooltip = sc?.active ? "Scène active : les joueurs sont ici" : "Activer cette scène pour tous les joueurs";
+}
+Hooks.on("canvasReady", () => { fermerMenuPages(); majIcones(); });
+for (const h of ["updateScene", "createNote", "updateNote", "deleteNote", "updateJournalEntryPage", "deleteJournalEntryPage", "deleteJournalEntry"]) Hooks.on(h, () => majIcones());
 
 /* ===== Carte en fenêtre : la carte n'occupe qu'un cadre réglable, le fond d'écran reste visible autour =====
  * Le cadre se déplace par sa barre du haut et se redimensionne par le coin en bas à droite.
