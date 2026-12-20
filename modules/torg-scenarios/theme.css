@@ -164,3 +164,31 @@ body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene, body 
 .te-bandeau-scene a.content-link, .te-bandeau-scene a.torg-livre { background: rgba(255,233,166,.12) !important; border: 1px solid rgba(255,233,166,.4) !important; border-radius: 4px; padding: 0 4px; white-space: nowrap; }
 .te-illus img { cursor: zoom-in; }
 body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene { background: #1c2236 !important; text-shadow: none !important; }
+
+/* ===== Pied de page des journaux : boutons lisibles (pas de fond gris, texte et cadre jaunes) ===== */
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button {
+  background: transparent !important; color: #ffd76a !important;
+  border: 1px solid #d4a937 !important; box-shadow: none !important; opacity: 1 !important;
+  font-weight: bold; text-shadow: 0 0 3px #000;
+}
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button:hover:not(:disabled) {
+  background: rgba(212,169,55,.18) !important; color: #fff1b8 !important;
+}
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button:disabled { opacity: .35 !important; }
+
+/* ===== Avancement : « Terminée » ===== */
+footer.action-buttons button.te-coche-page { flex: 2; gap: 6px; }
+footer.action-buttons button.te-coche-page.actif { background: rgba(80,160,80,.25) !important; border-color: #7fd07f !important; color: #c9f5c9 !important; }
+/* Sommaire du journal : page terminée = ✓ + grisée */
+li.page.te-finie > .page-heading { opacity: .55; }
+li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #7fd07f; font-weight: bold; opacity: 1; }
+/* Onglet Scènes : case à cocher à droite de chaque scène */
+#scenes .directory-item[data-entry-id] { position: relative; }
+.te-coche-scene {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%); z-index: 2;
+  font-size: 18px; color: #ffd76a; text-shadow: 0 0 4px #000, 0 0 2px #000; cursor: pointer;
+}
+.te-coche-scene:hover { color: #fff1b8; }
+.directory-item.te-finie .te-coche-scene { color: #7fd07f; }
+.directory-item.te-finie { filter: grayscale(.85) brightness(.7); }
+.directory-item.te-finie:hover { filter: none; }
