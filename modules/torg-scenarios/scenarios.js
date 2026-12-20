@@ -56,7 +56,8 @@ async function creerScenes(s, liste) {
   if (!liste?.length || !globalThis.Scene) return;
   const manquantes = []; let nb = 0, dos = null;
   for (const sc of liste) {
-    if (game.scenes.get(sc.id)) continue;
+    const existante = game.scenes.get(sc.id);
+    if (existante) { if (sc.remplacer && existante.getFlag(MOD, "remplace") !== sc.remplacer) await remplacerScene(existante, sc); continue; }
     const src = `torg-donnees/${sc.img}`;
     try { const r = await fetch(src, { method: "HEAD", cache: "no-store" }); if (!r.ok) { manquantes.push(sc.court ?? sc.nom); continue; } }
     catch (e) { manquantes.push(sc.court ?? sc.nom); continue; }
@@ -80,6 +81,44 @@ async function creerScenes(s, liste) {
   }
   if (nb) ui.notifications.info(`${s.nom} : ${nb} scène(s) créée(s) dans le dossier de scènes « ${s.dossierScenes} ».`);
   if (manquantes.length) ui.notifications.warn(`${s.nom} : ${manquantes.length} image(s) pas encore dans torg-donnees (${manquantes.join(", ")}) — les scènes seront créées dès qu'elles y seront.`);
+}
+
+// Remplacement d'une scène existante, seulement si le fichier du scénario le demande ("remplacer": "<étiquette>")
+// et une seule fois par étiquette. Même identifiant : liens du journal, épingles et jetons restent ; leurs positions
+// suivent le changement de taille. L'ancien fond est gardé (flag ancienFond) : TorgScenarios.annulerRemplacement(id).
+async function remplacerScene(scene, sc) {
+  const src = `torg-donnees/${sc.img}`;
+  if (!(await existe(src))) return;
+  try {
+    const tac = sc.mode === "tactique";
+    const niv = scene.levels?.get?.(scene.initialLevel) ?? scene.levels?.contents?.[0];
+    const ancien = { img: niv?.background?.src ?? scene.background?.src ?? null, w: scene.width, h: scene.height,
+      padding: scene.padding, grid: scene.grid.toObject?.() ?? { ...scene._source.grid }, name: scene.name, navName: scene.navName };
+    const rx = sc.w / (scene.width || sc.w), ry = sc.h / (scene.height || sc.h);
+    const d = scene.dimensions, ox = d?.sceneX ?? 0, oy = d?.sceneY ?? 0;
+    await scene.update({
+      name: sc.nom, navName: sc.court ?? sc.nom, width: sc.w, height: sc.h, padding: tac ? 0.1 : 0,
+      grid: tac ? { type: CONST.GRID_TYPES.SQUARE, size: sc.grille ?? 50, distance: sc.distance ?? 1, units: "m" }
+                : { type: CONST.GRID_TYPES.GRIDLESS, size: 100, distance: 1, units: "m" },
+      background: { src }, [`flags.${MOD}.remplace`]: sc.remplacer, [`flags.${MOD}.ancienFond`]: ancien
+    });
+    if (niv && niv.background?.src !== src) await niv.update({ "background.src": src });
+    // Jetons et épingles : même place relative sur la nouvelle image
+    const d2 = scene.dimensions, nx = d2?.sceneX ?? 0, ny = d2?.sceneY ?? 0;
+    const bouge = (o) => ({ _id: o.id, x: Math.round(nx + (o.x - ox) * rx), y: Math.round(ny + (o.y - oy) * ry) });
+    if (scene.tokens.size) await scene.updateEmbeddedDocuments("Token", scene.tokens.map(bouge), { animate: false, teOrient: true });
+    if (scene.notes.size) await scene.updateEmbeddedDocuments("Note", scene.notes.map(bouge));
+    try { const t = await scene.createThumbnail({ img: src }); if (t?.thumb) await scene.update({ thumb: t.thumb }); } catch (e) {}
+    ui.notifications.info(`Scène « ${sc.nom} » : nouvelle carte posée (ancienne gardée en réserve). Jetons et épingles ont suivi ; vérifie leur place.`, { permanent: true });
+  } catch (e) { console.error(`${MOD} | remplacement de la scène ${sc.nom}`, e); ui.notifications.error(`Remplacement de la scène « ${sc.nom} » impossible (voir la console F12).`); }
+}
+async function annulerRemplacement(id) {
+  const scene = game.scenes.get(id), a = scene?.getFlag(MOD, "ancienFond");
+  if (!a?.img) return ui.notifications.warn("Rien à annuler pour cette scène.");
+  await scene.update({ name: a.name, navName: a.navName, width: a.w, height: a.h, padding: a.padding, grid: a.grid, background: { src: a.img } });
+  const niv = scene.levels?.get?.(scene.initialLevel) ?? scene.levels?.contents?.[0];
+  if (niv) await niv.update({ "background.src": a.img });
+  ui.notifications.info(`Scène « ${a.name} » : ancienne carte remise (relance du monde : le remplacement ne se refait pas).`);
 }
 
 // Portraits des pré-tirés ({ portraits: [...] } dans le .json) : posés une seule fois par fiche.
@@ -328,3 +367,6 @@ function majPNJ() {
 Hooks.once("ready", () => setTimeout(majPNJ, 4000));
 Hooks.on("createActor", majPNJ); Hooks.on("deleteActor", majPNJ);
 Hooks.on("updateActor", (a, chg) => { if ("name" in chg || "folder" in chg || "img" in chg) majPNJ(); });
+
+// Revenir à l'ancienne carte d'une scène remplacée (console F12 : TorgScenarios.annulerRemplacement("junS000000000013"))
+globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), annulerRemplacement };
