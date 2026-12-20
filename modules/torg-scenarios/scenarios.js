@@ -135,7 +135,7 @@ globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), async annulerP
 // sous le dossier du scénario, scènes rangées dans l'ordre du récit. Fait une fois par version (réglage
 // « arboScenes ») ; une scène créée plus tard (image arrivée après coup) est rangée au chargement suivant.
 // Ne supprime ni ne renomme rien.
-async function rangerScenes(s, arbo, version) {
+async function rangerScenes(s, arbo, version, retirer = []) {
   if (!game.user.isGM || !globalThis.Scene) return;
   try {
     const fait = game.settings.get(MOD, "arboScenes") ?? {};
@@ -162,6 +162,14 @@ async function rangerScenes(s, arbo, version) {
     await niveau(arbo, parent);
     if (dossiers.length) await Folder.updateDocuments(dossiers);
     if (maj.length) await Scene.updateDocuments(maj);
+    // Anciens dossiers de l'arborescence devenus vides (ex. « 🗺️ Cartes (MJ) ») : retirés, seulement s'ils sont vides
+    if (!deja && retirer?.length) {
+      const sous = (f) => game.folders.filter(x => x.type === "Scene" && x.folder?.id === f.id);
+      const vide = (f) => !game.scenes.some(sc => sc.folder?.id === f.id) && sous(f).every(vide);
+      const aRetirer = game.folders.filter(f => f.type === "Scene" && retirer.includes(f.name) && f.id !== parent.id
+        && (() => { let x = f.folder; while (x) { if (x.id === parent.id) return true; x = x.folder; } return false; })() && vide(f));
+      if (aRetirer.length) { try { await Folder.deleteDocuments(aRetirer.map(f => f.id)); } catch (e) { console.warn(`${MOD} | dossiers vides`, e); } }
+    }
     if (!deja) {
       await game.settings.set(MOD, "arboScenes", { ...fait, [s.cle]: version });
       if (maj.length) ui.notifications.info(`${s.nom} : ${maj.length} scène(s) rangée(s) par acte dans « ${s.dossierScenes} ».`);
@@ -227,7 +235,7 @@ async function installer(s) {
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
   if (json?.scenes) await creerScenes(s, json.scenes);
-  if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1);
+  if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1, json.arboRetirer);
   if (json?.importer) await importerActeurs(json.importer);
   if (json?.portraits) await appliquerPortraits(json.portraits);
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
@@ -238,6 +246,9 @@ async function installer(s) {
   if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
     // Nouvelle version : on remplace les pages, le journal (et ses liens) reste le même
+    // Les pages cochées « terminée » le restent après la mise à jour du journal (repérées par leur nom)
+    const finies = new Set(existant.pages.filter(p => p.getFlag(MOD, "finie")).map(p => p.name));
+    for (const d of donnees) if (finies.has(d.name)) foundry.utils.setProperty(d, `flags.${MOD}.finie`, true);
     await existant.deleteEmbeddedDocuments("JournalEntryPage", existant.pages.map(p => p.id));
     await existant.createEmbeddedDocuments("JournalEntryPage", donnees);
     await existant.update({ [`flags.${MOD}.version`]: version });
