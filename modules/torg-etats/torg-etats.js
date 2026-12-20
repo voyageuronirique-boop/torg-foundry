@@ -5614,6 +5614,33 @@ const SIG_MOTIFS = {
   de_magique: { nom: "Dé magique (icosaèdre)", f: J("icosahedron.simple.blue", "icosahedron"), base: 210 }
 };
 // Taille : grand = un seul motif centré ; moyen = quelques motifs moyens ; petit = plusieurs petits autour
+// Panthéons : aucune divinité n'a d'animation dédiée dans JB2A ; chaque motif combine des animations existantes
+// (plusHue / plusTeinte = couleur du 2e élément). Bénéfiques ou maléfiques : la couleur choisie fait le reste.
+Object.assign(SIG_MOTIFS, {
+  angelique:  SIG_MOTIFS.angelique,
+  thor:       { nom: "Thor (foudre + marteau)", f: J("static_electricity.02.blue", "static_electricity"), base: 210, plus: J("warhammer.melee.01.white", "hammer.melee.01.white") },
+  odin:       { nom: "Odin (runes + ailes noires)", f: J("markers.runes.orange.01", "markers.runes"), base: 30, plus: J("bats.complete.01.red", "bats"), plusTeinte: "#2a2a2a" },
+  loki:       { nom: "Loki (miroitement + flammes vertes)", f: J("shimmer.01.blue", "shimmer"), base: 210, plus: J("flames.01.orange", "flames"), plusHue: 95 },
+  nordique:   { nom: "Runes nordiques (cercle)", f: J("magic_signs.circle.02.abjuration", "magic_signs.circle.02"), base: null },
+  ra:         { nom: "Râ (soleil, flammes dorées)", f: J("sacred_flame.source.yellow", "divine_smite.caster.blueyellow"), base: 55, plus: J("flames.01.orange", "flames"), plusHue: 15 },
+  sobek:      { nom: "Sobek (eau + mâchoires)", f: J("impact.water.02.blue", "liquid.splash.blue"), base: 210, plus: J("bite.200px.red", "bite"), plusHue: 100 },
+  seth:       { nom: "Seth (tempête de sable)", f: J("whirlwind.bluegrey", "whirlwind"), base: null, teinteFixe: "#d9a95b", plus: J("fumes.04.complete.grey", "fumes.04"), plusTeinte: "#c08a4a" },
+  anubis:     { nom: "Anubis (ténèbres et or)", f: J("darkness.black"), base: null, plus: J("markers.runes.orange.01", "markers.runes"), plusHue: 15 },
+  bouddha:    { nom: "Bouddhisme (halo doré, sérénité)", f: J("spirit_guardians.blueyellow.ring", "spirit_guardians"), base: 50, plus: J("markers.light.complete.blue", "markers.light"), plusHue: -170 },
+  tao:        { nom: "Taoïsme (brume et souffle)", f: J("fog_cloud.01.white", "fog_cloud"), base: null, plus: J("wind_lines.01.01.white", "wind_lines") },
+  mandala:    { nom: "Hindouisme (mandala)", f: J("magic_signs.circle.02.divination", "magic_signs.circle.02"), base: null, teinteFixe: "#ffb347" },
+  kami:       { nom: "Kami, shintō (lucioles et feuilles au vent)", f: J("fireflies.many.01.green", "fireflies"), base: 100, plus: J("wind_lines.01.leaves.01.green", "wind_lines") },
+  malefique:  { nom: "Divinité maléfique (yeux dans les ténèbres)", f: J("darkness.black"), base: null, plus: J("eyes.01.dark_green.many", "eyes"), plusHue: -120 },
+  infernal:   { nom: "Infernal (flammes noires et crânes)", f: J("flames.01.orange", "flames"), base: 30, teinteFixe: "#3a1010", plus: J("markers.skull.dark_orange.01", "markers.skull"), plusHue: -25 },
+  corbeaux:   { nom: "Corbeaux (en attendant : nuée d'ailes noires)", f: J("bats.complete.01.red", "bats"), base: null, teinteFixe: "#262626" }
+});
+const SIG_GROUPES = [
+  ["Magie", ["etoiles", "etincelles", "lueur", "anneau", "flammes", "fumee", "cranes", "electricite", "tenebres", "energie", "runes", "chaines", "givre", "nature", "metal", "feuilles", "papillons", "lucioles", "plumes", "bulles", "notes", "lumiere", "de_magique", "pierres"]],
+  ["Créatures et non-magiques", ["griffes", "crocs", "chauves", "corbeaux", "yeux", "tentacules", "chair", "sang", "toile", "science", "scifi", "alchimie"]],
+  ["Combattants et armes", ["poings", "puissance", "lames", "spectrales", "epee", "hache", "couteau", "massue", "marteau", "balles"]],
+  ["Matières et vapeurs", ["bois", "vapeur", "brume", "vent"]],
+  ["Divinités et panthéons", ["angelique", "fees", "benediction", "terre_vive", "esprits", "thor", "odin", "loki", "nordique", "ra", "sobek", "seth", "anubis", "bouddha", "tao", "mandala", "kami", "malefique", "infernal"]]
+];
 const SIG_TAILLES = { grand: { nom: "Grand (un seul, centré)", n: 1, ech: 1.9, ecart: 0 }, moyen: { nom: "Moyen (quelques-uns)", n: 3, ech: 1.1, ecart: 0.7 }, petit: { nom: "Petit (plusieurs petits)", n: 6, ech: 0.6, ecart: 1 } };
 // teinte : multiplie les couleurs (bon pour les motifs blancs/gris) ; hue : décale la couleur d'origine (motifs déjà colorés)
 const SIG_COULEURS = {
@@ -5651,7 +5678,7 @@ function ajouterSignature(seq, tok, sig, { delai = 0, local = false } = {}) {
   const c = SIG_COULEURS[sig.couleur] ?? SIG_COULEURS.origine;
   const t = SIG_TAILLES[sig.taille] ?? SIG_TAILLES.grand;
   const couleur = (e) => {
-    if (!c.hex) return e;
+    if (!c.hex) { if (m.teinteFixe) e.tint(m.teinteFixe); return e; }
     if (m.base === null || c.hue === null) {
       if (c.sat !== undefined) e.filter("ColorMatrix", { saturate: c.sat, brightness: c.lum ?? 1 });
       if (m.base === null && c.hue !== null) e.tint(c.hex);
@@ -5677,7 +5704,12 @@ function ajouterSignature(seq, tok, sig, { delai = 0, local = false } = {}) {
   }
   // motif composé (ex. chair = tentacules + sang) : le 2e élément, plus petit, juste après
   const f2 = m.plus ? entreeSequencer(m.plus) : null;
-  if (f2) { const e2 = seq.effect().file(f2).atLocation(tok).scaleToObject(Math.min(1.4, t.ech + 0.3)).opacity(0.8).delay(delai + 250).fadeOut(400); if (local) e2.locally(); }
+  if (f2) {
+    const e2 = seq.effect().file(f2).atLocation(tok).scaleToObject(Math.min(1.4, t.ech + 0.3)).opacity(0.8).delay(delai + 250).fadeOut(400);
+    if (m.plusHue) e2.filter("ColorMatrix", { hue: m.plusHue });
+    if (m.plusTeinte) e2.tint(m.plusTeinte);
+    if (local) e2.locally();
+  }
   return true;
 }
 async function ouvrirSignature(a) {
@@ -5686,7 +5718,13 @@ async function ouvrirSignature(a) {
   const actuel = signatureDe(a) ?? { motif: "aucune", couleur: "origine" };
   const motifSel = brut.motif === "aucune" ? "aucune" : actuel.motif;
   const optM = [`<option value="aucune" ${motifSel === "aucune" ? "selected" : ""}>— Aucune signature —</option>`]
-    .concat(Object.entries(SIG_MOTIFS).map(([k, m]) => `<option value="${k}" ${k === motifSel ? "selected" : ""}>${m.nom}</option>`)).join("");
+    .concat((() => {
+      const vus = new Set(), opt = (k) => { vus.add(k); return `<option value="${k}" ${k === motifSel ? "selected" : ""}>${SIG_MOTIFS[k].nom}</option>`; };
+      const html = SIG_GROUPES.map(([g, l]) => `<optgroup label="${g}">${l.filter(k => SIG_MOTIFS[k]).map(opt).join("")}</optgroup>`);
+      const reste = Object.keys(SIG_MOTIFS).filter(k => !vus.has(k));
+      if (reste.length) html.push(`<optgroup label="Autres">${reste.map(opt).join("")}</optgroup>`);
+      return html;
+    })()).join("");
   const optC = Object.entries(SIG_COULEURS).map(([k, c]) => `<option value="${k}" ${k === actuel.couleur ? "selected" : ""}>${c.nom}</option>`).join("");
   const tailleSel = SIG_TAILLES[brut.taille] ? brut.taille : "grand";
   const optT = Object.entries(SIG_TAILLES).map(([k, t]) => `<option value="${k}" ${k === tailleSel ? "selected" : ""}>${t.nom}</option>`).join("");
