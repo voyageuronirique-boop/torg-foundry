@@ -1950,7 +1950,11 @@ function bulleMenace(c) {
   b.className = "te-bulle-menace"; b.dataset.menace = c.id;
   b.dataset.tooltip = `${c.nom} — clic : rouvrir la carte · clic droit : retirer`;
   b.style.backgroundImage = `url("${c.jeton}")`;
-  b.addEventListener("click", () => { b.remove(); afficherCarteMenace(c); });
+  b.addEventListener("click", () => {
+    b.remove();
+    const a = c.joueurs ? game.actors.get(c.id) : null;     // rouverte plus tard : avec ce qu'on a appris entre-temps
+    afficherCarteMenace(a ? donneesCarteJoueurs(a) : c);
+  });
   b.addEventListener("contextmenu", (ev) => { ev.preventDefault(); b.remove(); });
   z.appendChild(b);
 }
@@ -2000,7 +2004,66 @@ function afficherCarteMenace(c, pres = null) {
   });
 }
 Hooks.once("ready", () => {
-  game.socket.on(CANAL, (msg) => { if (msg?.type === "carteMenace" && msg.carte) afficherCarteMenace(msg.carte); });
+  game.socket.on(CANAL, (msg) => { if (msg?.type === "carteMenace" && msg.carte && (!msg.pour || msg.pour.includes(game.user.id))) afficherCarteMenace(msg.carte); });
+});
+
+/* ----- 30 bis. Un joueur demande la carte d'une menace : double-clic sur son jeton -----
+   La première demande sur une scène pose UNE question au MJ (avec ce qu'ils savent / vierge / non). Sa réponse vaut pour
+   toute la table et pour tous les jetons de cette menace sur la scène : ensuite chacun ouvre la carte sans redemander.
+   Il n'existe qu'une version, rangée sur la fiche de base : tout le monde voit la même, et elle évolue en direct.
+   « Non » n'est pas mémorisé (une erreur de clic se rattrape : le joueur redemande, ou le MJ clique sur l'œil de la fiche). */
+const cleCarteOk = (id) => `flags.${MOD}.cartesOk.${id}`;
+const carteAutorisee = (sc, id) => !!sc?.getFlag(MOD, "cartesOk")?.[id];
+const autoriserCarte = (sc, id) => (sc && !carteAutorisee(sc, id) ? sc.update({ [cleCarteOk(id)]: true }) : null);
+const demandesCarte = new Map();      // "scène:menace" → joueurs qui attendent la réponse du MJ
+function envoyerCarte(a, pour) { game.socket.emit(CANAL, { type: "carteMenace", carte: donneesCarteJoueurs(a), pour }); }
+async function traiterDemandeCarte(msg) {
+  const sc = game.scenes.get(msg.sceneId), a = game.actors.get(msg.actorId) ?? sc?.tokens.get(msg.tokenId)?.actor, joueur = game.users.get(msg.userId);
+  if (!sc || a?.type !== "threat" || !joueur) return;
+  const refuser = (pour, texte) => game.socket.emit(CANAL, { type: "carteRefusee", pour, texte });
+  if (!actif("demandeCarte")) return refuser([joueur.id], "Le MJ garde les cartes de menace pour lui.");
+  if (carteAutorisee(sc, msg.actorId)) return envoyerCarte(a, [joueur.id]);
+  const cle = `${sc.id}:${msg.actorId}`;
+  if (demandesCarte.has(cle)) { demandesCarte.get(cle).add(joueur.id); return; }     // question déjà posée : il attend la même réponse
+  demandesCarte.set(cle, new Set([joueur.id]));
+  let choix = null;
+  try {
+    const b = baseMenace(a), conn = b.getFlag(MOD, "connu") ?? {};
+    const dejaSu = Object.values(conn).some(k => k && (k.min != null || k.max != null)) || b.getFlag(MOD, "revele");
+    const E = foundry.utils.escapeHTML ?? ((t) => t);
+    choix = await foundry.applications.api.DialogV2.wait({
+      window: { title: `Carte de « ${a.name} » ?`, icon: "fa-solid fa-id-card-clip" },
+      content: `<p><b>${E(joueur.name)}</b> veut voir la carte de <b>${E(a.name)}</b>.</p><p>${dejaSu ? "Les joueurs savent déjà des choses sur cette menace." : "Les joueurs n'en savent encore rien : la carte s'ouvrira avec des « ? »."} Ta réponse vaut pour <b>toute la table</b>, sur cette scène.</p>`,
+      buttons: [
+        { action: "garder", label: dejaSu ? "Oui, avec ce qu'ils savent" : "Oui", icon: "fa-solid fa-book-open", default: true },
+        ...(dejaSu ? [{ action: "vierge", label: "Oui, vierge (tout oublier)", icon: "fa-solid fa-eraser" }] : []),
+        { action: "non", label: "Pas maintenant", icon: "fa-solid fa-xmark" }
+      ], rejectClose: false });
+    if (choix === "vierge") {
+      await b.update({ [`flags.${MOD}.connu`]: null, [`flags.${MOD}.revele`]: false });
+      game.socket.emit(CANAL, { type: "majCarteMenace", carte: donneesCarteJoueurs(a) });
+    }
+    if (choix === "garder" || choix === "vierge") await autoriserCarte(sc, msg.actorId);
+  } finally {
+    const pour = [...(demandesCarte.get(cle) ?? [])]; demandesCarte.delete(cle);
+    if (choix === "garder" || choix === "vierge") envoyerCarte(a, pour);
+    else refuser(pour, `Le MJ préfère ne pas montrer la carte de « ${a.name} » pour l'instant.`);
+  }
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, (msg) => {
+    if (msg?.type === "demandeCarte" && estResponsable()) traiterDemandeCarte(msg).catch(e => console.warn("Torg-MJ | demande de carte", e));
+    if (msg?.type === "carteRefusee" && msg.pour?.includes(game.user.id)) ui.notifications.info(msg.texte);
+  });
+  if (game.user.isGM) return;                       // le MJ : le double-clic ouvre la fiche, comme d'habitude
+  document.getElementById("board")?.addEventListener("dblclick", () => {
+    const t = canvas?.tokens?.hover;                // jeton survolé, donc visible pour ce joueur
+    if (t?.actor?.type !== "threat" || t.document.hidden || t.document.isOwner || !actif("carteMenace")) return;
+    if (!game.users.some(u => u.isGM && u.active)) return ui.notifications.warn("Aucun MJ connecté pour montrer cette carte.");
+    const id = t.actor.id;
+    game.socket.emit(CANAL, { type: "demandeCarte", sceneId: canvas.scene.id, actorId: id, tokenId: t.id, userId: game.user.id });
+    if (!carteAutorisee(canvas.scene, id)) ui.notifications.info(`Demande envoyée au MJ pour la carte de « ${t.name} ».`);
+  });
 });
 Hooks.on("renderActorSheetV2", (app) => {
   const a = app.document ?? app.actor;
@@ -2036,6 +2099,7 @@ Hooks.on("renderActorSheetV2", (app) => {
     }
     afficherCarteMenace(donneesCarte(a));
     game.socket.emit(CANAL, { type: "carteMenace", carte: donneesCarteJoueurs(a) });
+    autoriserCarte(canvas?.scene, baseMenace(a).id);      // montrée une fois = les joueurs peuvent la rouvrir seuls sur cette scène
     ui.notifications.info(`Carte de « ${a.name} » montrée aux joueurs.`);
   });
   const reveler = document.createElement("button");
@@ -3821,6 +3885,7 @@ const FONCTIONS_TORG = [
     ["rechargeForcee", "Rechargement forcé (Maj + clic) sans munitions"]]],
   ["Menaces", [
     ["carteMenace", "Carte de menace flottante (boutons dans l'en-tête des menaces)"],
+    ["demandeCarte", "Les joueurs peuvent demander la carte d'une menace (double-clic sur son jeton, accord du MJ une fois par scène)"],
     ["connaissance", "Connaissance progressive des défenses (Observation, Analyse d'indices, attaques)"]]],
   ["Combat", [
     ["journal", "Journal de combat (Maj+J)"],
@@ -5313,7 +5378,7 @@ Hooks.on("createChatMessage", (msg) => {
 
 /* ===== 52 bis. Sons d'attaque =====
    Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
-   Les fichiers sont dans torg-donnees/sons/armes/. Choix, du plus précis au plus général :
+   Un jeu de base est dans le module (sons/) ; tes fichiers dans torg-donnees/sons/armes/ passent devant. Choix, du plus précis au plus général :
      1. un fichier au nom de l'arme ou du pouvoir (thompson_1.mp3, electro-rayon.mp3 ; thompson_courte_1, thompson_longue_1 pour les rafales) ;
      2. le fichier de sa famille (pistolet, fusil, pompe, rafale_courte, lame, poing, serpent, rayon…) ;
      3. sinon, rien. Plusieurs fichiers numérotés (_1, _2…) = tirage au hasard.
@@ -5330,8 +5395,11 @@ function modeDeTir(test, nat) {
   return ARME_AUTO.test(`${a?.name ?? ""} ${a?.system?.description ?? ""}`) ? "courte" : "seul";
 }
 let SONS_ARMES = null;       // { "rafale-courte": [chemins], … }
+const SONS_DE_BASE = { pistolet: 3, fusil: 2, pompe: 1, rafale_courte: 2, rafale_longue: 2, rafale_nourrie: 2, rayon: 3, lame: 3, poing: 3, contondant: 1, griffe: 1, arc: 1,
+  feu: 1, givre: 1, arcane: 1, foudre: 2, explosion: 1, serpent: 1, scorpion: 1, coup_lourd: 1, choc_vehicule: 1, eboulement: 1 };   // dans modules/torg-etats/sons/
 async function lireSonsArmes() {
-  const carte = {};
+  const carte = {}, base = {};
+  for (const [k, n] of Object.entries(SONS_DE_BASE)) base[normSon(k)] = Array.from({ length: n }, (_, i) => `modules/${MOD}/sons/${k}_${i + 1}.mp3`);
   try {
     const FP = foundry.applications.apps.FilePicker.implementation;
     const r = await FP.browse("data", "torg-donnees/sons/armes");
@@ -5340,8 +5408,8 @@ async function lireSonsArmes() {
       if (!/\.(mp3|ogg|opus|wav|flac|m4a|webm)$/i.test(nom)) continue;
       (carte[normSon(nom.replace(/\.[^.]+$/, "")).replace(/-\d+$/, "")] ??= []).push(f);
     }
-  } catch (e) { /* pas de dossier : pas de son */ }
-  SONS_ARMES = carte;
+  } catch (e) { /* pas de dossier personnel : les sons de base suffisent */ }
+  SONS_ARMES = { ...base, ...carte };   // un fichier à toi remplace celui de base du même nom
 }
 function famillesSon(test, nat) {
   const arme = armeDuTest(test), nom = normSon(arme?.name);
