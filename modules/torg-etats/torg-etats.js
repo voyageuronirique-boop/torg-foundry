@@ -5354,7 +5354,11 @@ Hooks.on("createChatMessage", (msg) => {
     const nat = natureAttaque(test); if (!nat.n) return;
     const nbRafale = nat.n === "tir" && nat.armeFeu && !nat.blast ? { seul: 1, courte: 5, longue: 10, nourrie: 18 }[modeDeTir(test, nat)] : 1;
     if (AA && !(nbRafale > 1 || nat.n === "melee")) return;
-    const c = ANIM_CANDIDATS[nat.n] ?? ANIM_CANDIDATS.arcane;
+    let c = ANIM_CANDIDATS[nat.n] ?? ANIM_CANDIDATS.arcane;
+    if (nat.n === "arcane") {   // sort d'attaque sans élément reconnu : couleur au hasard (violet, bleu, vert)
+      const k = ["purple", "blue", "green"][Math.floor(Math.random() * 3)];
+      c = { tir: [`jb2a.magic_missile.${k}`, `jb2a.eldritch_blast.${k}`, ...ANIM_CANDIDATS.arcane.tir], impact: [`jb2a.impact.010.${k}`, `jb2a.impact.008.${k}`, ...ANIM_CANDIDATS.arcane.impact] };
+    }
     const tir = entreeSequencer(c.tir), imp = entreeSequencer(c.impact);
     if (!tir && !imp) return;
     let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
@@ -5394,6 +5398,76 @@ Hooks.on("createChatMessage", (msg) => {
   } catch (e) { console.warn("Torg-MJ | animation", e); }
 });
 
+
+/* ===== 52 ter. Effets de sorts (lancement + cible) =====
+   Tout pouvoir lancé (sort, miracle, psi) montre un effet autour de celui qui le lance, même s'il ne sert pas à attaquer ;
+   s'il vise des cibles et réussit, un effet apparaît aussi sur chaque cible.
+   La nature se devine aux traits du système puis au nom du pouvoir : feu, foudre, glace, soin, protection, ombre, esprit…
+   Indéterminé = effet arcanique, couleur au hasard (violet, bleu, vert).
+   Les attaques par sort gardent leur projectile (section 52 ou Automated Animations) : ici on n'ajoute que le lancement
+   et, pour les pouvoirs qui n'attaquent pas, l'effet sur la cible. Chaque fichier est cherché dans JB2A ; s'il manque, on prend le suivant. */
+const SORT_NATURES = [
+  { n: "feu",        rx: /feu|flamm|fire|incend|br[ûu]l|braise|lave|soleil/i },
+  { n: "foudre",     rx: /[ée]clair|foudre|lightning|[ée]lectr|tonnerre/i },
+  { n: "glace",      rx: /glace|givre|\bgel|froid|ice|frost|neige/i },
+  { n: "soin",       rx: /soin|soign|gu[ée]ri|heal|cure|r[ée]g[ée]n|vitalit|r[ée]confort|b[ée]n[ée]diction|blessures/i },
+  { n: "protection", rx: /prot[ée]g|protection|bouclier|shield|armure|barri[èe]re|ward|parade|d[ée]fense|r[ée]sist/i },
+  { n: "ombre",      rx: /ombre|t[ée]n[èe]br|nuit|n[ée]cro|mort|mal[ée]dic|curse|dark|shadow|pourri|poison|venin/i },
+  { n: "esprit",     rx: /esprit|mental|psi|t[ée]l[ée]path|peur|terreur|charme|domin|sommeil|illusion|confusion|suggest|lire|pens[ée]e|d[ée]tect|vision|clairvoy/i }
+];
+const SORT_ANIM = {
+  feu:        { lance: ["jb2a.flames.orange.03.1x1", "jb2a.flames.01.orange", "jb2a.fire_ring.500px.red", "jb2a.impact.fire.01.orange"], cible: ["jb2a.impact.fire.01.orange", "jb2a.explosion.01.orange", "jb2a.impact.008.orange"] },
+  foudre:     { lance: ["jb2a.static_electricity.01.blue", "jb2a.static_electricity", "jb2a.impact.008.blue"], cible: ["jb2a.static_electricity.01.blue", "jb2a.static_electricity", "jb2a.impact.008.blue"] },
+  glace:      { lance: ["jb2a.impact_themed.ice_shard.blue", "jb2a.impact.frost", "jb2a.impact.008.blue"], cible: ["jb2a.impact_themed.ice_shard.blue", "jb2a.impact.frost", "jb2a.impact.008.blue"] },
+  soin:       { lance: ["jb2a.healing_generic.200px.green", "jb2a.healing_generic", "jb2a.cure_wounds.400px.blue", "jb2a.cure_wounds"], cible: ["jb2a.healing_generic.burst.greenorange", "jb2a.healing_generic.200px.green", "jb2a.healing_generic", "jb2a.cure_wounds"] },
+  protection: { lance: ["jb2a.shield.01.complete.01.blue", "jb2a.shield.01.intro.blue", "jb2a.shield", "jb2a.energy_field"], cible: ["jb2a.shield.01.complete.01.blue", "jb2a.shield", "jb2a.energy_field"] },
+  ombre:      { lance: ["jb2a.energy_strands.complete.dark_purple", "jb2a.energy_strands", "jb2a.impact.010.dark_purple", "jb2a.impact.010.purple"], cible: ["jb2a.impact.010.dark_purple", "jb2a.impact.010.purple", "jb2a.impact.008.purple"] },
+  esprit:     { lance: ["jb2a.extras.tmfx.outpulse.circle.01.normal", "jb2a.energy_strands.complete.purple", "jb2a.impact.010.purple"], cible: ["jb2a.extras.tmfx.outpulse.circle.01.normal", "jb2a.impact.010.purple", "jb2a.impact.008.purple"] }
+};
+const SORT_COULEURS = ["purple", "blue", "green"];
+const arcaneAnim = (c) => ({
+  lance: [`jb2a.magic_signs.circle.02.evocation.complete.${c}`, `jb2a.magic_signs.circle.02.abjuration.complete.${c}`, `jb2a.magic_signs.circle.02`, `jb2a.energy_strands.complete.${c}`, `jb2a.impact.010.${c}`, `jb2a.impact.008.${c}`, "jb2a.impact.010", "jb2a.impact.004"],
+  cible: [`jb2a.impact.010.${c}`, `jb2a.impact.008.${c}`, `jb2a.energy_strands.complete.${c}`, "jb2a.impact.010", "jb2a.impact.004"]
+});
+function natureSort(test) {
+  const tr = new Set(test.attackTraits ?? []);
+  if (tr.has("fireDamage")) return "feu";
+  if (tr.has("lightningDamage")) return "foudre";
+  if (tr.has("iceDamage")) return "glace";
+  const it = armeDuTest(test);
+  const texte = `${it?.name ?? ""} ${String(it?.system?.description ?? "").replace(/<[^>]+>/g, " ").slice(0, 200)}`;
+  // le nom passe avant la description (une « Boule de feu » qui « protège » reste du feu)
+  for (const z of [it?.name ?? "", texte]) for (const s of SORT_NATURES) if (s.rx.test(z)) return s.n;
+  return null;
+}
+Hooks.on("createChatMessage", (msg) => {
+  try {
+    if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
+    if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;   // une seule fois : chez l'auteur du jet
+    const test = msg.system;
+    if (test?.testType !== "power") return;
+    const nature = natureSort(test);
+    const jeu = nature ? SORT_ANIM[nature] : arcaneAnim(SORT_COULEURS[Math.floor(Math.random() * SORT_COULEURS.length)]);
+    const lance = entreeSequencer(jeu.lance), cible = entreeSequencer(jeu.cible);
+    let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
+    const tokA = att ? (att.isToken ? att.token?.object : canvas.tokens.placeables.find(t => t.actor?.id === att.id)) : null;
+    const seq = new Sequence(); let rien = true;
+    // 1. Lancement : autour du lanceur, réussi ou non (raté = plus discret)
+    const reussi = Number(test.result) >= 3;
+    if (lance && tokA?.document.parent === canvas.scene) { seq.effect().file(lance).atLocation(tokA).scaleToObject(2.2).opacity(reussi ? 0.9 : 0.45).belowTokens(/magic_signs/.test(lance)).fadeOut(400); rien = false; }
+    // 2. Sur les cibles : seulement pour les pouvoirs qui n'attaquent pas (les attaques ont déjà leur projectile et leur impact)
+    const s = armeDuTest(test)?.system ?? {};
+    const attaque = !!(s.isAttack || Number(s.damage) > 0 || test.targets?.some(t => t.damage));
+    if (cible && reussi && !attaque) {
+      for (const [n, t] of (test.targets ?? []).entries()) {
+        let tok = null; try { tok = fromUuidSync(t.uuid)?.object; } catch (e) {}
+        if (!tok || tok.document.parent !== canvas.scene) continue;
+        seq.effect().file(cible).atLocation(tok).scaleToObject(1.6).delay(700 + n * 250).fadeOut(400); rien = false;
+      }
+    }
+    if (!rien) seq.play();
+  } catch (e) { console.warn("Torg-MJ | effet de sort", e); }
+});
 
 /* ===== 52 bis. Sons d'attaque =====
    Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
