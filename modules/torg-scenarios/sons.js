@@ -50,6 +50,7 @@ async function majSons({ tout = false } = {}) {
   const groupes = new Map(), connus = new Set(vus);
   for (const d of racine.dirs ?? []) {
     const nom = dec(d).split("/").pop().toLowerCase();
+    if (nom === "armes") continue;      // sons d'attaque : joués tout seuls par torg-etats
     let r; try { r = await FP.browse("data", d); } catch (e) { continue; }
     for (const f of (r.files ?? []).filter(f => AUDIO.test(dec(f)))) {
       const c = classer(nom, f), g = groupes.get(c.cle) ?? { ...c, sons: [], existante: null };

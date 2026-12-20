@@ -3830,6 +3830,7 @@ const FONCTIONS_TORG = [
     ["nettoyage", "Barre de nettoyage du MJ sur la carte"],
     ["auras", "Auras autour des jetons (bonus, malus, concentration, déconnexion)"],
     ["animations", "Animations d'attaque et de sort (Sequencer + JB2A)"],
+    ["sons", "Sons d'attaque, de sort et de collision (torg-donnees/sons/armes)"],
     ["contradiction", "Effet noir et blanc qui tremble lors d'une déconnexion"]]],
   ["Véhicules, montures et vol", [
     ["orientation", "Gabarit qui pivote avec les véhicules (déplacement, Maj + molette)"],
@@ -5287,11 +5288,21 @@ Hooks.on("createChatMessage", (msg) => {
     let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
     const tokA = att ? (att.isToken ? att.token?.object : canvas.tokens.placeables.find(t => t.actor?.id === att.id)) : null;
     const seq = new Sequence();
+    const nb = nat.n === "tir" && nat.armeFeu && !nat.blast ? { seul: 1, courte: 5, longue: 10, nourrie: 18 }[modeDeTir(test, nat)] : 1;
     for (const t of test.targets) {
       let tok = null; try { tok = fromUuidSync(t.uuid)?.object; } catch (e) {}
       if (!tok || tok.document.parent !== canvas.scene) continue;
       const m = String(t.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
       const touche = m ? Number(m[1]) >= Number(m[2]) : (Number(test.result) || 0) >= 3;
+      // Rafale : une volée de balles à la cadence du son, dispersées ; manqué = elles passent toutes à côté
+      if (tir && tokA && tokA !== tok && nb > 1) {
+        for (let i = 0; i < nb; i++) {
+          const ok = touche && i % 3 !== 2;
+          seq.effect().file(tir).atLocation(tokA).stretchTo(tok, { randomOffset: ok ? 0.5 : 0 }).missed(!ok).delay(i * CADENCE_RAFALE);
+          if (imp && ok && i % 2 === 0) seq.effect().file(imp).atLocation(tok, { randomOffset: 0.5 }).scaleToObject(0.8).delay(i * CADENCE_RAFALE + 250);
+        }
+        continue;
+      }
       if (tir && tokA && tokA !== tok) seq.effect().file(tir).atLocation(tokA).stretchTo(tok).missed(!touche).waitUntilFinished(-500);
       if (imp && touche) seq.effect().file(imp).atLocation(tok).scaleToObject(1.4);
     }
@@ -5299,6 +5310,103 @@ Hooks.on("createChatMessage", (msg) => {
   } catch (e) { console.warn("Torg-MJ | animation", e); }
 });
 
+
+/* ===== 52 bis. Sons d'attaque =====
+   Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
+   Les fichiers sont dans torg-donnees/sons/armes/. Choix, du plus précis au plus général :
+     1. un fichier au nom de l'arme ou du pouvoir (thompson_1.mp3, electro-rayon.mp3 ; thompson_courte_1, thompson_longue_1 pour les rafales) ;
+     2. le fichier de sa famille (pistolet, fusil, pompe, rafale_courte, lame, poing, serpent, rayon…) ;
+     3. sinon, rien. Plusieurs fichiers numérotés (_1, _2…) = tirage au hasard.
+   Volume : curseur « Interface » de chaque joueur (onglet des playlists). */
+const CADENCE_RAFALE = 85;   // ms entre deux balles (≈ 700 coups/min), la même que dans les fichiers rafale_*
+const ARME_AUTO = /thompson|tommy ?gun|uniquement en (mode )?rafale/i;
+const normSon = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+// Mode de tir : celui choisi dans la fenêtre de jet ; une arme qui ne tire qu'en rafale (Thompson) fait au moins une rafale courte
+function modeDeTir(test, nat) {
+  if (nat.rafale >= 6) return "nourrie";
+  if (nat.rafale >= 4) return "longue";
+  if (nat.rafale >= 2) return "courte";
+  const a = armeDuTest(test);
+  return ARME_AUTO.test(`${a?.name ?? ""} ${a?.system?.description ?? ""}`) ? "courte" : "seul";
+}
+let SONS_ARMES = null;       // { "rafale-courte": [chemins], … }
+async function lireSonsArmes() {
+  const carte = {};
+  try {
+    const FP = foundry.applications.apps.FilePicker.implementation;
+    const r = await FP.browse("data", "torg-donnees/sons/armes");
+    for (const f of r.files ?? []) {
+      let nom = f.split("/").pop(); try { nom = decodeURIComponent(nom); } catch (e) {}
+      if (!/\.(mp3|ogg|opus|wav|flac|m4a|webm)$/i.test(nom)) continue;
+      (carte[normSon(nom.replace(/\.[^.]+$/, "")).replace(/-\d+$/, "")] ??= []).push(f);
+    }
+  } catch (e) { /* pas de dossier : pas de son */ }
+  SONS_ARMES = carte;
+}
+function famillesSon(test, nat) {
+  const arme = armeDuTest(test), nom = normSon(arme?.name);
+  let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
+  // le nom de la créature ne compte que pour ses attaques naturelles (pas le couteau du « Cobra Noir »)
+  const bete = att?.type !== "stormknight" && (!arme || arme.type === "customAttack") && !/cobra-noir|black-cobra/.test(normSon(att?.name));
+  const tout = `${nom} ${bete ? normSon(att?.name) : ""}`, mode = modeDeTir(test, nat), out = [];
+  // 1. fichier au nom de l'arme (le nom le plus long gagne) ; jamais un mot de moins de 4 lettres
+  const FAMILLES = /^(pistolet|fusil|pompe|rafale-.*|rayon|foudre|feu|givre|arcane|explosion|lame|poing|contondant|griffe|arc|serpent|scorpion|coup-lourd|choc-vehicule|eboulement)$/;
+  const propres = Object.keys(SONS_ARMES ?? {}).filter(k => !FAMILLES.test(k)).map(k => ({ k, base: k.replace(/-(courte|longue|nourrie)$/, "") }))
+    .filter(x => x.base.length >= 4 && nom.includes(x.base)).sort((a, b) => b.base.length - a.base.length);
+  if (mode !== "seul") out.push(...propres.filter(x => x.k.endsWith(`-${mode}`)).map(x => x.k));
+  out.push(...propres.filter(x => x.k === x.base).map(x => x.k));
+  // 2. famille
+  if (/electro-?ra[yi]|ray-?gun|rayon/.test(nom)) out.push("rayon");
+  if (nat.blast) out.push("explosion");
+  if (nat.n === "laser") out.push("rayon");
+  else if (["feu", "foudre", "givre", "arcane"].includes(nat.n)) out.push(nat.n);
+  else if (nat.n === "tir") {
+    if (nat.lourd && mode === "seul") out.push("explosion");
+    else if (!nat.armeFeu) out.push("arc");
+    else if (mode !== "seul") out.push(`rafale-${mode}`, "rafale-courte");
+    else out.push(/pompe|shotgun|tromblon|canon-scie/.test(nom) ? "pompe" : /fusil|rifle|carabine|carbine|sniper|mauser|garand|kk81/.test(nom) ? "fusil" : "pistolet");
+  } else {
+    if (/scorpion|dard|pince|sting|pincer/.test(tout)) out.push("scorpion");
+    else if (/cobra|serpent|snake|vipere|aspic/.test(tout) && !/epee|sword|khopesh|dague|dagger|poing|fist/.test(nom)) out.push("serpent");
+    else if (/griffe|morsure|croc|claw|bite|fang/.test(nom)) out.push("griffe");
+    else if (/masse|marteau|gourdin|matraque|baton|club|mace|hammer|staff|batte|crosse/.test(nom)) out.push("contondant");
+    else if (!arme || test.skillName === "unarmedCombat" || /poing|punch|fist|mains-nues|unarmed|arts-martiaux/.test(nom)) out.push("poing");
+    else out.push("lame");
+  }
+  return out;
+}
+function jouerSon(cles, { volume = 0.7, tous = true } = {}) {
+  const k = [cles].flat().find(c => SONS_ARMES?.[c]?.length); if (!k) return false;
+  const l = SONS_ARMES[k], src = l[Math.floor(Math.random() * l.length)];
+  const AH = foundry.audio?.AudioHelper ?? globalThis.AudioHelper;
+  AH.play({ src, volume, autoplay: true, loop: false, channel: "interface" }, tous);
+  return true;
+}
+Hooks.once("ready", () => { if (game.user.isGM) lireSonsArmes(); });
+Hooks.on("createChatMessage", async (msg) => {
+  try {
+    if (!actif("sons") || !estResponsable()) return;      // le MJ déclenche, tout le monde entend (une seule fois)
+    if (!SONS_ARMES) await lireSonsArmes();
+    const tous = !(msg.whisper?.length || msg.blind);     // jet caché : seul le MJ entend
+    const choc = msg.flags?.[MOD]?.impact;
+    if (choc) {
+      const mur = /bris/i.test(choc.issue ?? "");
+      if (!/touche un mur/.test(choc.titre ?? "")) jouerSon("choc-vehicule", { tous });
+      if (mur) setTimeout(() => jouerSon("eboulement", { tous }), 350);
+      return;
+    }
+    const test = msg.system;
+    if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return;
+    const nat = natureAttaque(test); if (!nat.n) return;
+    let marge = -Infinity;
+    for (const t of test.targets) {
+      const m = String(t.actionTotalContent ?? test.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+      marge = Math.max(marge, m ? Number(m[1]) - Number(m[2]) : (Number(test.result) || 0) >= 3 ? 0 : -1);
+    }
+    if (marge < 0) return;                                // échec : silence
+    if (jouerSon(famillesSon(test, nat), { tous }) && marge >= 10) setTimeout(() => jouerSon("coup-lourd", { tous }), 220);
+  } catch (e) { console.warn("Torg-MJ | sons d'attaque", e); }
+});
 
 /* ===== 53. Annuler les 3 dernières actions du MJ (bouton ↶ de la barre du MJ) =====
    Une « action » = toutes les modifications faites d'un coup (moins d'1,5 s d'écart) : déplacement, percussion
