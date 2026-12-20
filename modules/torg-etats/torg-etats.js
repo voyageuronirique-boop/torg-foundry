@@ -5521,6 +5521,8 @@ Hooks.on("createChatMessage", (msg) => {
       seq.effect().file(lance).atLocation(tokA).scaleToObject(2.2).opacity(reussi ? 0.9 : 0.45).belowTokens(/magic_signs|runes|ward/.test(lance)).fadeOut(400);
       rien = false;
     }
+    // Signature visuelle du lanceur (section 52 quater), même sans effet de famille
+    if (tokA?.document.parent === canvas.scene && ajouterSignature(seq, tokA, signatureDe(att), { delai: 100 })) rien = false;
     // 2 et 3. Trajet et cible (une attaque par sort avec Automated Animations : il s'en charge)
     if (!(AA && attaque)) {
       for (const [n, t] of (test.targets ?? []).entries()) {
@@ -5544,6 +5546,123 @@ Hooks.on("createChatMessage", (msg) => {
     if (!rien) seq.play();
   } catch (e) { console.warn("Torg-MJ | effet de sort", e); }
 });
+
+/* ===== 52 quater. Signature visuelle par personnage (façon City of Heroes) =====
+   Chaque personnage a un motif et une couleur, ajoutés autour de lui à CHAQUE lancement de sort, miracle ou pouvoir,
+   en plus de l'effet de la famille du sort : on reconnaît qui agit, et chaque table a sa variété.
+   Réglage : menu ⋮ de la fiche → « Ma signature visuelle » (le joueur pour son personnage, le MJ pour tous).
+   Sans réglage, un motif est choisi d'office à partir du personnage (toujours le même pour lui), couleur d'origine.
+   Stocké dans flags.torg-etats.signature = { motif, couleur } ; « aucune » coupe la signature. */
+const SIG_MOTIFS = {
+  etoiles:    { nom: "Étoiles",            f: J("twinkling_stars.points05.white", "twinkling_stars"), base: null },
+  etincelles: { nom: "Étincelles",         f: J("swirling_sparkles.01.blue", "swirling_sparkles"), base: 210 },
+  lueur:      { nom: "Lueur (glow)",       f: J("extras.tmfx.border.circle.outpulse.01.normal"), base: null },
+  anneau:     { nom: "Anneau tournant",    f: J("token_border.circle.spinning.blue.001", "token_border"), base: 210 },
+  flammes:    { nom: "Flammes",            f: J("flames.04.complete.orange", "flames.01.orange"), base: 30 },
+  fumee:      { nom: "Fumée",              f: J("smoke.plumes.01.grey", "smoke.plumes"), base: null },
+  cranes:     { nom: "Têtes de mort",      f: J("markers.skull.purple.01", "markers.skull"), base: 280 },
+  electricite:{ nom: "Électricité",        f: J("static_electricity.01.blue", "static_electricity"), base: 210 },
+  tenebres:   { nom: "Ténèbres",           f: J("darkness.black", "darkness"), base: null },
+  energie:    { nom: "Filaments d'énergie",f: J("energy_strands.02.marker.bluepurple"), base: 250 },
+  runes:      { nom: "Runes",              f: J("markers.runes.orange.01", "markers.runes"), base: 30 },
+  chaines:    { nom: "Chaînes spectrales", f: J("markers.chain.spectral_standard.complete.02.blue", "markers.chain"), base: 210 },
+  givre:      { nom: "Givre en orbite",    f: J("aura_themed.01.orbit.complete.cold.01.blue"), base: 210 },
+  nature:     { nom: "Feuillage en orbite",f: J("aura_themed.01.orbit.complete.nature.01.green"), base: 120 },
+  metal:      { nom: "Métal en orbite",    f: J("aura_themed.01.orbit.complete.metal.01.grey"), base: null },
+  feuilles:   { nom: "Feuilles",           f: J("swirling_leaves.complete.01.green", "swirling_leaves"), base: 120 },
+  papillons:  { nom: "Papillons",          f: J("butterflies.outward_burst.01.bluepurple", "butterflies"), base: 250 },
+  lucioles:   { nom: "Lucioles",           f: J("fireflies.few.01.green", "fireflies"), base: 100 },
+  plumes:     { nom: "Plumes",             f: J("swirling_feathers.outburst.01.textured", "swirling_feathers"), base: null },
+  bulles:     { nom: "Bulles",             f: J("bubble.001.001.complete.blue", "bubble"), base: 210 },
+  notes:      { nom: "Notes de musique",   f: J("markers.music_note.blue.01", "music_notations"), base: 210 },
+  lumiere:    { nom: "Halo de lumière",    f: J("markers.light.complete.blue", "markers.light"), base: 210 }
+};
+// teinte : multiplie les couleurs (bon pour les motifs blancs/gris) ; hue : décale la couleur d'origine (motifs déjà colorés)
+const SIG_COULEURS = {
+  origine: { nom: "Couleur d'origine" },
+  blanc:   { nom: "Blanc",  hex: "#ffffff", hue: null, sat: -1, lum: 1.3 },
+  or:      { nom: "Or",     hex: "#ffd34d", hue: 45 },
+  rouge:   { nom: "Rouge",  hex: "#ff4040", hue: 0 },
+  orange:  { nom: "Orange", hex: "#ff9a30", hue: 28 },
+  vert:    { nom: "Vert",   hex: "#5cff7a", hue: 125 },
+  cyan:    { nom: "Cyan",   hex: "#4de8ff", hue: 188 },
+  bleu:    { nom: "Bleu",   hex: "#4d8bff", hue: 218 },
+  violet:  { nom: "Violet", hex: "#b45cff", hue: 275 },
+  rose:    { nom: "Rose",   hex: "#ff6ad5", hue: 320 },
+  noir:    { nom: "Noir",   hex: "#3a3a3a", hue: null, sat: -1, lum: 0.35 }
+};
+function signatureDe(a) {
+  if (!a) return null;
+  const s = a.getFlag?.(MOD, "signature");
+  if (s?.motif === "aucune") return null;
+  if (s?.motif && SIG_MOTIFS[s.motif]) return { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine" };
+  // par défaut : un motif tiré du personnage lui-même (toujours le même pour lui)
+  const cles = Object.keys(SIG_MOTIFS); let h = 0;
+  for (const ch of String(a.id ?? a.name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return { motif: cles[h % cles.length], couleur: "origine" };
+}
+// Ajoute la signature à une séquence Sequencer (autour du jeton) ; local = aperçu pour soi seul
+function ajouterSignature(seq, tok, sig, { delai = 0, local = false } = {}) {
+  const m = SIG_MOTIFS[sig?.motif]; if (!m || !tok) return false;
+  const f = entreeSequencer(m.f); if (!f) return false;
+  const c = SIG_COULEURS[sig.couleur] ?? SIG_COULEURS.origine;
+  const e = seq.effect().file(f).atLocation(tok).scaleToObject(1.9).opacity(0.85).fadeIn(200).fadeOut(500).delay(delai);
+  if (c.hex) {
+    if (m.base === null || c.hue === null) {
+      if (c.sat !== undefined) e.filter("ColorMatrix", { saturate: c.sat, brightness: c.lum ?? 1 });
+      if (m.base === null && c.hue !== null) e.tint(c.hex);
+    } else {
+      let d = c.hue - m.base; if (d > 180) d -= 360; if (d < -180) d += 360;
+      e.filter("ColorMatrix", { hue: d });
+    }
+  }
+  if (local) e.locally();
+  return true;
+}
+async function ouvrirSignature(a) {
+  const D = foundry.applications.api.DialogV2;
+  const brut = a.getFlag(MOD, "signature") ?? {};
+  const actuel = signatureDe(a) ?? { motif: "aucune", couleur: "origine" };
+  const motifSel = brut.motif === "aucune" ? "aucune" : actuel.motif;
+  const optM = [`<option value="aucune" ${motifSel === "aucune" ? "selected" : ""}>— Aucune signature —</option>`]
+    .concat(Object.entries(SIG_MOTIFS).map(([k, m]) => `<option value="${k}" ${k === motifSel ? "selected" : ""}>${m.nom}</option>`)).join("");
+  const optC = Object.entries(SIG_COULEURS).map(([k, c]) => `<option value="${k}" ${k === actuel.couleur ? "selected" : ""}>${c.nom}</option>`).join("");
+  const tok = canvas.tokens?.placeables.find(t => t.actor?.id === a.id);
+  const apercu = (form) => {
+    if (!tok || !globalThis.Sequence) return;
+    const s = { motif: form.querySelector("[name=motif]").value, couleur: form.querySelector("[name=couleur]").value };
+    if (s.motif === "aucune") return;
+    const seq = new Sequence(); if (ajouterSignature(seq, tok, s, { local: true })) seq.play();
+  };
+  const res = await D.wait({
+    window: { title: `Signature visuelle — ${a.name}`, icon: "fa-solid fa-wand-sparkles" },
+    content: `<p>Ce motif apparaît autour de <b>${foundry.utils.escapeHTML(a.name)}</b> à chaque sort, miracle ou pouvoir qu'il lance, en plus de l'effet du sort.</p>
+      <div class="form-group"><label>Motif</label><select name="motif">${optM}</select></div>
+      <div class="form-group"><label>Couleur</label><select name="couleur">${optC}</select></div>
+      <p class="hint">${tok ? "Chaque changement est montré sur ton jeton (aperçu visible par toi seul)." : "Pose le jeton sur la carte pour voir un aperçu."}${brut.motif ? "" : " Le motif proposé a été choisi d'office pour ce personnage."}</p>`,
+    buttons: [
+      { action: "ok", label: "Enregistrer", icon: "fa-solid fa-check", default: true,
+        callback: (ev, b) => ({ motif: b.form.elements.motif.value, couleur: b.form.elements.couleur.value }) },
+      { action: "annuler", label: "Annuler" }
+    ],
+    render: (ev, dlg) => {
+      const form = (dlg.element ?? dlg).querySelector("form") ?? dlg.element;
+      form?.querySelectorAll("select").forEach(s => s.addEventListener("change", () => apercu(form)));
+      if (form) apercu(form);
+    }
+  });
+  if (res && typeof res === "object") {
+    try { await a.setFlag(MOD, "signature", res); ui.notifications.info(`Signature de ${a.name} : ${res.motif === "aucune" ? "aucune" : `${SIG_MOTIFS[res.motif].nom}, ${SIG_COULEURS[res.couleur].nom.toLowerCase()}`}.`); }
+    catch (e) { ui.notifications.warn("Impossible d'enregistrer la signature (droits sur la fiche)."); }
+  }
+}
+Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
+  if (!Array.isArray(controls) || controls.some(c => c.action === "teSignature")) return;
+  const a = app.document ?? app.actor;
+  if (!(a instanceof Actor) || !a.isOwner || !["stormknight", "threat"].includes(a.type)) return;
+  controls.push({ action: "teSignature", icon: "fa-solid fa-wand-sparkles", label: "Ma signature visuelle", onClick: () => ouvrirSignature(a) });
+});
+globalThis.TorgSignature = { ouvrir: ouvrirSignature, de: signatureDe, motifs: SIG_MOTIFS, couleurs: SIG_COULEURS };
 
 /* ===== 52 bis. Sons d'attaque =====
    Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
