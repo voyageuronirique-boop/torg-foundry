@@ -3841,7 +3841,9 @@ const FONCTIONS_TORG = [
     ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"]]],
   ["Interface", [
     ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"],
-    ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"]]]
+    ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"],
+    ["configScene", "Bouton ⚙ « Régler la scène » dans les outils Jetons + raccourci Maj+C"],
+    ["grilleAuto", "Nouvelle scène : grille carrée en mètres réglée d'office"]]]
 ];
 class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -7910,3 +7912,52 @@ Hooks.once("init", () => game.settings.register(MOD, "masquerNavScenes", {
 function appliquerNavScenes() { document.body.classList.toggle("te-sans-nav", !!(game.user?.isGM && game.settings.get(MOD, "masquerNavScenes"))); }
 Hooks.once("ready", () => { appliquerNavScenes(); setTimeout(placerNettoyage, 300); });
 Hooks.on("renderSceneNavigation", () => setTimeout(placerNettoyage, 50));
+
+/* ===== 84. Régler la scène affichée en un clic + grille réglée d'office (20/12) =====
+   - Bouton ⚙ dans les outils Jetons (MJ) et raccourci Maj+C : ouvrent la fenêtre « Configure » de la scène
+     affichée, directement sur l'onglet Grid (au lieu de Scenes → clic droit → Configure).
+   - Une scène créée à la main (Create Scene) reçoit d'office une grille carrée, en mètres, à la distance réglée
+     dans les paramètres (1 m par défaut, comme la carte du camp du Sphinx). Une scène créée avec sa propre grille
+     (scénarios, import, duplication, compendium) n'est jamais touchée. Pour une illustration : Grid Type → Gridless. */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "grilleDistance", {
+    name: "Nouvelles scènes : mètres par case",
+    hint: "Distance d'une case pour les scènes créées à la main (grille carrée). Les scènes existantes ne changent pas.",
+    scope: "world", config: true, type: Number, default: 1, range: { min: 0.5, max: 10, step: 0.5 }
+  });
+  game.keybindings.register(MOD, "configScene", {
+    name: "Régler la scène affichée (onglet Grid)", restricted: true,
+    editable: [{ key: "KeyC", modifiers: ["Shift"] }],
+    onDown: () => { if (!actif("configScene")) return false; ouvrirReglagesScene(); return true; }
+  });
+});
+async function ouvrirReglagesScene() {
+  try {
+    if (!game.user.isGM) return;
+    const sc = canvas?.scene;
+    if (!sc) return ui.notifications.warn("Aucune scène affichée.");
+    const fiche = sc.sheet;
+    await fiche.render({ force: true });
+    try { fiche.changeTab?.("grid", "sheet"); } catch (e) { console.log("Torg-MJ | onglet Grid introuvable, fenêtre ouverte sur le premier onglet", e); }
+  } catch (e) { console.warn("Torg-MJ | régler la scène", e); ui.notifications.error("Impossible d'ouvrir les réglages de la scène (voir la console F12)."); }
+}
+globalThis.TorgReglerScene = ouvrirReglagesScene;
+Hooks.on("getSceneControlButtons", (controls) => {
+  try {
+    if (!game.user.isGM || !actif("configScene")) return;
+    const tok = controls.tokens ?? controls.token; if (!tok?.tools) return;
+    tok.tools.teConfigScene = {
+      name: "teConfigScene", order: 100, button: true,
+      title: "Régler la scène affichée (grille…) — Maj+C", icon: "fa-solid fa-gear",
+      onChange: () => ouvrirReglagesScene()
+    };
+  } catch (e) { console.warn("Torg-MJ | bouton régler la scène", e); }
+});
+Hooks.on("preCreateScene", (doc, data, options, userId) => {
+  try {
+    if (userId !== game.user.id || !actif("grilleAuto")) return;
+    if (data.grid !== undefined || data._stats?.compendiumSource || data._stats?.duplicateSource) return;
+    let dist = 1; try { dist = Number(game.settings.get(MOD, "grilleDistance")) || 1; } catch (e) {}
+    doc.updateSource({ grid: { type: CONST.GRID_TYPES.SQUARE, distance: dist, units: "m" } });
+  } catch (e) { console.warn("Torg-MJ | grille d'une nouvelle scène", e); }
+});
