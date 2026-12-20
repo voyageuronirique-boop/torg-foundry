@@ -5351,6 +5351,7 @@ Hooks.on("createChatMessage", (msg) => {
     if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;   // une seule fois : chez l'auteur du jet
     const test = msg.system;
     if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return;
+    if (test.testType === "power") return;   // sorts, miracles, psi : section 52 ter (lanceur, trajet, cible)
     const nat = natureAttaque(test); if (!nat.n) return;
     const nbRafale = nat.n === "tir" && nat.armeFeu && !nat.blast ? { seul: 1, courte: 5, longue: 10, nourrie: 18 }[modeDeTir(test, nat)] : 1;
     if (AA && !(nbRafale > 1 || nat.n === "melee")) return;
@@ -5399,45 +5400,104 @@ Hooks.on("createChatMessage", (msg) => {
 });
 
 
-/* ===== 52 ter. Effets de sorts (lancement + cible) =====
-   Tout pouvoir lancé (sort, miracle, psi) montre un effet autour de celui qui le lance, même s'il ne sert pas à attaquer ;
-   s'il vise des cibles et réussit, un effet apparaît aussi sur chaque cible.
-   La nature se devine aux traits du système puis au nom du pouvoir : feu, foudre, glace, soin, protection, ombre, esprit…
-   Indéterminé = effet arcanique, couleur au hasard (violet, bleu, vert).
-   Les attaques par sort gardent leur projectile (section 52 ou Automated Animations) : ici on n'ajoute que le lancement
-   et, pour les pouvoirs qui n'attaquent pas, l'effet sur la cible. Chaque fichier est cherché dans JB2A ; s'il manque, on prend le suivant. */
-const SORT_NATURES = [
-  { n: "feu",        rx: /feu|flamm|fire|incend|br[ûu]l|braise|lave|soleil/i },
-  { n: "foudre",     rx: /[ée]clair|foudre|lightning|[ée]lectr|tonnerre/i },
-  { n: "glace",      rx: /glace|givre|\bgel|froid|ice|frost|neige/i },
-  { n: "soin",       rx: /soin|soign|gu[ée]ri|heal|cure|r[ée]g[ée]n|vitalit|r[ée]confort|b[ée]n[ée]diction|blessures/i },
-  { n: "protection", rx: /prot[ée]g|protection|bouclier|shield|armure|barri[èe]re|ward|parade|d[ée]fense|r[ée]sist/i },
-  { n: "ombre",      rx: /ombre|t[ée]n[èe]br|nuit|n[ée]cro|mort|mal[ée]dic|curse|dark|shadow|pourri|poison|venin/i },
-  { n: "esprit",     rx: /esprit|mental|psi|t[ée]l[ée]path|peur|terreur|charme|domin|sommeil|illusion|confusion|suggest|lire|pens[ée]e|d[ée]tect|vision|clairvoy/i }
+/* ===== 52 ter. Effets de sorts : lanceur → trajet → cible =====
+   Tout pouvoir (sort, miracle, psi) : 1) un effet autour du lanceur, même raté (plus pâle) ;
+   2) un trajet vers chaque cible (projectile, rayon, jet de gaz…) ; raté = il passe à côté ;
+   3) un effet sur chaque cible touchée (impact, aura, marqueur).
+   La famille se devine : types de dégâts du système, puis NOM du pouvoir, puis début de sa description.
+   Chaque case liste plusieurs fichiers JB2A : les variantes de la version payante d'abord, celles de la version gratuite ensuite ;
+   le premier qui existe chez toi est pris (rien ne se passe si aucun n'existe). Inspiré des effets de D&D et de Warhammer 40k,
+   uniquement avec des animations JB2A qui existent : ce qui manque est noté dans la to-do (doc « Effets-visuels-sorts »).
+   Avec Automated Animations actif, les sorts d'attaque gardent son projectile : on n'ajoute que l'effet du lanceur. */
+const J = (...l) => l.map(x => `jb2a.${x}`);
+const hasard = (l) => l[Math.floor(Math.random() * l.length)];
+const SORT_FAMILLES = [
+  // — états de l'esprit et du corps (avant les éléments : « sommeil de feu » reste un sommeil) —
+  { n: "sommeil", rx: /sommeil|dormir|endorm|sleep|assoupi/i,
+    lance: J("magic_signs.rune.enchantment", "cast_generic.sound.01.pinkteal"), trajet: J("energy_strands.range.standard.pink", "energy_strands.range.standard.purple.01"), cible: J("sleep.target.pink", "sleep.symbol.pink", "sleep.cloud.01.pink") },
+  { n: "peur", rx: /peur|terreur|effroi|horreur|[ée]pouvant|fear|terror|panique|cauchemar/i,
+    lance: J("magic_signs.rune.necromancy", "darkness.black"), trajet: J("energy_strands.range.standard.dark_purple", "energy_strands.range.standard.purple.01"), cible: J("markers.fear.dark_purple.01", "markers.horror.purple.01") },
+  { n: "charme", rx: /charm|s[ée]duc|amiti[ée]|amour|envo[uû]t|fascin|persuad|suggest|domin|contr[ôo]le de l.esprit/i,
+    lance: J("magic_signs.rune.enchantment", "cast_generic.sound.01.pinkteal"), trajet: J("energy_strands.range.standard.pink", "energy_strands.range.standard.purple.01"), cible: J("markers.heart.pink.01", "markers.heart.pink") },
+  { n: "etourdir", rx: /[ée]tourd|confus|d[ée]sorient|vertige|stun|daze|hébét/i,
+    lance: J("magic_signs.rune.enchantment"), trajet: J("energy_strands.range.standard.purple.01"), cible: J("markers.stun.purple.01", "dizzy_stars") },
+  { n: "illusion", rx: /illusion|image miroir|mirroir|miroir|d[ée]doubl|leurre|mirage|fant[ôo]m(e|atique)? ?image|d[ée]guis|apparence/i, copies: true,
+    lance: J("magic_signs.rune.illusion", "shimmer.01.blue"), trajet: [], cible: J("shimmer.01.blue", "shimmer") },
+  { n: "invisible", rx: /invisib|camoufl|dissimul|disparai|cacher|occult/i,
+    lance: J("magic_signs.rune.illusion", "shimmer.01.blue"), trajet: [], cible: J("smoke.puff.ring.01.white", "shimmer.01.blue") },
+  { n: "teleport", rx: /t[ée]l[ée]port|clignot|blink|transloc|portail|porte dimension|passage|d[ée]placement instant/i,
+    lance: J("misty_step.01.blue", "teleport.01.blue"), trajet: [], cible: J("misty_step.02.blue", "teleport.01.blue") },
+  { n: "affaiblir", rx: /affaibl|faiblesse|ralent|lenteur|aveugl|maladr|fl[ée]tri|[ée]puis|fatigu|d[ée]bilit/i,
+    lance: J("magic_signs.rune.necromancy"), trajet: J("energy_strands.range.standard.purple.01"), cible: J("condition.curse.01", "markers.stun.purple.01") },
+  { n: "malediction", rx: /mal[ée]dic|mauvais (sort|œil|oeil)|curse|hex|envo[ûu]tement|ch[âa]timent|jet de sort/i,
+    lance: J("magic_signs.rune.necromancy", "darkness.black"), trajet: J("energy_strands.range.standard.dark_red", "energy_strands.range.standard.purple.01"), cible: J("condition.curse.01", "markers.drop.red.01") },
+  // — gaz, poison, acide : vert —
+  { n: "poison", rx: /poison|venin|toxi|gaz|nuage|miasme|fum[ée]e|vapeur|spore|peste|pestil|infect|maladie/i,
+    lance: J("fumes.04.complete.green", "smoke.puff.centered.green", "particles.inward.greenyellow.01.01", "fumes.04"),
+    trajet: J("breath_weapons.poison.cone.green", "breath_weapons.acid.line.green", "smoke_line"), cible: J("markers.poison.dark_green.01", "fog_cloud.01.green", "fumes.04") },
+  { n: "acide", rx: /acide|corros|dissou|ronge/i,
+    lance: J("particles.inward.greenyellow.01.01", "cast_generic.earth.01.browngreen"), trajet: J("breath_weapons.acid.line.green", "ranged.04.projectile.01.green"), cible: J("liquid.splash.green", "markers.poison.dark_green.01", "liquid.splash.blue") },
+  // — mort, ombre : vert, violet, noir —
+  { n: "necro", rx: /n[ée]cro|mort|cadavre|squelet|zombi|mort.vivant|[âa]me|drain|vampir|vie vol|sang|osseu|ossement|putr|pourri|d[ée]compos|non.mort/i, variantes: () => hasard([
+      { lance: J("darkness.green", "energy_strands.in.green.01"), trajet: J("disintegrate.green", "eldritch_blast.green", "witch_bolt.green"), cible: J("toll_the_dead.green.complete", "toll_the_dead.green.skull_smoke") },
+      { lance: J("arms_of_hadar.dark_purple", "darkness.black"), trajet: J("eldritch_blast.dark_purple", "eldritch_blast.purple"), cible: J("markers.skull.purple.01", "black_tentacles.dark_purple") },
+      { lance: J("darkness.black", "darkness.green"), trajet: J("disintegrate.dark_red", "disintegrate.green"), cible: J("toll_the_dead.green.shockwave", "eyes.01.dark_green.few") }]) },
+  { n: "ombre", rx: /ombre|t[ée]n[èe]br|obscur|nuit|noirceur|shadow|dark|n[ée]ant|vide/i, variantes: () => hasard([
+      { lance: J("darkness.black"), trajet: J("eldritch_blast.dark_purple", "eldritch_blast.purple"), cible: J("black_tentacles.dark_purple", "arms_of_hadar.dark_purple") },
+      { lance: J("darkness.green", "darkness.black"), trajet: J("disintegrate.green"), cible: J("darkness.green", "eyes.01.dark_green.few") }]) },
+  // — soin, sacré, protection, renfort —
+  { n: "soin", rx: /soin|soign|gu[ée]ri|heal|cure|r[ée]g[ée]n|vitalit|r[ée]confort|r[ée]tabli|panse|cicatri|blessures/i,
+    lance: J("cure_wounds", "healing_generic"), trajet: J("energy_strands.range.standard.green", "ranged.04.projectile.01.green"), cible: J("healing_generic.burst.greenorange", "healing_generic.03.burst.bluegreen", "cure_wounds") },
+  { n: "sacre", rx: /b[ée]n[ée]di|b[ée]ni|sacr[ée]|saint|divin|pri[èe]re|miracle|foi|ange|c[ée]leste|lumi[èe]re sacr|bless|smite|ch[âa]tier|exorc|purif/i,
+    lance: J("divine_smite.caster.blueyellow", "sacred_flame.source.yellow", "bless"), trajet: J("guiding_bolt.01.blueyellow"), cible: J("divine_smite.target.blueyellow", "sacred_flame.target.yellow", "condition.boon.01") },
+  { n: "protection", rx: /prot[ée]g|protection|bouclier|shield|armure|barri[èe]re|ward|parade|d[ée]flect|r[ée]sist|immun|rempart|d[ée]fense/i,
+    lance: J("ward.rune.yellow.01", "antilife_shell.blue_no_circle", "energy_field.01.blue"), trajet: [], cible: J("shield.01", "energy_field.02.above.blue", "markers.shield.green.01") },
+  { n: "renfort", rx: /force|puissan|vitesse|h[âa]te|rapid|renfor|agilit|endurance|am[ée]lior|augment|vigueur|courage|h[ée]ro[iï]|inspir|rage|berserk/i,
+    lance: J("on_token_buff.001.001.orangeyellow", "on_token_buff.001.001"), trajet: J("energy_strands.range.standard.orange", "ranged.02.projectile.01.yellow"), cible: J("on_token_buff.001.001.orangeyellow", "condition.boon.01", "twinkling_stars.points05.orange") },
+  // — éléments —
+  { n: "boule_de_feu", rx: /boule de feu|fireball|explosion de feu/i,
+    lance: J("cast_generic.fire.01.orange"), trajet: J("fireball.beam.orange", "fire_bolt.orange"), cible: J("fireball.explosion.orange", "explosion.01.orange") },
+  { n: "feu", rx: /feu|flamm|fire|incend|br[ûu]l|braise|lave|magma|soleil|chaleur|ardent|enfer/i,
+    lance: J("cast_generic.fire.01.orange", "flames.orange.03.1x1"), trajet: J("fire_bolt.orange", "scorching_ray.01.orange", "fire_jet.orange"), cible: J("impact.fire.01.orange", "explosion.01.orange", "ground_cracks.orange.01") },
+  { n: "foudre", rx: /[ée]clair|foudre|lightning|[ée]lectr|tonnerre|orage|[ée]tincel/i,
+    lance: J("static_electricity.01.blue"), trajet: J("chain_lightning.primary.blue", "lightning_bolt.narrow.blue", "witch_bolt.blue"), cible: J("static_electricity.02.blue", "lightning_strike.blue") },
+  { n: "glace", rx: /glace|givre|\bgel|froid|ice|frost|neige|blizzard|cristal/i,
+    lance: J("cast_generic.water.02.blue", "impact.frost.white.01"), trajet: J("ray_of_frost.blue", "spell_projectile.ice_shard.blue", "snowball_toss"), cible: J("impact.frost.white.01", "ice_spikes.radial.burst.white", "side_impact.ice_shard.blue") },
+  { n: "eau", rx: /\beau\b|vague|noy|pluie|mar[ée]e|torrent|aqua/i,
+    lance: J("cast_generic.water.02.blue"), trajet: J("ranged.03.projectile.01.bluegreen", "liquid.splash_side.blue"), cible: J("impact.water.02.blue", "liquid.splash.blue", "water_splash") },
+  { n: "air", rx: /vent|\bair\b|temp[êe]te|tourbillon|bourrasque|cyclone|souffle/i,
+    lance: J("whirlwind.bluegrey"), trajet: J("gust_of_wind.veryfast", "wind_stream.white"), cible: J("whirlwind.bluegrey", "side_impact.part.shockwave.blue") },
+  { n: "terre", rx: /pierre|roche|rocher|terre|s[ée]isme|tremblement|boue|sable|m[ée]tal|fer\b|acier/i,
+    lance: J("cast_generic.earth.01.browngreen"), trajet: J("bolt.physical.orange", "ranged.01.projectile.01.dark_orange"), cible: J("impact.ground_crack.01.orange", "ground_cracks.orange.01", "falling_rocks") },
+  { n: "nature", rx: /plante|ronce|liane|racine|v[ée]g[ée]t|bois|arbre|[ée]pine|entrav|enchev[êe]tr|toile|filet|lier|ligot|insecte|essaim|animal|b[êe]te/i,
+    lance: J("cast_generic.earth.01.browngreen", "swirling_leaves"), trajet: J("ranged.04.projectile.01.green"), cible: J("entangle.green", "vine.complete.nature.single.01.green", "web.01") },
+  { n: "son", rx: /\bson\b|sonique|cri|hurle|onde|choc|repouss|projet|t[ée]l[ée]kin|force invisible|poing/i,
+    lance: J("thunderwave.center.blue", "soundwave.01.blue"), trajet: J("extras.tmfx.outpulse.line.01.normal", "energy_beam.normal.blue.01"), cible: J("shatter.blue", "side_impact.part.shockwave.blue") },
+  { n: "lumiere", rx: /lumi[èe]re|lueur|[ée]clat|rayon|briller|aveuglant|[ée]blou|flash/i,
+    lance: J("markers.light", "dancing_light"), trajet: J("guiding_bolt.01.blueyellow", "ranged.02.projectile.01.yellow"), cible: J("markers.light", "sacred_flame.target.yellow") },
+  // — esprit, perception, psi —
+  { n: "divination", rx: /d[ée]tect|vision|voir|clairvoy|divin(ation)?|lire|sens\b|localis|scrut|r[ée]v[ée]l|pist|trouv|analys|savoir|conna[iî]/i,
+    lance: J("extras.tmfx.radar.circle.pulse.01.normal", "magic_signs.rune.divination", "detect_magic"), trajet: [], cible: J("hunters_mark.pulse.01.green", "eyes.01.dark_green.single") },
+  { n: "psi", rx: /psi|mental|t[ée]l[ée]path|esprit|pens[ée]e|cerveau|m[ée]moire|psych|warp|[ée]ther/i,
+    lance: J("energy_strands.02.marker.bluepurple", "energy_conduit.bluepurple.circle.01"), trajet: J("energy_strands.range.standard.purple.01", "energy_strands.range.multiple.purple.01"), cible: J("extras.tmfx.inpulse.circle.01.normal", "markers.stun.purple.01") }
 ];
-const SORT_ANIM = {
-  feu:        { lance: ["jb2a.flames.orange.03.1x1", "jb2a.flames.01.orange", "jb2a.fire_ring.500px.red", "jb2a.impact.fire.01.orange"], cible: ["jb2a.impact.fire.01.orange", "jb2a.explosion.01.orange", "jb2a.impact.008.orange"] },
-  foudre:     { lance: ["jb2a.static_electricity.01.blue", "jb2a.static_electricity", "jb2a.impact.008.blue"], cible: ["jb2a.static_electricity.01.blue", "jb2a.static_electricity", "jb2a.impact.008.blue"] },
-  glace:      { lance: ["jb2a.impact_themed.ice_shard.blue", "jb2a.impact.frost", "jb2a.impact.008.blue"], cible: ["jb2a.impact_themed.ice_shard.blue", "jb2a.impact.frost", "jb2a.impact.008.blue"] },
-  soin:       { lance: ["jb2a.healing_generic.200px.green", "jb2a.healing_generic", "jb2a.cure_wounds.400px.blue", "jb2a.cure_wounds"], cible: ["jb2a.healing_generic.burst.greenorange", "jb2a.healing_generic.200px.green", "jb2a.healing_generic", "jb2a.cure_wounds"] },
-  protection: { lance: ["jb2a.shield.01.complete.01.blue", "jb2a.shield.01.intro.blue", "jb2a.shield", "jb2a.energy_field"], cible: ["jb2a.shield.01.complete.01.blue", "jb2a.shield", "jb2a.energy_field"] },
-  ombre:      { lance: ["jb2a.energy_strands.complete.dark_purple", "jb2a.energy_strands", "jb2a.impact.010.dark_purple", "jb2a.impact.010.purple"], cible: ["jb2a.impact.010.dark_purple", "jb2a.impact.010.purple", "jb2a.impact.008.purple"] },
-  esprit:     { lance: ["jb2a.extras.tmfx.outpulse.circle.01.normal", "jb2a.energy_strands.complete.purple", "jb2a.impact.010.purple"], cible: ["jb2a.extras.tmfx.outpulse.circle.01.normal", "jb2a.impact.010.purple", "jb2a.impact.008.purple"] }
+// Indéterminé : effet arcanique, couleur au hasard (violet, bleu, vert)
+const SORT_ARCANE = {
+  violet: { lance: J("magic_signs.circle.02.evocation", "energy_strands.02.marker.bluepurple"), trajet: J("eldritch_blast.purple", "energy_strands.range.standard.purple.01"), cible: J("impact.010.purple", "energy_strands.02.marker.bluepurple", "extras.tmfx.outpulse.circle.01.normal") },
+  bleu:   { lance: J("cast_generic.02.blue", "on_token_cast.initiate.001.instant.combined.blue"), trajet: J("magic_missile", "ranged_missile.missile_only.001.blue", "ranged_helix.Helix_only.001.blue"), cible: J("ranged_missile.hit.001.blue", "impact.001.blue") },
+  vert:   { lance: J("energy_strands.in.green.01", "particles.swirl.greenyellow.01.01"), trajet: J("ranged.04.projectile.01.green", "energy_strands.range.standard.green"), cible: J("hunters_mark.pulse.01.green", "ranged.04.instant.01.green") }
 };
-const SORT_COULEURS = ["purple", "blue", "green"];
-const arcaneAnim = (c) => ({
-  lance: [`jb2a.magic_signs.circle.02.evocation.complete.${c}`, `jb2a.magic_signs.circle.02.abjuration.complete.${c}`, `jb2a.magic_signs.circle.02`, `jb2a.energy_strands.complete.${c}`, `jb2a.impact.010.${c}`, `jb2a.impact.008.${c}`, "jb2a.impact.010", "jb2a.impact.004"],
-  cible: [`jb2a.impact.010.${c}`, `jb2a.impact.008.${c}`, `jb2a.energy_strands.complete.${c}`, "jb2a.impact.010", "jb2a.impact.004"]
-});
-function natureSort(test) {
+function familleSort(test) {
   const tr = new Set(test.attackTraits ?? []);
-  if (tr.has("fireDamage")) return "feu";
-  if (tr.has("lightningDamage")) return "foudre";
-  if (tr.has("iceDamage")) return "glace";
   const it = armeDuTest(test);
-  const texte = `${it?.name ?? ""} ${String(it?.system?.description ?? "").replace(/<[^>]+>/g, " ").slice(0, 200)}`;
-  // le nom passe avant la description (une « Boule de feu » qui « protège » reste du feu)
-  for (const z of [it?.name ?? "", texte]) for (const s of SORT_NATURES) if (s.rx.test(z)) return s.n;
+  const parNom = (n) => SORT_FAMILLES.find(f => f.n === n);
+  const nom = it?.name ?? "", desc = String(it?.system?.description ?? "").replace(/<[^>]+>/g, " ").slice(0, 250);
+  // le nom d'abord (« Boule de feu » est du feu même si sa description parle de protection), puis les traits du système, puis la description
+  for (const f of SORT_FAMILLES) if (f.rx.test(nom)) return f;
+  if (tr.has("fireDamage")) return parNom("feu");
+  if (tr.has("lightningDamage")) return parNom("foudre");
+  if (tr.has("iceDamage")) return parNom("glace");
+  for (const f of SORT_FAMILLES) if (f.rx.test(desc)) return f;
   return null;
 }
 Hooks.on("createChatMessage", (msg) => {
@@ -5446,23 +5506,39 @@ Hooks.on("createChatMessage", (msg) => {
     if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;   // une seule fois : chez l'auteur du jet
     const test = msg.system;
     if (test?.testType !== "power") return;
-    const nature = natureSort(test);
-    const jeu = nature ? SORT_ANIM[nature] : arcaneAnim(SORT_COULEURS[Math.floor(Math.random() * SORT_COULEURS.length)]);
-    const lance = entreeSequencer(jeu.lance), cible = entreeSequencer(jeu.cible);
+    const fam = familleSort(test);
+    const jeu = fam ? (fam.variantes ? fam.variantes() : fam) : SORT_ARCANE[hasard(["violet", "bleu", "vert"])];
+    const lance = entreeSequencer(jeu.lance ?? []), trajet = entreeSequencer(jeu.trajet ?? []), cible = entreeSequencer(jeu.cible ?? []);
     let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
     const tokA = att ? (att.isToken ? att.token?.object : canvas.tokens.placeables.find(t => t.actor?.id === att.id)) : null;
-    const seq = new Sequence(); let rien = true;
-    // 1. Lancement : autour du lanceur, réussi ou non (raté = plus discret)
-    const reussi = Number(test.result) >= 3;
-    if (lance && tokA?.document.parent === canvas.scene) { seq.effect().file(lance).atLocation(tokA).scaleToObject(2.2).opacity(reussi ? 0.9 : 0.45).belowTokens(/magic_signs/.test(lance)).fadeOut(400); rien = false; }
-    // 2. Sur les cibles : seulement pour les pouvoirs qui n'attaquent pas (les attaques ont déjà leur projectile et leur impact)
     const s = armeDuTest(test)?.system ?? {};
     const attaque = !!(s.isAttack || Number(s.damage) > 0 || test.targets?.some(t => t.damage));
-    if (cible && reussi && !attaque) {
+    const AA = !!game.modules.get("autoanimations")?.active;
+    const reussi = Number(test.result) >= 3;
+    const seq = new Sequence(); let rien = true;
+    // 1. Le lanceur
+    if (lance && tokA?.document.parent === canvas.scene) {
+      seq.effect().file(lance).atLocation(tokA).scaleToObject(2.2).opacity(reussi ? 0.9 : 0.45).belowTokens(/magic_signs|runes|ward/.test(lance)).fadeOut(400);
+      rien = false;
+    }
+    // 2 et 3. Trajet et cible (une attaque par sort avec Automated Animations : il s'en charge)
+    if (!(AA && attaque)) {
       for (const [n, t] of (test.targets ?? []).entries()) {
         let tok = null; try { tok = fromUuidSync(t.uuid)?.object; } catch (e) {}
         if (!tok || tok.document.parent !== canvas.scene) continue;
-        seq.effect().file(cible).atLocation(tok).scaleToObject(1.6).delay(700 + n * 250).fadeOut(400); rien = false;
+        const m = String(t.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+        const touche = attaque ? (m ? Number(m[1]) >= Number(m[2]) : reussi) : reussi;
+        const t0 = 600 + n * 250;
+        if (trajet && tokA && tokA !== tok) { seq.effect().file(trajet).atLocation(tokA).stretchTo(tok).missed(!touche).delay(t0); rien = false; }
+        if (!touche) continue;
+        const t1 = t0 + (trajet ? 700 : 0);
+        if (cible) { seq.effect().file(cible).atLocation(tok).scaleToObject(1.6).delay(t1).fadeOut(400); rien = false; }
+        // Image miroir : trois doubles translucides de la cible, qui s'écartent puis s'effacent
+        if (fam?.copies) {
+          for (const dx of [-0.7, 0.7, 0]) seq.effect().copySprite(tok).atLocation(tok).spriteOffset({ x: dx, y: dx === 0 ? -0.5 : 0.2 }, { gridUnits: true })
+            .opacity(0.45).fadeIn(300).fadeOut(800).duration(3000).delay(t1 + 150);
+          rien = false;
+        }
       }
     }
     if (!rien) seq.play();
