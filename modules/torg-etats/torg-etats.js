@@ -5843,6 +5843,50 @@ Hooks.on("preUpdateItem", (it, ch) => {
 });
 globalThis.TorgPossibilite = { jouer: (tok = canvas.tokens?.controlled[0]) => jouerPossibilite(tok) };
 
+/* ===== 52 sexies. Dés Torg (Dice So Nice) =====
+   Dice So Nice permet déjà à chaque joueur de personnaliser ses dés (couleurs, textures, matières, effets spéciaux) :
+   menu ⋮ de la fiche → « 3D Dice Settings ». Ce module ajoute seulement ce qui est propre à Torg :
+   1) des palettes Torg (catégorie « Torg Eternity ») : Possibilité rouge-violet et une palette par cosm ;
+   2) des auras sur les dés, pour toute la table : le d20 qui fait 10 ou 20 (on relance, Règles p.108) s'entoure
+      d'une spirale d'énergie ; un 1 (échec critique au premier jet, Règles p.109) s'assombrit.
+      Elles sont posées une seule fois dans les effets spéciaux du MJ, en « global » (vus par tous) ;
+      le MJ peut les changer ou les retirer dans Dice So Nice → Effets spéciaux. */
+const DES_TORG = [
+  { name: "torg_possibilite", description: "Torg — Possibilité (rouge et violet)", foreground: "#ffffff", background: ["#b0103a", "#6a1bb3", "#8e1670"], outline: "#2a0030", edge: "#ff3fa0", texture: "astral", material: "glass" },
+  { name: "torg_tempete", description: "Torg — Tempête de réalité", foreground: "#cfe8ff", background: ["#2b1a4a", "#1d2b5a"], outline: "#000000", edge: "#7fb0ff", texture: "stars", material: "glass" },
+  { name: "torg_terre", description: "Torg — Terre Originelle", foreground: "#ffffff", background: "#1f4e8c", outline: "#0b1e3a", edge: "#4d8bff", texture: "cloudy", material: "plastic" },
+  { name: "torg_nil", description: "Torg — Empire du Nil (or et sable)", foreground: "#1a1206", background: ["#d9b36a", "#c99a45"], outline: "#f5e3b0", edge: "#8a6a2a", texture: "bronze02", material: "metal" },
+  { name: "torg_aysle", description: "Torg — Aysle (pierre et magie)", foreground: "#f2e6c4", background: ["#2e5d7d", "#2e7d4f"], outline: "#0a1a10", edge: "#9fd4ff", texture: "marble", material: "stone" },
+  { name: "torg_terre_vivante", description: "Torg — Terre Vivante (bois et feuillage)", foreground: "#e8f0c0", background: ["#3b5a1e", "#4d3a1c"], outline: "#10180a", edge: "#7fae3a", texture: "wood", material: "wood" },
+  { name: "torg_cyberpapaute", description: "Torg — Cyberpapauté (vitrail et néon)", foreground: "#ffd34d", background: ["#1b1b2a", "#3a0d14"], outline: "#000000", edge: "#c00000", texture: "stainedglass", material: "glass" },
+  { name: "torg_orrorsh", description: "Torg — Orrorsh (os et ténèbres)", foreground: "#d8d0c0", background: ["#2a0a0a", "#1a1a1a"], outline: "#000000", edge: "#5a0a0a", texture: "skulls", material: "stone" },
+  { name: "torg_pan_pacifica", description: "Torg — Pan Pacifica (biotech irisée)", foreground: "#7cf6ff", background: ["#0d3b4a", "#123a2a"], outline: "#001018", edge: "#2ad4a0", texture: "watercolor", material: "iridescent" },
+  { name: "torg_nippon", description: "Torg — Nippon Tech (chrome et néon)", foreground: "#ff2d6a", background: "#101418", outline: "#000000", edge: "#ff2d6a", texture: "radial", material: "chrome" },
+  { name: "torg_tharkold", description: "Torg — Tharkold (enfer et métal)", foreground: "#ff6a3d", background: ["#3a0d0d", "#1a0505"], outline: "#000000", edge: "#ff3a1a", texture: "hell", material: "metal" }
+];
+Hooks.once("diceSoNiceReady", async (dice3d) => {
+  try { for (const c of DES_TORG) await dice3d.addColorset({ ...c, category: "Torg Eternity" }, "default"); }
+  catch (e) { console.warn("Torg-MJ | palettes de dés", e); }
+});
+Hooks.once("init", () => game.settings.register(MOD, "desAurasPosees", { scope: "world", config: false, type: Boolean, default: false }));
+Hooks.once("ready", async () => {
+  try {
+    if (!game.user.isGM || !game.modules.get("dice-so-nice")?.active || game.settings.get(MOD, "desAurasPosees")) return;
+    // un seul MJ s'en charge (le premier actif)
+    if (game.users.activeGM && game.users.activeGM.id !== game.user.id) return;
+    const modes = game.dice3d?.getSFXModes?.() ?? {};
+    const spirale = modes.PlayAnimationParticleSpiral ? "PlayAnimationParticleSpiral" : (modes.PlayAnimationBright ? "PlayAnimationBright" : null);
+    const sombre = modes.PlayAnimationDark ? "PlayAnimationDark" : null;
+    const liste = foundry.utils.duplicate(game.user.getFlag("dice-so-nice", "sfxList") ?? []);
+    const a = (res, fx) => fx && !liste.some(l => l.diceType === "d20" && [].concat(l.onResult).join() === res.join() && l.specialEffect === fx)
+      && liste.push({ diceType: "d20", onResult: res, specialEffect: fx, options: { isGlobal: true, torg: true } });
+    a(["10", "20"], spirale); a(["1"], sombre);
+    await game.user.setFlag("dice-so-nice", "sfxList", liste);
+    await game.settings.set(MOD, "desAurasPosees", true);
+    ui.notifications.info("Dés Torg : auras ajoutées (10 et 20 = spirale d'énergie, 1 = assombri), visibles par toute la table. Réglables dans Dice So Nice → Effets spéciaux.");
+  } catch (e) { console.warn("Torg-MJ | auras de dés", e); }
+});
+
 /* ===== 52 bis. Sons d'attaque =====
    Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
    Un jeu de base est dans le module (sons/) ; tes fichiers dans torg-donnees/sons/armes/ passent devant. Choix, du plus précis au plus général :
