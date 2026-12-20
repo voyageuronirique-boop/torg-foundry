@@ -5587,8 +5587,34 @@ const SIG_MOTIFS = {
   toile:      { nom: "Toile d'araignée",   f: J("web.01", "web"), base: null },
   science:    { nom: "Arcs électriques (science étrange)", f: J("electric_arc.01", "electric_arc"), base: 210, plus: J("energy_conduit.bluepurple.circle.01.05ft") },
   scifi:      { nom: "Marqueur high-tech", f: J("markers_scifi.001", "markers_scifi"), base: 200 },
-  alchimie:   { nom: "Bulles et fiole (alchimie)", f: J("bubble.001.001.complete.blue", "bubble"), base: 210, plus: J("explosion.top_fracture.flask.01") }
+  alchimie:   { nom: "Bulles et fiole (alchimie)", f: J("bubble.001.001.complete.blue", "bubble"), base: 210, plus: J("explosion.top_fracture.flask.01") },
+  // — combattants et armes —
+  poings:     { nom: "Poings (rafale de coups)", f: J("flurry_of_blows.physical.blue", "flurry_of_blows"), base: 210 },
+  puissance:  { nom: "Puissance (renfort)", f: J("on_token_buff.001.001.orangeyellow", "on_token_buff"), base: 35 },
+  lames:      { nom: "Lames tournoyantes", f: J("cloud_of_daggers.daggers.blue", "cloud_of_daggers"), base: 210 },
+  spectrales: { nom: "Armes spectrales",   f: J("spiritual_weapon.falchion.01.spectral.02.green", "spiritual_weapon"), base: 120 },
+  epee:       { nom: "Épée",               f: J("sword.melee.01.white", "sword"), base: null },
+  hache:      { nom: "Hache",              f: J("greataxe.melee.standard.white", "greataxe"), base: null },
+  couteau:    { nom: "Couteau",            f: J("dagger.melee.02.white", "dagger"), base: null },
+  massue:     { nom: "Massue",             f: J("club.melee.01.white", "mace.melee.01.white", "club"), base: null },
+  marteau:    { nom: "Marteau",            f: J("warhammer.melee.01.white", "hammer.melee.01.white", "warhammer"), base: null },
+  balles:     { nom: "Balles (tirs en étoile)", f: J("bullet.01.orange.05ft", "bullet.01.orange", "bullet"), base: 30, rayonne: 6 },
+  pierres:    { nom: "Pierres en orbite",  f: J("ioun_stones.01.blue.strength", "ioun_stones"), base: 210 },
+  // — matières, vapeurs —
+  bois:       { nom: "Bois, écorce en orbite", f: J("aura_themed.01.orbit.complete.wood.01.green"), base: 120 },
+  vapeur:     { nom: "Vapeur",             f: J("fumes.steam.white", "fumes.steam"), base: null },
+  brume:      { nom: "Brume",              f: J("fog_cloud.01.white", "fog_cloud"), base: null },
+  vent:       { nom: "Vent",               f: J("wind_lines.01.01.white", "wind_lines"), base: null },
+  // — divin, cosms —
+  angelique:  { nom: "Lumière angélique",  f: J("spirit_guardians.blueyellow.ring", "spirit_guardians"), base: 50, plus: J("dancing_light.blueyellow", "dancing_light") },
+  fees:       { nom: "Petits êtres ailés (fées)", f: J("fairies.outward.01.bluepurple", "fairies"), base: 250 },
+  benediction:{ nom: "Bénédiction",        f: J("bless", "divine_smite.caster.blueyellow"), base: 50 },
+  terre_vive: { nom: "Terre vivante (lianes et feuilles)", f: J("vine.complete.nature.group.01.green", "vine"), base: 120, plus: J("swirling_leaves.complete.01.green", "swirling_leaves") },
+  esprits:    { nom: "Esprits (crâne de fumée)", f: J("toll_the_dead.green.skull_smoke", "toll_the_dead"), base: 120 },
+  de_magique: { nom: "Dé magique (icosaèdre)", f: J("icosahedron.simple.blue", "icosahedron"), base: 210 }
 };
+// Taille : grand = un seul motif centré ; moyen = quelques motifs moyens ; petit = plusieurs petits autour
+const SIG_TAILLES = { grand: { nom: "Grand (un seul, centré)", n: 1, ech: 1.9, ecart: 0 }, moyen: { nom: "Moyen (quelques-uns)", n: 3, ech: 1.1, ecart: 0.7 }, petit: { nom: "Petit (plusieurs petits)", n: 6, ech: 0.6, ecart: 1 } };
 // teinte : multiplie les couleurs (bon pour les motifs blancs/gris) ; hue : décale la couleur d'origine (motifs déjà colorés)
 const SIG_COULEURS = {
   origine: { nom: "Couleur d'origine" },
@@ -5606,13 +5632,13 @@ const SIG_COULEURS = {
 // Signature choisie (pas celle d'office) et réglée pour apparaître aussi aux attaques
 function signatureAttaque(a) {
   const s = a?.getFlag?.(MOD, "signature");
-  return s?.motif && s.motif !== "aucune" && SIG_MOTIFS[s.motif] && s.attaques ? { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine" } : null;
+  return s?.motif && s.motif !== "aucune" && SIG_MOTIFS[s.motif] && s.attaques ? { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine", taille: s.taille } : null;
 }
 function signatureDe(a) {
   if (!a) return null;
   const s = a.getFlag?.(MOD, "signature");
   if (s?.motif === "aucune") return null;
-  if (s?.motif && SIG_MOTIFS[s.motif]) return { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine" };
+  if (s?.motif && SIG_MOTIFS[s.motif]) return { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine", taille: s.taille };
   // par défaut : un motif tiré du personnage lui-même (toujours le même pour lui)
   const cles = Object.keys(SIG_MOTIFS); let h = 0;
   for (const ch of String(a.id ?? a.name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
@@ -5623,8 +5649,9 @@ function ajouterSignature(seq, tok, sig, { delai = 0, local = false } = {}) {
   const m = SIG_MOTIFS[sig?.motif]; if (!m || !tok) return false;
   const f = entreeSequencer(m.f); if (!f) return false;
   const c = SIG_COULEURS[sig.couleur] ?? SIG_COULEURS.origine;
-  const e = seq.effect().file(f).atLocation(tok).scaleToObject(1.9).opacity(0.85).fadeIn(200).fadeOut(500).delay(delai);
-  if (c.hex) {
+  const t = SIG_TAILLES[sig.taille] ?? SIG_TAILLES.grand;
+  const couleur = (e) => {
+    if (!c.hex) return e;
     if (m.base === null || c.hue === null) {
       if (c.sat !== undefined) e.filter("ColorMatrix", { saturate: c.sat, brightness: c.lum ?? 1 });
       if (m.base === null && c.hue !== null) e.tint(c.hex);
@@ -5632,11 +5659,25 @@ function ajouterSignature(seq, tok, sig, { delai = 0, local = false } = {}) {
       let d = c.hue - m.base; if (d > 180) d -= 360; if (d < -180) d += 360;
       e.filter("ColorMatrix", { hue: d });
     }
+    return e;
+  };
+  if (m.rayonne) {
+    // tirs en étoile depuis le personnage (balles) : plus nombreux en petit, moins en grand
+    const nb = Math.round(m.rayonne * (t.n === 1 ? 1 : t.n === 3 ? 1.5 : 2)), R = (canvas.dimensions?.size ?? 100) * 1.6, o = tok.center, a0 = Math.random() * Math.PI * 2;
+    for (let i = 0; i < nb; i++) {
+      const ang = a0 + (i * 2 * Math.PI) / nb;
+      const e = couleur(seq.effect().file(f).atLocation(tok).stretchTo({ x: o.x + Math.cos(ang) * R, y: o.y + Math.sin(ang) * R }).delay(delai + i * 60));
+      if (local) e.locally();
+    }
+  } else {
+    for (let i = 0; i < t.n; i++) {
+      const e = couleur(seq.effect().file(f).atLocation(tok, t.ecart ? { randomOffset: t.ecart } : {}).scaleToObject(t.ech).opacity(0.85).fadeIn(200).fadeOut(500).delay(delai + i * 140));
+      if (local) e.locally();
+    }
   }
-  if (local) e.locally();
   // motif composé (ex. chair = tentacules + sang) : le 2e élément, plus petit, juste après
   const f2 = m.plus ? entreeSequencer(m.plus) : null;
-  if (f2) { const e2 = seq.effect().file(f2).atLocation(tok).scaleToObject(1.4).opacity(0.8).delay(delai + 250).fadeOut(400); if (local) e2.locally(); }
+  if (f2) { const e2 = seq.effect().file(f2).atLocation(tok).scaleToObject(Math.min(1.4, t.ech + 0.3)).opacity(0.8).delay(delai + 250).fadeOut(400); if (local) e2.locally(); }
   return true;
 }
 async function ouvrirSignature(a) {
@@ -5647,10 +5688,12 @@ async function ouvrirSignature(a) {
   const optM = [`<option value="aucune" ${motifSel === "aucune" ? "selected" : ""}>— Aucune signature —</option>`]
     .concat(Object.entries(SIG_MOTIFS).map(([k, m]) => `<option value="${k}" ${k === motifSel ? "selected" : ""}>${m.nom}</option>`)).join("");
   const optC = Object.entries(SIG_COULEURS).map(([k, c]) => `<option value="${k}" ${k === actuel.couleur ? "selected" : ""}>${c.nom}</option>`).join("");
+  const tailleSel = SIG_TAILLES[brut.taille] ? brut.taille : "grand";
+  const optT = Object.entries(SIG_TAILLES).map(([k, t]) => `<option value="${k}" ${k === tailleSel ? "selected" : ""}>${t.nom}</option>`).join("");
   const tok = canvas.tokens?.placeables.find(t => t.actor?.id === a.id);
   const apercu = (form) => {
     if (!tok || !globalThis.Sequence) return;
-    const s = { motif: form.querySelector("[name=motif]").value, couleur: form.querySelector("[name=couleur]").value };
+    const s = { motif: form.querySelector("[name=motif]").value, couleur: form.querySelector("[name=couleur]").value, taille: form.querySelector("[name=taille]")?.value };
     if (s.motif === "aucune") return;
     const seq = new Sequence(); if (ajouterSignature(seq, tok, s, { local: true })) seq.play();
   };
@@ -5659,12 +5702,13 @@ async function ouvrirSignature(a) {
     content: `<p>Ce motif apparaît autour de <b>${foundry.utils.escapeHTML(a.name)}</b> à chaque sort, miracle ou pouvoir qu'il lance, en plus de l'effet du sort.</p>
       <div class="form-group"><label>Motif</label><select name="motif">${optM}</select></div>
       <div class="form-group"><label>Couleur</label><select name="couleur">${optC}</select></div>
+      <div class="form-group"><label>Taille</label><select name="taille">${optT}</select></div>
       <div class="form-group"><label>Aussi quand il attaque</label><input type="checkbox" name="attaques" ${brut.motif ? (brut.attaques ? "checked" : "") : "checked"}></div>
       <p class="hint">Coché : le motif apparaît aussi à chaque attaque (arme, griffes, électro-rayon…), pas seulement aux sorts et pouvoirs. Idéal pour un loup-garou, une abomination, un savant de science étrange.</p>
       <p class="hint">${tok ? "Chaque changement est montré sur ton jeton (aperçu visible par toi seul)." : "Pose le jeton sur la carte pour voir un aperçu."}${brut.motif ? "" : " Le motif proposé a été choisi d'office pour ce personnage."}</p>`,
     buttons: [
       { action: "ok", label: "Enregistrer", icon: "fa-solid fa-check", default: true,
-        callback: (ev, b) => ({ motif: b.form.elements.motif.value, couleur: b.form.elements.couleur.value, attaques: !!b.form.elements.attaques?.checked }) },
+        callback: (ev, b) => ({ motif: b.form.elements.motif.value, couleur: b.form.elements.couleur.value, taille: b.form.elements.taille?.value ?? "grand", attaques: !!b.form.elements.attaques?.checked }) },
       { action: "annuler", label: "Annuler" }
     ],
     render: (ev, dlg) => {
