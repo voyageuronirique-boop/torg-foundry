@@ -5335,6 +5335,9 @@ const ANIM_CANDIDATS = {
   tir:    { tir: ["jb2a.bullet.01.orange", "jb2a.bullet.01", "jb2a.bullet"], impact: ["jb2a.impact.004.orange", "jb2a.impact.004"] },
   melee:  { tir: [], impact: ["jb2a.melee_generic.slash.01.orange", "jb2a.melee_attack.01.trail", "jb2a.impact.004.orange", "jb2a.impact.004"] }
 };
+// Corps à corps : un souffle d'air de l'attaquant vers la cible, puis une onde de choc si ça touche
+const ANIM_SOUFFLE = ["jb2a.gust_of_wind.veryfast", "jb2a.gust_of_wind.default", "jb2a.gust_of_wind", "jb2a.wind_stream.white", "jb2a.melee_attack.01.trail"];
+const ANIM_ONDE = ["jb2a.side_impact.part.shockwave.blue", "jb2a.impact.ground_crack.white.01", "jb2a.impact.ground_crack.01", "jb2a.shockwave.01", "jb2a.impact.003.orange", "jb2a.impact.004.orange"];
 function entreeSequencer(liste) {
   const db = globalThis.Sequencer?.Database; if (!db) return null;
   for (const k of liste) try { if (db.entryExists(k)) return k; } catch (e) {}
@@ -5342,29 +5345,45 @@ function entreeSequencer(liste) {
 }
 Hooks.on("createChatMessage", (msg) => {
   try {
-    if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active || game.modules.get("autoanimations")?.active) return;
+    if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
+    // Automated Animations actif : il fait déjà l'effet simple (une balle, un sort) ; on n'ajoute que ce qu'il ne fait pas : rafales et souffle du corps à corps
+    const AA = !!game.modules.get("autoanimations")?.active;
     if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;   // une seule fois : chez l'auteur du jet
     const test = msg.system;
     if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return;
     const nat = natureAttaque(test); if (!nat.n) return;
+    const nbRafale = nat.n === "tir" && nat.armeFeu && !nat.blast ? { seul: 1, courte: 5, longue: 10, nourrie: 18 }[modeDeTir(test, nat)] : 1;
+    if (AA && !(nbRafale > 1 || nat.n === "melee")) return;
     const c = ANIM_CANDIDATS[nat.n] ?? ANIM_CANDIDATS.arcane;
     const tir = entreeSequencer(c.tir), imp = entreeSequencer(c.impact);
     if (!tir && !imp) return;
     let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
     const tokA = att ? (att.isToken ? att.token?.object : canvas.tokens.placeables.find(t => t.actor?.id === att.id)) : null;
     const seq = new Sequence();
-    const nb = nat.n === "tir" && nat.armeFeu && !nat.blast ? { seul: 1, courte: 5, longue: 10, nourrie: 18 }[modeDeTir(test, nat)] : 1;
-    for (const t of test.targets) {
+    const nb = nbRafale;
+    const souffle = nat.n === "melee" ? entreeSequencer(ANIM_SOUFFLE) : null, onde = nat.n === "melee" ? entreeSequencer(ANIM_ONDE) : null;
+    for (const [n, t] of test.targets.entries()) {
       let tok = null; try { tok = fromUuidSync(t.uuid)?.object; } catch (e) {}
       if (!tok || tok.document.parent !== canvas.scene) continue;
       const m = String(t.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
       const touche = m ? Number(m[1]) >= Number(m[2]) : (Number(test.result) || 0) >= 3;
-      // Rafale : une volée de balles à la cadence du son, dispersées ; manqué = elles passent toutes à côté
+      // Rafale : une volée de balles à la cadence du son, dispersées, sur CHAQUE cible (les cibles suivantes un peu après, l'arme balaie) ;
+      // manqué = elles passent toutes à côté. Avec Automated Animations, sa balle compte pour la première.
       if (tir && tokA && tokA !== tok && nb > 1) {
-        for (let i = 0; i < nb; i++) {
+        const decal = n * Math.round(nb * CADENCE_RAFALE * 0.6);
+        for (let i = AA ? 1 : 0; i < nb; i++) {
           const ok = touche && i % 3 !== 2;
-          seq.effect().file(tir).atLocation(tokA).stretchTo(tok, { randomOffset: ok ? 0.5 : 0 }).missed(!ok).delay(i * CADENCE_RAFALE);
-          if (imp && ok && i % 2 === 0) seq.effect().file(imp).atLocation(tok, { randomOffset: 0.5 }).scaleToObject(0.8).delay(i * CADENCE_RAFALE + 250);
+          seq.effect().file(tir).atLocation(tokA).stretchTo(tok, { randomOffset: ok ? 0.6 : 0 }).missed(!ok).delay(decal + i * CADENCE_RAFALE);
+          if (imp && ok && i % 2 === 0) seq.effect().file(imp).atLocation(tok, { randomOffset: 0.6 }).scaleToObject(0.8).delay(decal + i * CADENCE_RAFALE + 250);
+        }
+        continue;
+      }
+      // Corps à corps : déplacement d'air vers la cible, puis entaille et onde de choc si ça touche
+      if (nat.n === "melee") {
+        if (souffle && tokA && tokA !== tok) seq.effect().file(souffle).atLocation(tokA).stretchTo(tok, { onlyX: false }).missed(!touche).opacity(0.8).fadeOut(250).delay(n * 300);
+        if (touche) {
+          if (imp && !AA) { const e = seq.effect().file(imp).atLocation(tok).scaleToObject(1.5).delay(n * 300 + 250); if (tokA && tokA !== tok) e.rotateTowards(tokA); }
+          if (onde) seq.effect().file(onde).atLocation(tok).scaleToObject(1.8).opacity(0.85).delay(n * 300 + 350);
         }
         continue;
       }
