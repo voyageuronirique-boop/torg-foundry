@@ -5575,7 +5575,19 @@ const SIG_MOTIFS = {
   plumes:     { nom: "Plumes",             f: J("swirling_feathers.outburst.01.textured", "swirling_feathers"), base: null },
   bulles:     { nom: "Bulles",             f: J("bubble.001.001.complete.blue", "bubble"), base: 210 },
   notes:      { nom: "Notes de musique",   f: J("markers.music_note.blue.01", "music_notations"), base: 210 },
-  lumiere:    { nom: "Halo de lumière",    f: J("markers.light.complete.blue", "markers.light"), base: 210 }
+  lumiere:    { nom: "Halo de lumière",    f: J("markers.light.complete.blue", "markers.light"), base: 210 },
+  // — créatures et non-magiques (loup-garou, démon, abomination, science étrange, alchimie…) —
+  griffes:    { nom: "Griffes (bête, loup-garou)", f: J("claws.200px.red", "claws"), base: 0 },
+  crocs:      { nom: "Crocs (morsure)",    f: J("bite.200px.red", "bite"), base: 0 },
+  chauves:    { nom: "Chauves-souris",     f: J("bats.complete.01.red", "bats"), base: 0 },
+  yeux:       { nom: "Yeux (démon)",       f: J("eyes.01.dark_green.many", "eyes"), base: 120 },
+  tentacules: { nom: "Tentacules",         f: J("black_tentacles.dark_purple", "black_tentacles"), base: 280 },
+  chair:      { nom: "Chair abominable (tentacules + sang)", f: J("black_tentacles.dark_purple", "black_tentacles"), base: 280, plus: J("liquid.splash02.red", "liquid.splash_side02.red") },
+  sang:       { nom: "Sang",               f: J("liquid.splash02.red", "liquid.splash_side02.red"), base: 0 },
+  toile:      { nom: "Toile d'araignée",   f: J("web.01", "web"), base: null },
+  science:    { nom: "Arcs électriques (science étrange)", f: J("electric_arc.01", "electric_arc"), base: 210, plus: J("energy_conduit.bluepurple.circle.01.05ft") },
+  scifi:      { nom: "Marqueur high-tech", f: J("markers_scifi.001", "markers_scifi"), base: 200 },
+  alchimie:   { nom: "Bulles et fiole (alchimie)", f: J("bubble.001.001.complete.blue", "bubble"), base: 210, plus: J("explosion.top_fracture.flask.01") }
 };
 // teinte : multiplie les couleurs (bon pour les motifs blancs/gris) ; hue : décale la couleur d'origine (motifs déjà colorés)
 const SIG_COULEURS = {
@@ -5591,6 +5603,11 @@ const SIG_COULEURS = {
   rose:    { nom: "Rose",   hex: "#ff6ad5", hue: 320 },
   noir:    { nom: "Noir",   hex: "#3a3a3a", hue: null, sat: -1, lum: 0.35 }
 };
+// Signature choisie (pas celle d'office) et réglée pour apparaître aussi aux attaques
+function signatureAttaque(a) {
+  const s = a?.getFlag?.(MOD, "signature");
+  return s?.motif && s.motif !== "aucune" && SIG_MOTIFS[s.motif] && s.attaques ? { motif: s.motif, couleur: SIG_COULEURS[s.couleur] ? s.couleur : "origine" } : null;
+}
 function signatureDe(a) {
   if (!a) return null;
   const s = a.getFlag?.(MOD, "signature");
@@ -5617,6 +5634,9 @@ function ajouterSignature(seq, tok, sig, { delai = 0, local = false } = {}) {
     }
   }
   if (local) e.locally();
+  // motif composé (ex. chair = tentacules + sang) : le 2e élément, plus petit, juste après
+  const f2 = m.plus ? entreeSequencer(m.plus) : null;
+  if (f2) { const e2 = seq.effect().file(f2).atLocation(tok).scaleToObject(1.4).opacity(0.8).delay(delai + 250).fadeOut(400); if (local) e2.locally(); }
   return true;
 }
 async function ouvrirSignature(a) {
@@ -5639,10 +5659,12 @@ async function ouvrirSignature(a) {
     content: `<p>Ce motif apparaît autour de <b>${foundry.utils.escapeHTML(a.name)}</b> à chaque sort, miracle ou pouvoir qu'il lance, en plus de l'effet du sort.</p>
       <div class="form-group"><label>Motif</label><select name="motif">${optM}</select></div>
       <div class="form-group"><label>Couleur</label><select name="couleur">${optC}</select></div>
+      <div class="form-group"><label>Aussi quand il attaque</label><input type="checkbox" name="attaques" ${brut.motif ? (brut.attaques ? "checked" : "") : "checked"}></div>
+      <p class="hint">Coché : le motif apparaît aussi à chaque attaque (arme, griffes, électro-rayon…), pas seulement aux sorts et pouvoirs. Idéal pour un loup-garou, une abomination, un savant de science étrange.</p>
       <p class="hint">${tok ? "Chaque changement est montré sur ton jeton (aperçu visible par toi seul)." : "Pose le jeton sur la carte pour voir un aperçu."}${brut.motif ? "" : " Le motif proposé a été choisi d'office pour ce personnage."}</p>`,
     buttons: [
       { action: "ok", label: "Enregistrer", icon: "fa-solid fa-check", default: true,
-        callback: (ev, b) => ({ motif: b.form.elements.motif.value, couleur: b.form.elements.couleur.value }) },
+        callback: (ev, b) => ({ motif: b.form.elements.motif.value, couleur: b.form.elements.couleur.value, attaques: !!b.form.elements.attaques?.checked }) },
       { action: "annuler", label: "Annuler" }
     ],
     render: (ev, dlg) => {
@@ -5661,6 +5683,20 @@ Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   const a = app.document ?? app.actor;
   if (!(a instanceof Actor) || !a.isOwner || !["stormknight", "threat"].includes(a.type)) return;
   controls.push({ action: "teSignature", icon: "fa-solid fa-wand-sparkles", label: "Ma signature visuelle", onClick: () => ouvrirSignature(a) });
+});
+// Attaques (armes, attaques naturelles) : la signature choisie apparaît autour de l'attaquant, si « aussi quand il attaque » est coché
+Hooks.on("createChatMessage", (msg) => {
+  try {
+    if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
+    if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;
+    const test = msg.system;
+    if (test?.testType !== "attack") return;
+    let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
+    const sig = signatureAttaque(att); if (!sig) return;
+    const tok = att.isToken ? att.token?.object : canvas.tokens?.placeables.find(t => t.actor?.id === att.id);
+    if (!tok || tok.document.parent !== canvas.scene) return;
+    const seq = new Sequence(); if (ajouterSignature(seq, tok, sig)) seq.play();
+  } catch (e) { console.warn("Torg-MJ | signature à l'attaque", e); }
 });
 globalThis.TorgSignature = { ouvrir: ouvrirSignature, de: signatureDe, motifs: SIG_MOTIFS, couleurs: SIG_COULEURS };
 
