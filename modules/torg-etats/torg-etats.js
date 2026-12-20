@@ -5861,7 +5861,6 @@ const DES_TORG = [
   { name: "torg_cyberpapaute", description: "Torg — Cyberpapauté (vitrail et néon)", foreground: "#ffd34d", background: ["#1b1b2a", "#3a0d14"], outline: "#000000", edge: "#c00000", texture: "stainedglass", material: "glass" },
   { name: "torg_orrorsh", description: "Torg — Orrorsh (os et ténèbres)", foreground: "#d8d0c0", background: ["#2a0a0a", "#1a1a1a"], outline: "#000000", edge: "#5a0a0a", texture: "skulls", material: "stone" },
   { name: "torg_pan_pacifica", description: "Torg — Pan Pacifica (biotech irisée)", foreground: "#7cf6ff", background: ["#0d3b4a", "#123a2a"], outline: "#001018", edge: "#2ad4a0", texture: "watercolor", material: "iridescent" },
-  { name: "torg_nippon", description: "Torg — Nippon Tech (chrome et néon)", foreground: "#ff2d6a", background: "#101418", outline: "#000000", edge: "#ff2d6a", texture: "radial", material: "chrome" },
   { name: "torg_tharkold", description: "Torg — Tharkold (enfer et métal)", foreground: "#ff6a3d", background: ["#3a0d0d", "#1a0505"], outline: "#000000", edge: "#ff3a1a", texture: "hell", material: "metal" }
 ];
 Hooks.once("diceSoNiceReady", async (dice3d) => {
