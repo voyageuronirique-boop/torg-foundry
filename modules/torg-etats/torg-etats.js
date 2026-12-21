@@ -8968,7 +8968,7 @@ function degatsSur(cib, test, qui) {
   const dmg = Number(cib.damage) || 0, ap = Number(test.weaponAP) || 0;
   const armure = Number(qui.actor.system?.defenses?.armor) || 0, res = (Number(qui.actor.system?.defenses?.toughness) || 0) - Math.min(ap, armure);
   const diff = dmg - res, d = diff < -5 ? { s: 0, w: 0 } : diff < 0 ? { s: 1, w: 0 } : diff < 5 ? { s: 2, w: 0 } : { s: Math.floor(diff / 5) * 2, w: Math.floor(diff / 5) };
-  return ` Dommages ${dmg} contre Résistance ${res} : ${d.w ? `${d.w} Blessure(s) et ` : ""}${d.s} Choc. <button type="button" class="te-tir-dangereux" data-token="${qui.document.uuid}" data-choc="${d.s}" data-bl="${d.w}">Appliquer à ${qui.name}</button>`;
+  return ` Dommages ${dmg} contre Résistance ${qui.actor?.type === "threat" ? `<span class="te-val-menace">${res}</span>` : res} : ${d.w ? `${d.w} Blessure(s) et ` : ""}${d.s} Choc. <button type="button" class="te-tir-dangereux" data-token="${qui.document.uuid}" data-choc="${d.s}" data-bl="${d.w}">Appliquer à ${qui.name}</button>`;
 }
 const libRaison = { contact: "au contact de", devant: "devant", "derrière": "derrière" };
 async function tirDangereux(msg) {
@@ -8989,7 +8989,7 @@ async function tirDangereux(msg) {
   const visees = new Set(cibles.map(c => c.tok)), lignes = [];
   const ligne = (t, raison, cibleNom, total, etiquette, cib) => {
     const { e, notes } = esquiveAjustee(t, raison), touche = total !== null && e !== null && total >= e;
-    lignes.push(`<li><b>${t.name}</b> (${libRaison[raison] ?? raison} ${cibleNom}) — ${etiquette} <b>${total ?? "?"}</b> contre Esquive ${e ?? "?"}${notes.length ? ` (${notes.join(", ")})` : ""} : ${touche ? "<b>touché(e)</b>." + degatsSur(cib, test, t) : "épargné(e)."}</li>`);
+    lignes.push(`<li><b>${t.name}</b> (${libRaison[raison] ?? raison} ${cibleNom}) — ${etiquette} <b>${total ?? "?"}</b> contre Esquive ${t.actor?.type === "threat" ? `<span class="te-val-menace">${e ?? "?"}</span>` : (e ?? "?")}${notes.length ? ` (${notes.join(", ")})` : ""} : ${touche ? "<b>touché(e)</b>." + degatsSur(cib, test, t) : "épargné(e)."}</li>`);
   };
   if (malusR) {
     // Rafale : chaque exposé (une seule fois) est attaqué par les balles éparpillées
@@ -9094,4 +9094,13 @@ Hooks.on("renderActorSheetV2", (app, html) => {
     }
     if (ajout) prevenirRechargeForcee(app, racine);
   } catch (e) { console.warn("Torg-MJ | bouton recharger", e); }
+});
+
+// Balles perdues : les défenses des menaces restent cachées aux joueurs (comme les « vs. ? » du chat)
+Hooks.on("renderChatMessageHTML", (msg, html) => {
+  try {
+    if (game.user.isGM || !game.settings.get(MOD, "cacherDefensesMenaces")) return;
+    const r = html instanceof HTMLElement ? html : html?.[0];
+    r?.querySelectorAll(".te-val-menace").forEach(e => { e.textContent = "?"; });
+  } catch (e) { console.warn("Torg-MJ | cacher défenses (balles perdues)", e); }
 });
