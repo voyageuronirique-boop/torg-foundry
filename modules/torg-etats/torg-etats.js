@@ -4143,6 +4143,32 @@ function placerAura(tok, A) {
   if (A.elevation !== el) { A.elevation = el; canvas.primary.sortDirty = true; }
 }
 Hooks.on("destroyToken", (tok) => { try { tok._teAura?.destroy({ children: true }); } catch (e) {} tok._teAura = null; });
+/* Icônes d'effets sur les jetons : celles qui viennent d'un sort, d'un miracle ou d'un pouvoir ne sont montrées
+   qu'au MJ, au propriétaire et aux joueurs qui ont la compétence pour le reconnaître (magie, foi, psi) — même règle
+   que les auras. Les icônes d'états (Gêné, Vulnérable…) restent visibles par tous. Filtre d'affichage seulement :
+   l'effet n'est ni modifié ni supprimé. Foundry numérote chaque icône (zIndex) dans l'ordre des effets affichés. */
+function iconesCachees(tok) {
+  const a = tok.actor; if (!a || game.user.isGM || a.isOwner) return new Set();
+  const SHOW = CONST.ACTIVE_EFFECT_SHOW_ICON;
+  const affiches = a.appliedEffects?.filter(e => (e.showIcon === SHOW.ALWAYS) || ((e.showIcon === SHOW.CONDITIONAL) && e.isTemporary)) ?? [];
+  const out = new Set();
+  affiches.forEach((e, i) => {
+    if (e.statuses?.size && !e.origin) return;   // état ordinaire posé depuis le HUD
+    const it = itemDeEffet(e);
+    if (it && ["spell", "miracle", "psionicpower"].includes(it.type) && !reconnaitPouvoir(it.type)) out.add(i);
+  });
+  return out;
+}
+Hooks.on("refreshToken", (tok, flags) => {
+  try {
+    if (!flags?.refreshEffects || !tok.effects) return;
+    const cache = iconesCachees(tok); if (!cache.size) return;
+    const aRetirer = tok.effects.children.filter(c => c !== tok.effects.bg && c !== tok.effects.overlay && cache.has(c.zIndex));
+    if (!aRetirer.length) return;
+    for (const c of aRetirer) { tok.effects.removeChild(c); c.destroy(); }
+    tok.renderFlags.set({ refreshEffects: true });   // Foundry replace les icônes restantes sans trou
+  } catch (e) { console.warn("Torg-MJ | icônes de sorts", e); }
+});
 function majAurasActeur(actor) {
   if (!canvas?.ready || !actor) return;
   for (const t of canvas.tokens.placeables) if (t.actor === actor || t.actor?.id === actor.id) majAura(t);
