@@ -8986,3 +8986,27 @@ function appliquerDureeCartes(v) {
   for (const C of [foundry.applications?.sidebar?.tabs?.ChatLog, CONFIG.ui?.chat]) if (C && "NOTIFY_DURATION" in C) C.NOTIFY_DURATION = ms;
 }
 Hooks.once("setup", () => { try { appliquerDureeCartes(game.settings.get(MOD, "dureeCartesChat")); } catch (e) {} });
+
+/* Bouton ↻ « Recharger » aussi dans l'onglet Équipement : le système ne le met que dans l'onglet des attaques.
+   Même action que le bouton du système (data-action="reloadWeapon"), Maj+clic compris. */
+Hooks.on("renderActorSheetV2", (app, html) => {
+  try {
+    const actor = app.document; if (!(actor instanceof Actor) || !actor.isOwner) return;
+    if (game.settings.get("torgeternity", "ignoreAmmo")) return;
+    const racine = html instanceof HTMLElement ? html : html?.[0]; if (!racine) return;
+    let ajout = false;
+    for (const li of racine.querySelectorAll("li.item[data-item-id]")) {
+      const it = actor.items.get(li.dataset.itemId);
+      if (!it || !(Number(it.system?.ammo?.max) > 0)) continue;
+      const ctl = li.querySelector(".item-controls");
+      if (!ctl || ctl.querySelector('[data-action="reloadWeapon"]')) continue;
+      const a = document.createElement("a");
+      a.className = "item-control";
+      a.innerHTML = `<i class="fa-solid fa-rotate-right reload-weapon" data-action="reloadWeapon"></i>`;
+      const apres = ctl.querySelector(".item-edit");
+      if (apres) apres.after(a); else ctl.append(a);
+      ajout = true;
+    }
+    if (ajout) prevenirRechargeForcee(app, racine);
+  } catch (e) { console.warn("Torg-MJ | bouton recharger", e); }
+});
