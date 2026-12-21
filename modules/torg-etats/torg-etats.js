@@ -8812,14 +8812,17 @@ Hooks.on("targetToken", (user) => {
   for (const app of foundry.applications.instances.values()) if (app.constructor?.name === "TestDialog" || app.test?.testType) try { majAlerteCible(app); } catch (e) {}
 });
 
-/* ===== Règle maison « Tir dangereux » (prolonge « Tirer sur des cibles en mêlée », Règles p.127) =====
-   Tir à distance (armes et pouvoirs à projectile ; pas les zones d'effet, qui touchent déjà tout le monde) :
-   si un ALLIÉ du tireur est sur la ligne de tir (la trajectoire traverse sa case) ou au corps à corps avec la cible,
-   et que le total du dé est IMPAIR, on tire au hasard qui prend le tir parmi : la cible, les alliés exposés et les
-   autres combattants de leur mêlée. Cible par cible. Le total d'attaque est comparé à l'Esquive de celui qui est tiré.
-   Atout maison « Tir sélectif » : sur un impair, on relance une fois la parité ; il faut un second impair.
+/* ===== Règle maison « Tir dangereux », version 2 (validée par Jérémy le 21/12/2026 ; voir doc du projet) =====
+   Tir à distance (armes et pouvoirs à projectile ; pas les zones d'effet) quand un ALLIÉ du tireur est sur la ligne
+   de tir (la trajectoire traverse sa case) ou au corps à corps avec la cible :
+   - malus de −2 au tir (couvert, Règles p.122), mis tout seul dans la fenêtre de jet ;
+   - coup par coup : si le tir RATE la cible et que le dé est IMPAIR, le même total est comparé à l'Esquive de
+     l'allié exposé (au hasard s'il y en a plusieurs) : s'il l'atteint, l'allié prend la balle ;
+   - rafale : la cible est attaquée normalement, et les balles éparpillées attaquent AUSSI chaque allié exposé avec
+     le total −6 (courte), −4 (longue) ou −2 (nourrie) contre son Esquive, que la cible soit touchée ou non.
    Le module annonce le résultat dans le chat ; les dommages à un allié ne s'appliquent que sur clic (MJ ou propriétaire). */
 const COMP_DISTANCE = ["fireCombat", "energyWeapons", "heavyWeapons", "missileWeapons"];
+const MALUS_RAFALE_ALLIE = { 2: 6, 4: 4, 6: 2 };   // bonus de rafale → malus du total contre l'allié
 function jetonActeur(a) { return a ? (a.isToken ? a.token?.object : canvas.tokens?.placeables.find(t => t.actor?.id === a.id)) : null; }
 function adjacents(a, b) {
   const g = canvas.grid.size;
@@ -8835,50 +8838,68 @@ function surLaLigne(t, A, B) {
   return Math.hypot(t.center.x - px, t.center.y - py) < Math.max(t.w, t.h) / 2;
 }
 const horsCombat = (t) => !t?.actor || t.actor.statuses?.has?.("dead") || t.document.hidden;
+function tirADistance(test) {
+  if (!test || !["attack", "power"].includes(test.testType)) return false;
+  const nat = natureAttaque(test);
+  if (nat.blast) return false;
+  return test.testType === "power" ? !!nat.n && nat.n !== "melee" : COMP_DISTANCE.includes(test.skillName);
+}
+function alliesExposes(tokA, tok) {
+  const camp = tokA.document.disposition;
+  return canvas.tokens.placeables.filter(a => a !== tokA && a !== tok && a.document.disposition === camp && !horsCombat(a) && (surLaLigne(a, tokA, tok) || adjacents(a, tok)));
+}
+function degatsSur(cib, test, qui) {
+  const dmg = Number(cib.damage) || 0, ap = Number(test.weaponAP) || 0;
+  const armure = Number(qui.actor.system?.defenses?.armor) || 0, res = (Number(qui.actor.system?.defenses?.toughness) || 0) - Math.min(ap, armure);
+  const diff = dmg - res, d = diff < -5 ? { s: 0, w: 0 } : diff < 0 ? { s: 1, w: 0 } : diff < 5 ? { s: 2, w: 0 } : { s: Math.floor(diff / 5) * 2, w: Math.floor(diff / 5) };
+  return ` Dommages ${dmg} contre Résistance ${res} : ${d.w ? `${d.w} Blessure(s) et ` : ""}${d.s} Choc. <button type="button" class="te-tir-dangereux" data-token="${qui.document.uuid}" data-choc="${d.s}" data-bl="${d.w}">Appliquer à ${qui.name}</button>`;
+}
 async function tirDangereux(msg) {
   const test = msg.system;
-  if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return;
-  const nat = natureAttaque(test);
-  if (nat.blast) return;
-  const distance = test.testType === "power" ? !!nat.n && nat.n !== "melee" : COMP_DISTANCE.includes(test.skillName);
-  if (!distance) return;
+  if (!test?.targets?.length || !tirADistance(test)) return;
   let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
   const tokA = jetonActeur(att); if (!tokA) return;
-  const camp = tokA.document.disposition;
   const de = Number(test.rollTotal) || (msg.rolls?.[0]?.dice?.[0]?.total ?? 0);
-  const allies = canvas.tokens.placeables.filter(t => t !== tokA && t.document.disposition === camp && !horsCombat(t));
+  const rafale = Number(test.burstModifier) || 0;
   const lignes = [];
   for (const cib of test.targets) {
     let tok = null; try { tok = fromUuidSync(cib.uuid)?.object; } catch (e) {}
     if (!tok) continue;
-    const exposes = allies.filter(a => a !== tok && (surLaLigne(a, tokA, tok) || adjacents(a, tok)));
-    if (!exposes.length) continue;
-    const pool = new Set([tok, ...exposes]);
-    for (const a of exposes) for (const t of canvas.tokens.placeables) if (t !== tokA && !horsCombat(t) && t.document.disposition !== camp && adjacents(t, a)) pool.add(t);
-    const noms = exposes.map(a => a.name).join(", ");
-    if (de % 2 === 0) { lignes.push(`<li><b>${tok.name}</b> : ${noms} exposé(e) — dé <b>pair</b> (${de}), le tir part bien sur la cible.</li>`); continue; }
-    const selectif = att?.items?.some(i => i.type === "perk" && /tir s[ée]lectif/i.test(i.name));
-    if (selectif) {
-      const r = await new Roll("1d20").evaluate();
-      if (r.total % 2 === 0) { lignes.push(`<li><b>${tok.name}</b> : ${noms} exposé(e) — dé impair (${de}) mais <b>Tir sélectif</b> : relance ${r.total}, pair, le tir part bien sur la cible.</li>`); continue; }
+    const exposes = alliesExposes(tokA, tok); if (!exposes.length) continue;
+    const m = String(cib.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
+    const total = m ? Number(m[1]) : null, defCible = m ? Number(m[2]) : null;
+    const toucheCible = total !== null && defCible !== null ? total >= defCible : null;
+    const esq = (a) => Number(a.actor?.system?.defenses?.dodge?.value);
+    if (rafale && MALUS_RAFALE_ALLIE[rafale] && total !== null) {
+      const malus = MALUS_RAFALE_ALLIE[rafale], t2 = total - malus;
+      for (const a of exposes) {
+        const e = esq(a), t = !Number.isNaN(e) && t2 >= e;
+        lignes.push(`<li><b>${a.name}</b> (exposé près de ${tok.name}) — balles éparpillées : ${total} − ${malus} = <b>${t2}</b> contre Esquive ${Number.isNaN(e) ? "?" : e} : ${t ? "<b>touché(e)</b>." + degatsSur(cib, test, a) : "épargné(e)."}</li>`);
+      }
+      continue;
     }
-    const liste = [...pool], qui = liste[Math.floor(Math.random() * liste.length)];
-    if (qui === tok) { lignes.push(`<li><b>${tok.name}</b> : dé impair (${de}), tirage parmi ${liste.length} — le tir reste sur <b>${tok.name}</b>.</li>`); continue; }
-    const m = String(cib.actionTotalContent ?? "").match(/(-?\d+)/);
-    const total = m ? Number(m[1]) : null, esquive = Number(qui.actor?.system?.defenses?.dodge?.value);
-    const touche = total !== null && !Number.isNaN(esquive) ? total >= esquive : null;
-    let bouton = "";
-    if (touche) {
-      const dmg = Number(cib.damage) || 0, ap = Number(test.weaponAP) || 0;
-      const armure = Number(qui.actor.system?.defenses?.armor) || 0, res = (Number(qui.actor.system?.defenses?.toughness) || 0) - Math.min(ap, armure);
-      const diff = dmg - res, d = diff < -5 ? { s: 0, w: 0 } : diff < 0 ? { s: 1, w: 0 } : diff < 5 ? { s: 2, w: 0 } : { s: Math.floor(diff / 5) * 2, w: Math.floor(diff / 5) };
-      bouton = ` Dommages ${dmg} contre Résistance ${res} : ${d.w ? `${d.w} Blessure(s) et ` : ""}${d.s} Choc. <button type="button" class="te-tir-dangereux" data-token="${qui.document.uuid}" data-choc="${d.s}" data-bl="${d.w}">Appliquer à ${qui.name}</button>`;
-    }
-    lignes.push(`<li><b>${tok.name}</b> : dé impair (${de}), tirage parmi ${liste.length} — <b>le tir part vers ${qui.name}</b>${total !== null ? ` (total ${total} contre Esquive ${Number.isNaN(esquive) ? "?" : esquive})` : ""} : ${touche === null ? "à comparer à son Esquive" : touche ? "<b>touché(e)</b>." : "raté, la balle se perd."}${bouton} <i>${tok.name} n'est pas touché(e) par ce tir.</i></li>`);
+    if (toucheCible) { lignes.push(`<li><b>${tok.name}</b> est touché(e) : ${exposes.map(a => a.name).join(", ")} ne risque rien.</li>`); continue; }
+    if (de % 2 === 0) { lignes.push(`<li><b>${tok.name}</b> raté(e), dé <b>pair</b> (${de}) : la balle se perd, ${exposes.map(a => a.name).join(", ")} épargné(e).</li>`); continue; }
+    const a = exposes[Math.floor(Math.random() * exposes.length)], e = esq(a);
+    const t = total !== null && !Number.isNaN(e) && total >= e;
+    lignes.push(`<li><b>${tok.name}</b> raté(e), dé <b>impair</b> (${de}) : la balle file vers <b>${a.name}</b> — total ${total ?? "?"} contre Esquive ${Number.isNaN(e) ? "?" : e} : ${t ? "<b>touché(e)</b>." + degatsSur(cib, test, a) : "manqué(e), la balle se perd."}</li>`);
   }
   if (!lignes.length) return;
-  await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> Tir dangereux (règle maison, Règles p.127)</h4><ul>${lignes.join("")}</ul></div>` });
+  await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> Tir dangereux (règle maison)</h4><ul>${lignes.join("")}</ul></div>` });
 }
+// Fenêtre de jet : malus −2 « Allié exposé » posé tout seul quand un allié est sur la ligne ou au corps à corps avec une cible
+Hooks.on("renderTestDialog", (app, element) => {
+  try {
+    const T = app.test; if (!tirADistance(T) || !canvas?.ready) return;
+    let att = null; try { att = T.actor ? fromUuidSync(T.actor) : null; } catch (e) {}
+    const tokA = jetonActeur(att); if (!tokA) return;
+    const expose = [...game.user.targets].some(tok => alliesExposes(tokA, tok).length);
+    if (!expose) return;
+    const racine = element instanceof HTMLElement ? element : element?.[0];
+    const form = racine?.querySelector(".test-dialog") ?? racine; if (!form) return;
+    remplirLigneAutre(form, "Allié exposé (couvert)", -2, [1, 2, 3], app);
+  } catch (e) { console.warn("Torg-MJ | allié exposé", e); }
+});
 Hooks.on("createChatMessage", surJet((msg) => {
   try {
     if (msg.author?.id !== game.user.id || !msg.system?.testType) return;
