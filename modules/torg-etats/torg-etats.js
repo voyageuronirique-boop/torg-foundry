@@ -9016,7 +9016,7 @@ async function tirDangereux(msg) {
         const dist = Math.hypot(t.center.x - tokA.center.x, t.center.y - tokA.center.y);
         if (a >= lo && a <= hi && dist <= portee) exposes.set(t, { r: "balayage", c: libres[0] });
       }
-    } else if (cibles.length > 1) epargnes++;
+    }
     if (epargnes && !exposes.size) lignes.push(`<li><b>Rafale maîtrisée</b> (Succès supérieur ou mieux sur chaque cible visée) : aucune balle perdue.</li>`);
     for (const [t, { r, c }] of exposes) {
       if (c.total === null) continue;
