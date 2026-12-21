@@ -8993,10 +8993,18 @@ async function tirDangereux(msg) {
   };
   if (malusR) {
     // Rafale : chaque exposé (une seule fois) est attaqué par les balles éparpillées
+    // Succès supérieur ou mieux (marge ≥ 5) sur une cible visée : la rafale est maîtrisée autour d'elle, pas de balle perdue
+    const maitrisee = (c) => c.total !== null && c.def !== null && c.total - c.def >= 5;
+    const libres = cibles.filter(c => !maitrisee(c));
+    let epargnes = 0;
     const exposes = new Map();
-    for (const c of cibles) for (const [t, r] of exposesCible(tokA, c.tok)) if (!visees.has(t) && !exposes.has(t)) exposes.set(t, { r, c });
+    for (const c of cibles) for (const [t, r] of exposesCible(tokA, c.tok)) {
+      if (visees.has(t) || exposes.has(t)) continue;
+      if (maitrisee(c)) { epargnes++; continue; }
+      exposes.set(t, { r, c });
+    }
     // angle balayé entre plusieurs cibles
-    if (cibles.length > 1) {
+    if (cibles.length > 1 && libres.length) {
       const ang = (t) => Math.atan2(t.center.y - tokA.center.y, t.center.x - tokA.center.x);
       const as = cibles.map(c => ang(c.tok)).sort((x, y) => x - y);
       let lo = as[0], hi = as[as.length - 1];
@@ -9006,9 +9014,10 @@ async function tirDangereux(msg) {
         if (t === tokA || visees.has(t) || exposes.has(t) || horsCombat(t)) continue;
         let a = ang(t); if (a < lo) a += 2 * Math.PI;
         const dist = Math.hypot(t.center.x - tokA.center.x, t.center.y - tokA.center.y);
-        if (a >= lo && a <= hi && dist <= portee) exposes.set(t, { r: "balayage", c: cibles[0] });
+        if (a >= lo && a <= hi && dist <= portee) exposes.set(t, { r: "balayage", c: libres[0] });
       }
-    }
+    } else if (cibles.length > 1) epargnes++;
+    if (epargnes && !exposes.size) lignes.push(`<li><b>Rafale maîtrisée</b> (Succès supérieur ou mieux sur chaque cible visée) : aucune balle perdue.</li>`);
     for (const [t, { r, c }] of exposes) {
       if (c.total === null) continue;
       ligne(t, r === "balayage" ? "contact" : r, r === "balayage" ? "l'angle de tir" : c.tok.name, c.total - malusR, `balles éparpillées : ${c.total} − ${malusR} =`, c.cib);
