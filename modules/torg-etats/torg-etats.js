@@ -8975,14 +8975,14 @@ Hooks.on("renderChatMessageHTML", (msg, html) => {
   }
 });
 
-/* Cartes de résultat qui s'affichent en bas à droite (chat replié) : durée réglable, 10 s par défaut (Foundry : 5 s) */
+/* Cartes de résultat qui s'affichent en bas à droite (chat replié) : durée réglable, 30 s par défaut, jusqu'à 1 min (Foundry : 5 s) */
 Hooks.once("init", () => game.settings.register(MOD, "dureeCartesChat", {
   name: "Durée d'affichage des cartes de résultat (s)", hint: "Quand le chat est replié, les résultats s'affichent en bas à droite pendant ce temps (Foundry : 5 s).",
-  scope: "world", config: true, type: Number, default: 10, range: { min: 3, max: 30, step: 1 },
+  scope: "world", config: true, type: Number, default: 30, range: { min: 3, max: 60, step: 1 },
   onChange: (v) => appliquerDureeCartes(v)
 }));
 function appliquerDureeCartes(v) {
-  const ms = (Number(v) || 10) * 1000;
+  const ms = (Number(v) || 30) * 1000;
   for (const C of [foundry.applications?.sidebar?.tabs?.ChatLog, CONFIG.ui?.chat]) if (C && "NOTIFY_DURATION" in C) C.NOTIFY_DURATION = ms;
 }
 Hooks.once("setup", () => { try { appliquerDureeCartes(game.settings.get(MOD, "dureeCartesChat")); } catch (e) {} });
