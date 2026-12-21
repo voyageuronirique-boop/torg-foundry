@@ -6957,7 +6957,67 @@ function ajouterLigneBonus(el, s) {
     d.dataset.tooltip = "Le dé ne s'ajoute pas tel quel : on lit le bonus dans la table (Règles p.109), puis Action = compétence + bonus + modificateurs.";
     d.innerHTML = `🎲 Dé <b>${jet}</b> → bonus <b>${signe(jet === 1 ? "Échec" : b)}</b>${Number.isFinite(comp) && jet !== 1 ? ` · compétence ${comp} ${signe(b)}${Number.isFinite(Number(s.modifiers)) && Number(s.modifiers) ? ` ${signe(Number(s.modifiers))} (mod.)` : ""}` : ""}`;
     (el.querySelector(".message-content") ?? el).append(d);
+    ajouterChances(el, s, b, jet);
   } catch (e) { console.warn("Torg-MJ | ligne de bonus", e); }
+}
+/* Chances de réussite, affichées APRÈS le jet (façon jeu de cartes Pathfinder) : probabilité qu'avait l'action
+   de réussir avec la même compétence et les mêmes modificateurs. Seulement si la défense est connue :
+   - le MJ voit toujours le pourcentage exact ;
+   - un joueur le voit si la valeur est connue (carte de menace révélée ou valeur découverte), une fourchette
+     de pourcentages si seule une fourchette est connue (elle s'affine avec la carte), « ? » sinon.
+   Dé de Torg : d20, relance et cumul sur 10 et 20, 1 au premier dé = échec (Règles p.108-109). */
+let LOI_DE = null;
+function loiDe() {
+  if (LOI_DE) return LOI_DE;
+  const loi = new Map();
+  const ajoute = (total, p, profondeur) => {
+    for (let f = 1; f <= 20; f++) {
+      const q = p / 20, t = total + f;
+      if ((f === 10 || f === 20) && profondeur < 6) ajoute(t, q, profondeur + 1);
+      else loi.set(t, (loi.get(t) ?? 0) + q);
+    }
+  };
+  for (let f = 2; f <= 20; f++) {             // premier dé : le 1 est un échec, il ne compte pas
+    if (f === 10 || f === 20) ajoute(f, 1 / 20, 1); else loi.set(f, (loi.get(f) ?? 0) + 1 / 20);
+  }
+  return (LOI_DE = loi);
+}
+function chancesTorg(besoin) {
+  let p = 0;
+  for (const [t, q] of loiDe()) { const b = bonusDe(t); if (typeof b === "number" && b >= besoin) p += q; }
+  return Math.max(0, Math.min(1, p));
+}
+const pct = (p) => p >= 0.995 ? "≈ 100 %" : p <= 0.005 ? "≈ 0 %" : `${Math.round(p * 100)} %`;
+function ajouterChances(el, s, bonus, jet) {
+  if (el.querySelector(".te-chances") || typeof bonus !== "number") return;
+  const cibles = s.targets?.length ? s.targets : [{ actionTotalContent: s.actionTotalContent, targetName: null }];
+  const lignes = [];
+  for (const t of cibles) {
+    const m = String(t.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/); if (!m) continue;
+    const total = Number(m[1]), dn = Number(m[2]), base = total - bonus;
+    let texte = null;
+    const menace = t.type === "threat" && !game.user.isGM;
+    if (!menace) texte = pct(chancesTorg(dn - base));
+    else {
+      const a = acteurDeBase(t.actorUuid), cle = cleDefense(s.DNDescriptor);
+      const vraie = Number(a?.system?.defenses?.[cle]?.value ?? a?.system?.defenses?.[cle]);
+      if (a?.getFlag(MOD, "revele")) texte = pct(chancesTorg(dn - base));
+      else if (cle && Number.isFinite(vraie)) {
+        const k = (a.getFlag(MOD, "connu") ?? {})[cle] ?? {}, extra = dn - vraie;
+        if (k.min != null && k.max != null) texte = k.min >= k.max ? pct(chancesTorg(k.max + extra - base))
+          : `${pct(chancesTorg(k.max + extra - base))} à ${pct(chancesTorg(k.min + extra - base))}`;
+        else if (k.max != null) texte = `au moins ${pct(chancesTorg(k.max + extra - base))}`;
+        else if (k.min != null) texte = `au plus ${pct(chancesTorg(k.min + extra - base))}`;
+      }
+    }
+    lignes.push(`${t.targetName && cibles.length > 1 ? `${t.targetName} : ` : ""}<b>${texte ?? "?"}</b>`);
+  }
+  if (!lignes.length) return;
+  const d = document.createElement("div");
+  d.className = "te-chances";
+  d.dataset.tooltip = "Chances qu'avait cette action de réussir (même compétence, mêmes modificateurs), d'après la Table des bonus. Connues seulement si la défense visée l'est.";
+  d.innerHTML = `🎯 Chances de réussite : ${lignes.join(" · ")}`;
+  (el.querySelector(".message-content") ?? el).append(d);
 }
 Hooks.on("createChatMessage", (msg) => {
   const s = msg.system; if (!s?.testType || msg.author?.id !== game.user.id) return;
