@@ -5,7 +5,7 @@ const SCENARIOS = [
   { cle: "jour-un-nil", fichier: "scenarios/jour-un-nil.json", version: 6, dossierScenes: "Jour Un – Empire du Nil", module: "torg-jour-un", pretires: ["Khalil", "Heidi", "Java", "Kamil", "Kelsey", "Kid"],
     nom: "Jour Un – Empire du Nil (version étoffée)", dossier: "Scénarios",
     // version 3 : journal unique et complet → les anciennes versions sont rangées (pas supprimées)
-    archiver: ["Jour Un – Empire du Nil : aventure (MJ)", "0 – Notes du MJ", "1 – Les sables de Gizeh", "2 – Dans l'ombre de Khéphren", "3 – Fuir Gizeh", "4 – Menaces et véhicules"],
+    archiver: ["Jour Un – Empire du Nil : aventure (MJ)", "Jour Un – Empire du Nil : version étoffée (MJ)", "0 – Notes du MJ", "1 – Les sables de Gizeh", "2 – Dans l'ombre de Khéphren", "3 – Fuir Gizeh", "4 – Menaces et véhicules"],
     dossierArchives: "Archives – Jour Un" },
   { cle: "jour-un-nil-joueurs", fichier: "scenarios/jour-un-nil-joueurs.json", version: 1, joueurs: true,
     nom: "Jour Un – Ton accroche (joueurs)", dossier: "Scénarios" }
@@ -268,9 +268,40 @@ async function dossier(nom) {
       ?? await Folder.create({ name: nom, type: "JournalEntry", color: "#7a5c1e" });
 }
 
+// Lit le fichier du scénario. La synchronisation Google Drive renomme parfois un fichier en « nom (1).json » :
+// on accepte ces copies renommées et, s'il y en a plusieurs, on garde celle dont la « version » est la plus haute.
+async function lireFichier(s) {
+  const morceaux = s.fichier.split("/"), nomFichier = morceaux.pop();
+  const ext = nomFichier.split(".").pop(), base = nomFichier.slice(0, -(ext.length + 1));
+  const dossier = ["torg-donnees", ...morceaux].join("/");
+  const candidats = new Set([`torg-donnees/${s.fichier}`, `modules/${MOD}/${s.fichier}`]);
+  try {
+    const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+    const r = await FP.browse("data", dossier);
+    for (const f of r?.files ?? []) {
+      const nom = decodeURIComponent(f.split("/").pop());
+      if (!nom.startsWith(base) || !nom.endsWith(`.${ext}`)) continue;
+      const reste = nom.slice(base.length, nom.length - ext.length - 1);
+      if (reste === "" || /^ \(\d+\)$/.test(reste)) candidats.add(f);
+    }
+  } catch (e) { console.warn(`${MOD} | lecture du dossier ${dossier}`, e); }
+  let meilleur = null;
+  for (const c of candidats) {
+    try {
+      const r = await fetch(c, { cache: "no-store" }); if (!r.ok) continue;
+      const texte = await r.text();
+      let v = 0;
+      if (ext === "json") { try { v = Number(JSON.parse(texte).version) || 0; } catch (e) { console.warn(`${MOD} | ${c} illisible`, e); continue; } }
+      if (!meilleur || v > meilleur.v) meilleur = { texte, v, c };
+    } catch (e) {}
+  }
+  if (meilleur && decodeURIComponent(meilleur.c) !== `torg-donnees/${s.fichier}`)
+    console.warn(`${MOD} | ${s.fichier} lu depuis « ${decodeURIComponent(meilleur.c)} » (copie renommée par la synchronisation)`);
+  return meilleur?.texte;
+}
+
 async function installer(s) {
-  let html;
-  for (const c of [`torg-donnees/${s.fichier}`, `modules/${MOD}/${s.fichier}`]) { try { const r = await fetch(c, { cache: "no-store" }); if (r.ok) { html = await r.text(); break; } } catch (e) {} }
+  const html = await lireFichier(s);
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
   if (json?.scenes) await creerScenes(s, json.scenes);
