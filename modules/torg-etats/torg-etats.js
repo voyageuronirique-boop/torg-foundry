@@ -8767,3 +8767,34 @@ Hooks.on("preCreateScene", (doc, data, options, userId) => {
     doc.updateSource({ grid: { type: CONST.GRID_TYPES.SQUARE, distance: dist, units: "m" } });
   } catch (e) { console.warn("Torg-MJ | grille d'une nouvelle scène", e); }
 });
+
+/* ===== Alerte « pas de cible » =====
+   Dans la fenêtre de jet d'une attaque, d'une interaction ou d'un pouvoir qui vise quelqu'un, si aucune cible n'est
+   pointée, un bandeau rouge le dit tout de suite (et disparaît dès qu'on vise un jeton, sans fermer la fenêtre).
+   Rien n'est bloqué : on peut lancer quand même (cible hors carte, jet libre…). */
+function besoinCible(T, app) {
+  if (!T) return false;
+  if (["attack", "interactionAttack"].includes(T.testType)) return true;
+  if (T.testType === "power") {
+    let it = null; try { const a = T.actor ? fromUuidSync(T.actor) : null; it = a?.items?.get(T.itemId); } catch (e) {}
+    const s = it?.system ?? {};
+    return !!(s.isAttack || Number(s.damage) > 0) && !T.targetSelf;
+  }
+  return false;
+}
+function majAlerteCible(app) {
+  const racine = app?.element; if (!racine) return;
+  const form = racine.querySelector(".test-dialog") ?? racine;
+  let b = form.querySelector(".te-sans-cible");
+  const manque = besoinCible(app.test, app) && game.user.targets.size === 0;
+  if (!manque) { b?.remove(); return; }
+  if (b) return;
+  b = document.createElement("div"); b.className = "te-sans-cible";
+  b.innerHTML = `<i class="fa-solid fa-crosshairs"></i> <b>Ton action n'a pas de cible.</b> Vise d'abord ton adversaire : survole son jeton et appuie sur <kbd>T</kbd> (ou double-clic droit dessus).`;
+  form.prepend(b);
+}
+Hooks.on("renderTestDialog", (app) => { try { majAlerteCible(app); } catch (e) { console.warn("Torg-MJ | alerte cible", e); } });
+Hooks.on("targetToken", (user) => {
+  if (user.id !== game.user.id) return;
+  for (const app of foundry.applications.instances.values()) if (app.constructor?.name === "TestDialog" || app.test?.testType) try { majAlerteCible(app); } catch (e) {}
+});

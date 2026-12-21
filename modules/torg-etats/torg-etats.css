@@ -508,3 +508,8 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 #torg-palette .tp-hauteur { height: 8px; margin-top: 3px; cursor: ns-resize; border-radius: 3px; background: repeating-linear-gradient(90deg, #b08a3e 0 3px, transparent 3px 6px); opacity: .5; }
 #torg-palette .tp-hauteur:hover { opacity: 1; }
 #torg-palette.reduite .tp-liste, #torg-palette.reduite .tp-hauteur { display: none; }
+
+/* Alerte « pas de cible » dans la fenêtre de jet */
+.te-sans-cible { margin: 0 0 6px; padding: 6px 10px; border: 2px solid #ff5a4a; border-radius: 6px; background: rgba(140, 20, 10, .35); color: #ffd9d4; font-size: 13px; line-height: 1.35; }
+.te-sans-cible i { color: #ff5a4a; margin-right: 4px; }
+.te-sans-cible kbd { background: #1f1a14; color: #ffd76a; border: 1px solid #d4a937; border-radius: 3px; padding: 0 4px; }
