@@ -8955,8 +8955,10 @@ function exposesCible(tokA, tok) {
   }
   return out;
 }
-function esquiveAjustee(t, raison) {
-  let e = Number(t.actor?.system?.defenses?.dodge?.value); if (Number.isNaN(e)) return { e: null, notes: [] };
+function esquiveAjustee(t, raison, cle = "dodge") {
+  const def = t.actor?.system?.defenses ?? {};
+  let e = Number(def[cle]?.value ?? def[cle]); if (!Number.isFinite(e)) e = Number(def.dodge?.value);
+  if (!Number.isFinite(e)) return { e: null, notes: [] };
   const st = t.actor.statuses ?? new Set(), notes = [];
   if (raison === "derrière") { e += 2; notes.push("couvert +2"); }
   if (st.has("restrained") || st.has("unconscious") || st.has("incapacitated")) { e -= 4; notes.push("sans défense −4"); }
@@ -8971,9 +8973,19 @@ function degatsSur(cib, test, qui) {
   return ` Dommages ${dmg} contre Résistance ${qui.actor?.type === "threat" ? `<span class="te-val-menace">${res}</span>` : res} : ${d.w ? `${d.w} Blessure(s) et ` : ""}${d.s} Choc. <button type="button" class="te-tir-dangereux" data-token="${qui.document.uuid}" data-choc="${d.s}" data-bl="${d.w}">Appliquer à ${qui.name}</button>`;
 }
 const libRaison = { contact: "au contact de", devant: "devant", "derrière": "derrière" };
+// Corps à corps : attaque avec une arme de mêlée, à mains nues, ou pouvoir de contact
+function attaqueMelee(test) {
+  if (!test || !["attack", "power"].includes(test.testType)) return false;
+  if (test.testType === "power") return natureAttaque(test).n === "melee";
+  return ["meleeWeapons", "unarmedCombat"].includes(test.skillName);
+}
+// Seuil de rafale maîtrisée (marge sur la cible visée) : courte = touché, longue = Succès supérieur, nourrie = Succès spectaculaire
+const SEUIL_RAFALE = { 2: 0, 4: 5, 6: 10 };
 async function tirDangereux(msg) {
   const test = msg.system;
-  if (!test?.targets?.length || !tirADistance(test)) return;
+  if (!test?.targets?.length) return;
+  const melee = attaqueMelee(test);
+  if (!melee && !tirADistance(test)) return;
   let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
   const tokA = jetonActeur(att); if (!tokA) return;
   const de = Number(test.rollTotal) || (msg.rolls?.[0]?.dice?.[0]?.total ?? 0);
@@ -8991,10 +9003,22 @@ async function tirDangereux(msg) {
     const { e, notes } = esquiveAjustee(t, raison), touche = total !== null && e !== null && total >= e;
     lignes.push(`<li><b>${t.name}</b> (${libRaison[raison] ?? raison} ${cibleNom}) — ${etiquette} <b>${total ?? "?"}</b> contre Esquive ${t.actor?.type === "threat" ? `<span class="te-val-menace">${e ?? "?"}</span>` : (e ?? "?")}${notes.length ? ` (${notes.join(", ")})` : ""} : ${touche ? "<b>touché(e)</b>." + degatsSur(cib, test, t) : "épargné(e)."}</li>`);
   };
-  if (malusR) {
+  if (melee) {
+    // Mêlée : cible ratée + dé impair → le coup part vers quelqu'un au contact de l'attaquant ET de la cible
+    const cleM = cleDefense(test.DNDescriptor) ?? "meleeWeapons";
+    for (const c of cibles) {
+      if (c.total === null || c.def === null || c.total >= c.def) continue;
+      const exp = canvas.tokens.placeables.filter(t => t !== tokA && !visees.has(t) && !horsCombat(t) && auContact(t, tokA) && auContact(t, c.tok));
+      if (!exp.length) continue;
+      if (de % 2 === 0) { lignes.push(`<li><b>${c.tok.name}</b> ratée, dé <b>pair</b> (${de}) : le coup ne touche personne.</li>`); continue; }
+      const t = exp[Math.floor(Math.random() * exp.length)];
+      const { e, notes } = esquiveAjustee(t, "contact", cleM), touche = e !== null && c.total >= e;
+      lignes.push(`<li><b>${t.name}</b> (au contact de ${c.tok.name}) — ${c.tok.name} ratée, dé impair (${de}), le coup part vers lui/elle : <b>${c.total}</b> contre défense ${t.actor?.type === "threat" ? `<span class="te-val-menace">${e ?? "?"}</span>` : (e ?? "?")}${notes.length ? ` (${notes.join(", ")})` : ""} : ${touche ? "<b>touché(e)</b>." + degatsSur(c.cib, test, t) : "épargné(e)."}</li>`);
+    }
+  } else if (malusR) {
     // Rafale : chaque exposé (une seule fois) est attaqué par les balles éparpillées
     // Succès supérieur ou mieux (marge ≥ 5) sur une cible visée : la rafale est maîtrisée autour d'elle, pas de balle perdue
-    const maitrisee = (c) => c.total !== null && c.def !== null && c.total - c.def >= 5;
+    const maitrisee = (c) => c.total !== null && c.def !== null && c.total - c.def >= (SEUIL_RAFALE[rafale] ?? 0);
     const libres = cibles.filter(c => !maitrisee(c));
     let epargnes = 0;
     const exposes = new Map();
@@ -9017,7 +9041,8 @@ async function tirDangereux(msg) {
         if (a >= lo && a <= hi && dist <= portee) exposes.set(t, { r: "balayage", c: libres[0] });
       }
     }
-    if (epargnes && !exposes.size) lignes.push(`<li><b>Rafale maîtrisée</b> (Succès supérieur ou mieux sur chaque cible visée) : aucune balle perdue.</li>`);
+    const libSeuil = { 2: "touché", 4: "Succès supérieur", 6: "Succès spectaculaire" }[rafale];
+    if (epargnes && !exposes.size) lignes.push(`<li><b>Rafale maîtrisée</b> (${libSeuil} ou mieux sur chaque cible visée) : aucune balle perdue.</li>`);
     for (const [t, { r, c }] of exposes) {
       if (c.total === null) continue;
       ligne(t, r === "balayage" ? "contact" : r, r === "balayage" ? "l'angle de tir" : c.tok.name, c.total - malusR, `balles éparpillées : ${c.total} − ${malusR} =`, c.cib);
@@ -9033,7 +9058,7 @@ async function tirDangereux(msg) {
     }
   }
   if (!lignes.length) return;
-  await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> Balles perdues (règle maison)</h4><ul>${lignes.join("")}</ul></div>` });
+  await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> ${melee ? "Coup perdu" : "Balles perdues"} (règle maison)</h4><ul>${lignes.join("")}</ul></div>` });
 }
 // Fenêtre de jet : −2 si un allié du tireur est au contact d'une cible, ou si quelqu'un est devant une cible sur la trajectoire
 Hooks.on("renderTestDialog", (app, element) => {
