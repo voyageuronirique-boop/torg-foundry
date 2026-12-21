@@ -8980,7 +8980,7 @@ function attaqueMelee(test) {
   return ["meleeWeapons", "unarmedCombat"].includes(test.skillName);
 }
 // Seuil de rafale maîtrisée (marge sur la cible visée) : courte = touché, longue = Succès supérieur, nourrie = Succès spectaculaire
-const SEUIL_RAFALE = { 2: 0, 4: 5, 6: 10 };
+const SEUIL_RAFALE = { 2: 0, 4: 5, 6: Infinity };   // nourrie : jamais maîtrisée, tout le champ est arrosé
 async function tirDangereux(msg) {
   const test = msg.system;
   if (!test?.targets?.length) return;
@@ -9041,11 +9041,11 @@ async function tirDangereux(msg) {
         if (a >= lo && a <= hi && dist <= portee) exposes.set(t, { r: "balayage", c: libres[0] });
       }
     }
-    const libSeuil = { 2: "touché", 4: "Succès supérieur", 6: "Succès spectaculaire" }[rafale];
+    const libSeuil = { 2: "cible touchée", 4: "Succès supérieur" }[rafale] ?? "—";
     if (epargnes && !exposes.size) lignes.push(`<li><b>Rafale maîtrisée</b> (${libSeuil} ou mieux sur chaque cible visée) : aucune balle perdue.</li>`);
     for (const [t, { r, c }] of exposes) {
       if (c.total === null) continue;
-      ligne(t, r === "balayage" ? "contact" : r, r === "balayage" ? "l'angle de tir" : c.tok.name, c.total - malusR, `balles éparpillées : ${c.total} − ${malusR} =`, c.cib);
+      ligne(t, r === "balayage" ? "contact" : r, r === "balayage" ? "l'angle de tir" : c.tok.name, c.total, rafale === 6 ? "rafale nourrie, tout le champ est arrosé :" : "balles éparpillées :", c.cib);
       if (r === "balayage") lignes[lignes.length - 1] = lignes[lignes.length - 1].replace("au contact de l'angle de tir", "dans l'angle de tir");
     }
   } else {
@@ -9060,18 +9060,39 @@ async function tirDangereux(msg) {
   if (!lignes.length) return;
   await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> ${melee ? "Coup perdu" : "Balles perdues"} (règle maison)</h4><ul>${lignes.join("")}</ul></div>` });
 }
+// Couvert (règle maison v5) : −2 par personne devant la cible, −2 (une fois) si un allié du tireur est au contact
+// de la cible du côté du tireur (de l'autre côté, la cible le cache : rien). Plafond −6 (Règles p.122).
+// Cible plus grande que tous ceux qui la gênent : on vise au-dessus ou à côté, plafond −2.
+function malusCouvert(tokA, visees) {
+  const camp = tokA.document.disposition, taille = (t) => (t.document.width ?? 1) * (t.document.height ?? 1);
+  let pire = 0;
+  for (const tok of visees) {
+    let devant = 0, allie = false; const genes = [];
+    for (const [t, r] of exposesCible(tokA, tok)) {
+      if (visees.has(t)) continue;
+      if (r === "devant") { devant++; genes.push(t); }
+      else if (r === "contact" && t.document.disposition === camp) {
+        const p = surTrajet(t, tokA, tok);
+        if (!p || p.u < 1) { allie = true; genes.push(t); }       // du côté du tireur, ou à côté
+      }
+    }
+    let m = Math.min(6, 2 * devant + (allie ? 2 : 0));
+    if (m > 2 && genes.length && genes.every(t => taille(tok) > taille(t))) m = 2;
+    pire = Math.max(pire, m);
+  }
+  return pire;
+}
 // Fenêtre de jet : −2 si un allié du tireur est au contact d'une cible, ou si quelqu'un est devant une cible sur la trajectoire
 Hooks.on("renderTestDialog", (app, element) => {
   try {
     const T = app.test; if (!tirADistance(T) || !canvas?.ready) return;
     let att = null; try { att = T.actor ? fromUuidSync(T.actor) : null; } catch (e) {}
     const tokA = jetonActeur(att); if (!tokA) return;
-    const camp = tokA.document.disposition, visees = new Set(game.user.targets);
-    const couvert = [...visees].some(tok => [...exposesCible(tokA, tok)].some(([t, r]) => !visees.has(t) && (r === "devant" || (r === "contact" && t.document.disposition === camp))));
-    if (!couvert) return;
+    const malus = malusCouvert(tokA, new Set(game.user.targets));
+    if (!malus) return;
     const racine = element instanceof HTMLElement ? element : element?.[0];
     const form = racine?.querySelector(".test-dialog") ?? racine; if (!form) return;
-    remplirLigneAutre(form, "Allié exposé ou couvert", -2, [1, 2, 3], app);
+    remplirLigneAutre(form, "Couvert / allié exposé", -malus, [1, 2, 3], app);
   } catch (e) { console.warn("Torg-MJ | allié exposé", e); }
 });
 Hooks.on("createChatMessage", surJet((msg) => {
