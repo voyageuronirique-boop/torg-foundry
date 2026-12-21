@@ -8798,3 +8798,90 @@ Hooks.on("targetToken", (user) => {
   if (user.id !== game.user.id) return;
   for (const app of foundry.applications.instances.values()) if (app.constructor?.name === "TestDialog" || app.test?.testType) try { majAlerteCible(app); } catch (e) {}
 });
+
+/* ===== Règle maison « Tir dangereux » (prolonge « Tirer sur des cibles en mêlée », Règles p.127) =====
+   Tir à distance (armes et pouvoirs à projectile ; pas les zones d'effet, qui touchent déjà tout le monde) :
+   si un ALLIÉ du tireur est sur la ligne de tir (la trajectoire traverse sa case) ou au corps à corps avec la cible,
+   et que le total du dé est IMPAIR, on tire au hasard qui prend le tir parmi : la cible, les alliés exposés et les
+   autres combattants de leur mêlée. Cible par cible. Le total d'attaque est comparé à l'Esquive de celui qui est tiré.
+   Atout maison « Tir sélectif » : sur un impair, on relance une fois la parité ; il faut un second impair.
+   Le module annonce le résultat dans le chat ; les dommages à un allié ne s'appliquent que sur clic (MJ ou propriétaire). */
+const COMP_DISTANCE = ["fireCombat", "energyWeapons", "heavyWeapons", "missileWeapons"];
+function jetonActeur(a) { return a ? (a.isToken ? a.token?.object : canvas.tokens?.placeables.find(t => t.actor?.id === a.id)) : null; }
+function adjacents(a, b) {
+  const g = canvas.grid.size;
+  const ra = Math.max(a.w, a.h) / 2, rb = Math.max(b.w, b.h) / 2;
+  return Math.hypot(a.center.x - b.center.x, a.center.y - b.center.y) <= ra + rb + g * 0.55;
+}
+function surLaLigne(t, A, B) {
+  const ax = A.center.x, ay = A.center.y, dx = B.center.x - ax, dy = B.center.y - ay, L2 = dx * dx + dy * dy;
+  if (!L2) return false;
+  const u = ((t.center.x - ax) * dx + (t.center.y - ay) * dy) / L2;
+  if (u <= 0.02 || u >= 0.98) return false;
+  const px = ax + u * dx, py = ay + u * dy;
+  return Math.hypot(t.center.x - px, t.center.y - py) < Math.max(t.w, t.h) / 2;
+}
+const horsCombat = (t) => !t?.actor || t.actor.statuses?.has?.("dead") || t.document.hidden;
+async function tirDangereux(msg) {
+  const test = msg.system;
+  if (!test || !["attack", "power"].includes(test.testType) || !test.targets?.length) return;
+  const nat = natureAttaque(test);
+  if (nat.blast) return;
+  const distance = test.testType === "power" ? !!nat.n && nat.n !== "melee" : COMP_DISTANCE.includes(test.skillName);
+  if (!distance) return;
+  let att = null; try { att = test.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
+  const tokA = jetonActeur(att); if (!tokA) return;
+  const camp = tokA.document.disposition;
+  const de = Number(test.rollTotal) || (msg.rolls?.[0]?.dice?.[0]?.total ?? 0);
+  const allies = canvas.tokens.placeables.filter(t => t !== tokA && t.document.disposition === camp && !horsCombat(t));
+  const lignes = [];
+  for (const cib of test.targets) {
+    let tok = null; try { tok = fromUuidSync(cib.uuid)?.object; } catch (e) {}
+    if (!tok) continue;
+    const exposes = allies.filter(a => a !== tok && (surLaLigne(a, tokA, tok) || adjacents(a, tok)));
+    if (!exposes.length) continue;
+    const pool = new Set([tok, ...exposes]);
+    for (const a of exposes) for (const t of canvas.tokens.placeables) if (t !== tokA && !horsCombat(t) && t.document.disposition !== camp && adjacents(t, a)) pool.add(t);
+    const noms = exposes.map(a => a.name).join(", ");
+    if (de % 2 === 0) { lignes.push(`<li><b>${tok.name}</b> : ${noms} exposé(e) — dé <b>pair</b> (${de}), le tir part bien sur la cible.</li>`); continue; }
+    const selectif = att?.items?.some(i => i.type === "perk" && /tir s[ée]lectif/i.test(i.name));
+    if (selectif) {
+      const r = await new Roll("1d20").evaluate();
+      if (r.total % 2 === 0) { lignes.push(`<li><b>${tok.name}</b> : ${noms} exposé(e) — dé impair (${de}) mais <b>Tir sélectif</b> : relance ${r.total}, pair, le tir part bien sur la cible.</li>`); continue; }
+    }
+    const liste = [...pool], qui = liste[Math.floor(Math.random() * liste.length)];
+    if (qui === tok) { lignes.push(`<li><b>${tok.name}</b> : dé impair (${de}), tirage parmi ${liste.length} — le tir reste sur <b>${tok.name}</b>.</li>`); continue; }
+    const m = String(cib.actionTotalContent ?? "").match(/(-?\d+)/);
+    const total = m ? Number(m[1]) : null, esquive = Number(qui.actor?.system?.defenses?.dodge?.value);
+    const touche = total !== null && !Number.isNaN(esquive) ? total >= esquive : null;
+    let bouton = "";
+    if (touche) {
+      const dmg = Number(cib.damage) || 0, ap = Number(test.weaponAP) || 0;
+      const armure = Number(qui.actor.system?.defenses?.armor) || 0, res = (Number(qui.actor.system?.defenses?.toughness) || 0) - Math.min(ap, armure);
+      const diff = dmg - res, d = diff < -5 ? { s: 0, w: 0 } : diff < 0 ? { s: 1, w: 0 } : diff < 5 ? { s: 2, w: 0 } : { s: Math.floor(diff / 5) * 2, w: Math.floor(diff / 5) };
+      bouton = ` Dommages ${dmg} contre Résistance ${res} : ${d.w ? `${d.w} Blessure(s) et ` : ""}${d.s} Choc. <button type="button" class="te-tir-dangereux" data-token="${qui.document.uuid}" data-choc="${d.s}" data-bl="${d.w}">Appliquer à ${qui.name}</button>`;
+    }
+    lignes.push(`<li><b>${tok.name}</b> : dé impair (${de}), tirage parmi ${liste.length} — <b>le tir part vers ${qui.name}</b>${total !== null ? ` (total ${total} contre Esquive ${Number.isNaN(esquive) ? "?" : esquive})` : ""} : ${touche === null ? "à comparer à son Esquive" : touche ? "<b>touché(e)</b>." : "raté, la balle se perd."}${bouton} <i>${tok.name} n'est pas touché(e) par ce tir.</i></li>`);
+  }
+  if (!lignes.length) return;
+  await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> Tir dangereux (règle maison, Règles p.127)</h4><ul>${lignes.join("")}</ul></div>` });
+}
+Hooks.on("createChatMessage", (msg) => {
+  try {
+    if (msg.author?.id !== game.user.id || !msg.system?.testType) return;
+    if (!canvas?.ready) return;
+    tirDangereux(msg).catch(e => console.warn("Torg-MJ | tir dangereux", e));
+  } catch (e) { console.warn("Torg-MJ | tir dangereux", e); }
+});
+Hooks.on("renderChatMessageHTML", (msg, html) => {
+  for (const b of html.querySelectorAll?.("button.te-tir-dangereux") ?? []) {
+    b.addEventListener("click", async (ev) => {
+      ev.preventDefault();
+      const tokDoc = fromUuidSync(b.dataset.token), a = tokDoc?.actor;
+      if (!a) return;
+      if (!(game.user.isGM || a.isOwner)) return ui.notifications.warn("Seuls le MJ ou le joueur de ce personnage peuvent appliquer ces dommages.");
+      await a.applyDamages(Number(b.dataset.choc) || 0, Number(b.dataset.bl) || 0);
+      b.disabled = true; b.textContent = "Appliqué";
+    });
+  }
+});
