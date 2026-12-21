@@ -83,6 +83,133 @@ async function creerScenes(s, liste) {
   if (manquantes.length) ui.notifications.warn(`${s.nom} : ${manquantes.length} image(s) pas encore dans torg-donnees (${manquantes.join(", ")}) — les scènes seront créées dès qu'elles y seront.`);
 }
 
+// Cartes tactiques ({ "carte": "cartes/<scénario>/<carte>.json" } sur une scène du fichier du scénario).
+// Le fichier (préparé par le cartographe, coordonnées en pixels de l'image d'origine) crée tout seul :
+// murs (falaises, barbelés, palissades, portes, crêtes de dunes, tentes, gros objets), zones (terrain difficile,
+// pente, chute…), épingles MJ des passages secrets et, une seule fois, les jetons cachés des ennemis prévus.
+// À chaque nouvelle « version » du fichier : murs, zones et épingles du module sont refaits ; les jetons ne sont
+// jamais recréés (le MJ les a peut-être déplacés ou supprimés). Rien d'autre dans la scène n'est touché.
+function reglagesMur(type) {
+  const S = CONST.WALL_SENSE_TYPES, M = CONST.WALL_MOVEMENT_TYPES;
+  const tout = { move: M.NORMAL, sight: S.NORMAL, light: S.NORMAL, sound: S.NORMAL };
+  const passe = { move: M.NORMAL, sight: S.NONE, light: S.NONE, sound: S.NONE };   // bloque le passage, pas la vue
+  const objet = { move: M.NORMAL, sight: S.NORMAL, light: S.NORMAL, sound: S.NONE };
+  return ({
+    "falaise haute": passe, "falaise moyenne": passe, "raccord": passe, "barbeles": passe, "caisses": passe,
+    "mur": tout, "rocher": objet, "palissade": objet, "vehicule": objet, "munitions": objet, "statue": objet, "mat": objet,
+    "tente": { move: M.NORMAL, sight: S.NORMAL, light: S.NONE, sound: S.NONE },
+    "crête de dune": { move: M.NONE, sight: S.LIMITED, light: S.NONE, sound: S.NONE },   // on passe, la vue est gênée
+    "porte": { ...passe, door: CONST.WALL_DOOR_TYPES.DOOR, ds: CONST.WALL_DOOR_STATES.CLOSED }
+  })[type] ?? null;
+}
+async function poserCartes(s, liste) {
+  if (!globalThis.Scene) return;
+  for (const sc of liste ?? []) {
+    if (!sc.carte) continue;
+    const scene = game.scenes.get(sc.id); if (!scene) continue;
+    try {
+      const texte = await lireDonnee(sc.carte);
+      if (!texte) { console.warn(`${MOD} | carte ${sc.carte} introuvable (dossier torg-donnees)`); continue; }
+      const c = JSON.parse(texte), version = Number(c.version) || 1;
+      const deja = scene.getFlag(MOD, "carte") ?? {};
+      const nouvelle = !(deja.fichier === sc.carte && (deja.version ?? 0) >= version);
+      const [iw, ih] = c.image_px ?? [scene.width, scene.height];
+      const d = scene.dimensions, ox = d?.sceneX ?? 0, oy = d?.sceneY ?? 0;
+      const kx = scene.width / iw, ky = scene.height / ih;
+      const P = ([x, y]) => [Math.round(ox + x * kx), Math.round(oy + y * ky)];
+      const marque = { [MOD]: { carte: sc.carte } };
+      const aMoi = (doc) => doc.getFlag(MOD, "carte") === sc.carte;
+      const bilan = [];
+      if (nouvelle) {
+        // Ancienne version : on retire seulement ce que le module avait posé (jamais les jetons)
+        for (const [type, coll] of [["Wall", scene.walls], ["Region", scene.regions], ["Note", scene.notes]]) {
+          const ids = coll?.filter(aMoi).map(x => x.id) ?? [];
+          if (ids.length) await scene.deleteEmbeddedDocuments(type, ids);
+        }
+        // Murs : un segment par paire de points
+        const murs = [];
+        for (const m of [...(c.murs ?? []), ...(c.objets ?? []), ...(c.raccords ?? []).map(r => ({ ...r, type: "raccord" }))]) {
+          const r = reglagesMur(m.type); if (!r || !(m.pts?.length >= 2)) continue;
+          for (let i = 0; i < m.pts.length - 1; i++) {
+            const [a, b] = [P(m.pts[i]), P(m.pts[i + 1])];
+            if (a[0] === b[0] && a[1] === b[1]) continue;
+            murs.push({ c: [...a, ...b], ...r, flags: { [MOD]: { carte: sc.carte, objet: m.id ?? null, type: m.type } } });
+          }
+        }
+        const faits = murs.length ? await scene.createEmbeddedDocuments("Wall", murs) : [];
+        bilan.push(`${faits?.length ?? 0} murs`);
+        // Zones (Regions natives) ; terrain difficile = déplacement ×2 si Foundry propose ce comportement
+        const couleurs = { "terrain difficile": "#29b6f6", "pente douce": "#5c6bc0", "chute": "#1a237e", "niveau bas": "#283593", "entrée des héros (puits)": "#43a047" };
+        const coutModele = CONFIG.RegionBehavior?.dataModels?.modifyMovementCost;
+        let nbZones = 0;
+        for (const z of c.zones ?? []) {
+          if (!(z.pts?.length >= 3)) continue;
+          const reg = { name: `${z.type} – ${z.id}`, color: couleurs[z.type] ?? "#888888", flags: marque,
+            shapes: [{ type: "polygon", points: z.pts.flatMap(P), hole: false }], behaviors: [] };
+          if (z.type === "terrain difficile" && coutModele?.schema?.fields?.difficulties) {
+            const actions = Object.keys(CONFIG.Token?.movement?.actions ?? { walk: {} }).filter(a => ["walk", "crawl", "climb"].includes(a));
+            reg.behaviors.push({ type: "modifyMovementCost", name: "Terrain difficile (×2)", system: { difficulties: Object.fromEntries(actions.map(a => [a, 2])) } });
+          }
+          try { await scene.createEmbeddedDocuments("Region", [reg]); nbZones++; }
+          catch (e) {
+            console.warn(`${MOD} | zone ${reg.name}`, e);
+            try { await scene.createEmbeddedDocuments("Region", [{ ...reg, behaviors: [] }]); nbZones++; console.warn(`${MOD} | zone ${reg.name} posée sans comportement`); } catch (e2) { console.warn(`${MOD} | zone ${reg.name} impossible`, e2); }
+          }
+        }
+        bilan.push(`${nbZones} zone(s)`);
+      }
+      // Passages secrets : une épingle à chaque bout, liée à la page du journal du MJ (invisible des joueurs).
+      // À chaque chargement : posées si elles manquent, page recollée si le journal a changé de version.
+      const journal = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
+      if (journal && c.secrets?.length) {
+        const miennes = scene.notes.filter(aMoi);
+        if (!miennes.length) {
+          const notes = [];
+          for (const p of c.secrets) {
+            const page = journal.pages.find(x => x.name === p.page) ?? null;
+            for (const [bout, xy] of [["entrée", p.de], ["sortie", p.vers]]) {
+              const [x, y] = P(xy);
+              notes.push({ x, y, entryId: journal.id, pageId: page?.id ?? null, text: `🔒 ${p.nom} (${bout})`,
+                texture: { src: "icons/svg/cave.svg" }, iconSize: 48, fontSize: 24, textAnchor: CONST.TEXT_ANCHOR_POINTS.BOTTOM,
+                flags: { [MOD]: { carte: sc.carte, page: p.page ?? null } } });
+            }
+          }
+          const faites = await scene.createEmbeddedDocuments("Note", notes);
+          bilan.push(`${faites?.length ?? 0} épingle(s) MJ`);
+        } else {
+          const maj = miennes.filter(n => n.entryId !== journal.id || !journal.pages.get(n.pageId)).map(n => {
+            const page = journal.pages.find(x => x.name === n.getFlag(MOD, "page"));
+            return { _id: n.id, entryId: journal.id, pageId: page?.id ?? null };
+          });
+          if (maj.length) await scene.updateEmbeddedDocuments("Note", maj);
+        }
+      }
+      // Jetons des ennemis prévus : chacun posé une seule fois, caché ; une fiche absente est retentée au chargement suivant
+      const poses = new Set(deja.jetonsPoses ?? []);
+      if (deja.jetons === true && !deja.jetonsPoses) for (const j of c.jetons ?? []) poses.add(j.id);   // ancienne marque
+      const g = scene.grid.size, jetons = [], manquants = [];
+      for (const j of c.jetons ?? []) {
+        if (poses.has(j.id)) continue;
+        const actor = game.actors.get(j.acteur) ?? game.actors.getName(j.nom);
+        if (!actor) { manquants.push(j.nom); continue; }
+        const [cx, cy] = P(j.xy);
+        const o = (await actor.getTokenDocument({ hidden: true })).toObject();
+        o.x = Math.round(cx - (o.width ?? 1) * g / 2); o.y = Math.round(cy - (o.height ?? 1) * g / 2);
+        o.hidden = true; foundry.utils.setProperty(o, `flags.${MOD}.carte`, sc.carte); foundry.utils.setProperty(o, `flags.${MOD}.jeton`, j.id);
+        jetons.push(o);
+      }
+      if (jetons.length) {
+        const faits = await scene.createEmbeddedDocuments("Token", jetons, { teOrient: true });
+        for (const t of faits ?? []) poses.add(t.getFlag?.(MOD, "jeton") ?? t.flags?.[MOD]?.jeton);
+        bilan.push(`${faits?.length ?? 0} jeton(s) caché(s)`);
+      }
+      if (manquants.length) ui.notifications.warn(`Carte « ${sc.nom} » : fiche(s) absente(s) du monde (${[...new Set(manquants)].join(", ")}) ; leurs jetons seront posés dès qu'elles existeront.`);
+      await scene.setFlag(MOD, "carte", { fichier: sc.carte, version, jetonsPoses: [...poses].filter(Boolean) });
+      if (bilan.length) ui.notifications.info(`Carte « ${sc.nom} » : ${bilan.join(", ")} posés.`, { permanent: true });
+    } catch (e) { console.error(`${MOD} | carte de la scène ${sc.nom}`, e); ui.notifications.error(`Carte de « ${sc.nom} » : pose impossible (voir la console F12).`); }
+  }
+}
+
 // Remplacement d'une scène existante, seulement si le fichier du scénario le demande ("remplacer": "<étiquette>")
 // et une seule fois par étiquette. Même identifiant : liens du journal, épingles et jetons restent ; leurs positions
 // suivent le changement de taille. L'ancien fond est gardé (flag ancienFond) : TorgScenarios.annulerRemplacement(id).
@@ -270,7 +397,9 @@ async function dossier(nom) {
 
 // Lit le fichier du scénario. La synchronisation Google Drive renomme parfois un fichier en « nom (1).json » :
 // on accepte ces copies renommées et, s'il y en a plusieurs, on garde celle dont la « version » est la plus haute.
-async function lireFichier(s) {
+async function lireFichier(s) { return lireDonnee(s.fichier); }
+async function lireDonnee(fichier) {
+  const s = { fichier };
   const morceaux = s.fichier.split("/"), nomFichier = morceaux.pop();
   const ext = nomFichier.split(".").pop(), base = nomFichier.slice(0, -(ext.length + 1));
   const dossier = ["torg-donnees", ...morceaux].join("/");
@@ -311,7 +440,7 @@ async function installer(s) {
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
   const version = Math.max(s.version, Number(json?.version) || 0);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
-  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) { if (json?.liensScenes) await lierScenes(s, json.liensScenes); return; }
+  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) { if (json?.liensScenes) await lierScenes(s, json.liensScenes); if (json?.scenes) await poserCartes(s, json.scenes); return; }
   let donnees = json ? pagesJSON(json) : pages(html);
   if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
@@ -331,6 +460,8 @@ async function installer(s) {
     ui.notifications.info(`${s.nom} : journal créé dans le dossier « ${s.dossier} ».`);
   }
   if (json?.liensScenes) await lierScenes(s, json.liensScenes);
+  // Cartes posées après le journal : les épingles des passages secrets pointent vers les pages à jour
+  if (json?.scenes) await poserCartes(s, json.scenes);
 }
 
 Hooks.once("ready", async () => {
