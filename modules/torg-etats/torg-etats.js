@@ -3953,14 +3953,14 @@ Hooks.once("init", () => {
 
 /* ===== 42. Auras persistantes autour des jetons =====
    Catégories par défaut (réglables par le MJ : bouton « Styles d'aura » dans les paramètres du module) :
-   bonus = halo doré · malus = fumée rouge · concentration = étoiles bleues · déconnecté = fumée grise qui vacille.
+   bonus = halo doré · malus = fumée noire · concentration = étoiles bleues · déconnecté = fumée grise qui vacille.
    Un sort, miracle ou pouvoir peut avoir SON aura (bouton « Aura » dans l'en-tête de sa fiche) : style + couleur ;
    elle s'affiche tant qu'un effet venant de lui est actif sur le personnage.
    Styles : halo, flammes (façon super saiyan), étoiles, fumée, irisé (huile / arc-en-ciel). Dessinés par le module. */
 const AURA_MALUS = new Set(["stymied", "veryStymied", "vulnerable", "veryVulnerable", "restrained", "malfunction"]);
 const STYLES_AURA = { halo: "Halo lumineux", flammes: "Flammes (super saiyan)", etoiles: "Étoiles qui tournent", fumee: "Fumée", irise: "Irisé (huile, arc-en-ciel)" };
 const AURA_DEFAUT = {
-  bonus: { style: "halo", color: "#ffc83d" }, malus: { style: "fumee", color: "#c0282d" },
+  bonus: { style: "halo", color: "#ffc83d" }, malus: { style: "fumee", color: "#0d0d0d" },
   concentration: { style: "etoiles", color: "#5aa0ff" }, deconnexion: { style: "fumee", color: "#9a9a9a", flicker: true }
 };
 const hexNum = (c) => typeof c === "number" ? c : (parseInt(String(c ?? "#ffffff").replace("#", ""), 16) || 0xffffff);
@@ -3973,23 +3973,69 @@ function itemDeEffet(e) {
   if (!e?.origin) return null;
   try { const o = fromUuidSync(e.origin); return o instanceof Item ? o : (o?.parent instanceof Item ? o.parent : null); } catch (err) { return null; }
 }
-function aurasActeur(actor) {
+// Bonus ou malus ? (ordre : états du système, famille du sort, camp du lanceur, signe des modifications)
+const FAM_MALUS = new Set(["sommeil", "peur", "charme", "etourdir", "affaiblir", "malediction", "poison", "acide", "necro", "ombre"]);
+const FAM_BONUS = new Set(["soin", "sacre", "protection", "renfort", "invisible", "illusion", "teleport", "divination", "lumiere"]);
+function familleDuNom(nom) {
+  try { for (const f of SORT_FAMILLES) if (f.rx.test(nom ?? "")) return f.n; } catch (e) {}
+  return null;
+}
+function polariteEffet(e, it, actor) {
+  if ([...(e.statuses ?? [])].some(x => AURA_MALUS.has(x))) return "malus";
+  const fam = familleDuNom(it?.name ?? e.name);
+  if (FAM_MALUS.has(fam)) return "malus";
+  if (FAM_BONUS.has(fam)) return "bonus";
+  // lancé par quelqu'un du camp d'en face = malus ; du même camp = bonus
+  const lanceur = it?.parent instanceof Actor ? it.parent : null;
+  if (lanceur && actor && lanceur.id !== actor.id) {
+    const disp = (a) => a.getActiveTokens?.()[0]?.document?.disposition ?? a.prototypeToken?.disposition;
+    const dL = disp(lanceur), dC = disp(actor);
+    if (dL !== undefined && dC !== undefined && dL !== dC) return "malus";
+  }
+  const ch = (e.changes ?? []).map(c => Number(c.value)).filter(v => !Number.isNaN(v));
+  if (ch.some(v => v < 0)) return "malus";
+  if (ch.some(v => v > 0)) return "bonus";
+  return null;
+}
+// Savoir reconnaître un sort actif (comme la détection de la magie) : magie, foi, psi
+const COMP_CONNAISSANCE = {
+  spell: ["alteration", "apportation", "conjuration", "divination"],
+  miracle: ["faith"],
+  psionicpower: ["kinesis", "precognition", "telepathy"]
+};
+function reconnaitPouvoir(type) {
+  if (game.user.isGM) return true;
+  const comps = COMP_CONNAISSANCE[type]; if (!comps) return true;
+  return game.actors.some(a => a.isOwner && a.type === "stormknight" && comps.some(k => Number(a.system?.skills?.[k]?.adds) > 0));
+}
+/* Au plus DEUX auras par jeton (pas d'arc-en-ciel) : une pour les bonus, une pour les malus.
+   Malus par défaut = fumée noire ; déconnecté prend la place des malus ; concentration remplace le bonus s'il n'y en a pas.
+   Une aura venant d'un sort, d'un miracle ou d'un pouvoir n'est montrée qu'au MJ, au propriétaire du jeton
+   et aux joueurs dont un personnage a la compétence qui permet de le reconnaître (magie, foi, psi). */
+function aurasActeur(actor, viewerTok = null) {
   if (!actor) return [];
-  const st = actor.statuses ?? new Set(), out = [];
+  const st = actor.statuses ?? new Set();
   if (st.has("dead")) return [];
-  const vus = new Set(); let bonus = false, sansConc = false;
+  const proprio = actor.isOwner;
+  let bonus = null, malus = null, bonusDefaut = false, malusDefaut = false, sansConc = false;
   for (const e of actor.appliedEffects ?? []) {
     if (e.disabled) continue;
     const it = itemDeEffet(e), a = it?.getFlag?.(MOD, "aura") ?? e.getFlag?.(MOD, "aura");
-    if (a?.style && a.style !== "aucune") { if (e.statuses?.has?.("concentrating")) sansConc = true; const k = it?.uuid ?? e.id; if (!vus.has(k)) { vus.add(k); out.push({ style: a.style, color: a.color }); } continue; }
     if (a?.style === "aucune") continue;
-    if (!e.statuses?.size && (e.changes ?? []).some(ch => Number(ch.value) > 0)) bonus = true;
+    if (e.statuses?.has?.("concentrating")) sansConc = true;
+    const pol = polariteEffet(e, it, actor);
+    if (!pol) continue;
+    const pouvoir = it && ["spell", "miracle", "psionicpower"].includes(it.type);
+    if (pouvoir && !proprio && !reconnaitPouvoir(it.type)) continue;   // sort actif non reconnu : pas d'aura pour ce joueur
+    if (a?.style) { if (pol === "malus" && !malus) malus = { style: a.style, color: a.color }; if (pol === "bonus" && !bonus) bonus = { style: a.style, color: a.color }; }
+    else if (pol === "malus") malusDefaut = true; else bonusDefaut = true;
   }
-  if (st.has("disconnected")) out.push(auraCat("deconnexion"));
-  if (st.has("concentrating") && !sansConc) out.push(auraCat("concentration"));
-  if ([...st].some(x => AURA_MALUS.has(x))) out.push(auraCat("malus"));
-  if (bonus) out.push(auraCat("bonus"));
-  return out.filter(x => x.style && x.style !== "aucune");
+  if ([...st].some(x => AURA_MALUS.has(x))) malusDefaut = true;
+  if (st.has("disconnected")) malus = auraCat("deconnexion");
+  if (!malus && malusDefaut) malus = auraCat("malus");
+  if (!bonus && bonusDefaut) bonus = auraCat("bonus");
+  if (!bonus && st.has("concentrating") && !sansConc) bonus = auraCat("concentration");
+  return [malus, bonus].filter(x => x?.style && x.style !== "aucune");
 }
 const ADD = () => (typeof PIXI.Graphics.prototype.circle === "function") ? "add" : PIXI.BLEND_MODES.ADD;
 function cercle(gr, x, y, r, col, a) { if (V8()) gr.circle(x, y, r).fill({ color: col, alpha: a }); else { gr.beginFill(col, a); gr.drawCircle(x, y, r); gr.endFill(); } }
