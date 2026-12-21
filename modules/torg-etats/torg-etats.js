@@ -5946,22 +5946,37 @@ Hooks.once("diceSoNiceReady", async (dice3d) => {
   try { for (const c of DES_TORG) await dice3d.addColorset({ ...c, category: "Torg Eternity" }, "default"); }
   catch (e) { console.warn("Torg-MJ | palettes de dés", e); }
 });
-Hooks.once("init", () => game.settings.register(MOD, "desAurasPosees", { scope: "world", config: false, type: Boolean, default: false }));
+// Auras des dés. Dice So Nice ne lit la liste d'effets d'un joueur QUE s'il a déjà enregistré ses réglages
+// d'effets spéciaux ; sinon il prend les « effets par défaut » des modules. D'où deux choses :
+//  - pour tout le monde : nos auras ajoutées aux effets par défaut (joueurs qui n'ont rien réglé) ;
+//  - chez le MJ : nos auras ajoutées à SA liste, en « global » (vues par toute la table, même par ceux qui ont
+//    leurs propres réglages), et sa liste marquée comme enregistrée pour que Dice So Nice la lise.
+function lignesAurasDes() {
+  const modes = game.dice3d?.getSFXModes?.() ?? {};
+  const spirale = modes.PlayAnimationParticleSpiral ? "PlayAnimationParticleSpiral" : (modes.PlayAnimationBright ? "PlayAnimationBright" : null);
+  const sombre = modes.PlayAnimationDark ? "PlayAnimationDark" : null;
+  const l = [];
+  if (spirale) l.push({ diceType: "d20", onResult: ["10", "20"], specialEffect: spirale, isAdvanced: false, formula: "", options: { isGlobal: true, torg: true } });
+  if (sombre) l.push({ diceType: "d20", onResult: ["1"], specialEffect: sombre, isAdvanced: false, formula: "", options: { isGlobal: true, torg: true } });
+  return l;
+}
+Hooks.once("diceSoNiceReady", (dice3d) => { try { dice3d.addSFXDefaults?.(lignesAurasDes()); } catch (e) { console.warn("Torg-MJ | auras de dés (défauts)", e); } });
+Hooks.once("init", () => game.settings.register(MOD, "desAurasPosees2", { scope: "world", config: false, type: Boolean, default: false }));
 Hooks.once("ready", async () => {
   try {
-    if (!game.user.isGM || !game.modules.get("dice-so-nice")?.active || game.settings.get(MOD, "desAurasPosees")) return;
-    // un seul MJ s'en charge (le premier actif)
+    if (!game.user.isGM || !game.modules.get("dice-so-nice")?.active || game.settings.get(MOD, "desAurasPosees2")) return;
     if (game.users.activeGM && game.users.activeGM.id !== game.user.id) return;
-    const modes = game.dice3d?.getSFXModes?.() ?? {};
-    const spirale = modes.PlayAnimationParticleSpiral ? "PlayAnimationParticleSpiral" : (modes.PlayAnimationBright ? "PlayAnimationBright" : null);
-    const sombre = modes.PlayAnimationDark ? "PlayAnimationDark" : null;
-    const liste = foundry.utils.duplicate(game.user.getFlag("dice-so-nice", "sfxList") ?? []);
-    const a = (res, fx) => fx && !liste.some(l => l.diceType === "d20" && [].concat(l.onResult).join() === res.join() && l.specialEffect === fx)
-      && liste.push({ diceType: "d20", onResult: res, specialEffect: fx, options: { isGlobal: true, torg: true } });
-    a(["10", "20"], spirale); a(["1"], sombre);
+    const sauve = game.user.getFlag("dice-so-nice", "saved") ?? {};
+    // si le MJ n'avait jamais enregistré ses effets, Dice So Nice affichait les effets par défaut : on part de là
+    const base = sauve.sfx ? (game.user.getFlag("dice-so-nice", "sfxList") ?? []) : [];
+    const liste = foundry.utils.duplicate(Array.isArray(base) ? base : Object.values(base));
+    for (const l of lignesAurasDes()) {
+      if (!liste.some(x => x.diceType === l.diceType && [].concat(x.onResult).join() === l.onResult.join() && x.specialEffect === l.specialEffect)) liste.push(l);
+    }
     await game.user.setFlag("dice-so-nice", "sfxList", liste);
-    await game.settings.set(MOD, "desAurasPosees", true);
-    ui.notifications.info("Dés Torg : auras ajoutées (10 et 20 = spirale d'énergie, 1 = assombri), visibles par toute la table. Réglables dans Dice So Nice → Effets spéciaux.");
+    await game.user.setFlag("dice-so-nice", "saved", { appearance: !!sauve.appearance, sfx: true });
+    await game.settings.set(MOD, "desAurasPosees2", true);
+    ui.notifications.info("Dés Torg : auras installées pour toute la table (10 et 20 = spirale d'énergie, 1 = assombri). Visibles dans Dice So Nice → Effets spéciaux.");
   } catch (e) { console.warn("Torg-MJ | auras de dés", e); }
 });
 
