@@ -3,6 +3,23 @@
 // 2) Affiche les états du jeton sélectionné (ou du combattant actif) en grand, avec une explication.
 
 const MOD = "torg-etats";
+
+/* Effets après les dés : animations, sons, auras et cartes attendent que les dés 3D soient posés (Dice So Nice),
+   puis un court délai (réglable, 1,2 s par défaut), pour laisser le temps de lire le résultat avant le spectacle. */
+function apresDes(msg, fn) {
+  let delai = 1200; try { delai = Number(game.settings.get(MOD, "delaiAnimations")); } catch (e) {}
+  const lancer = () => setTimeout(() => { try { fn(); } catch (e) { console.warn("Torg-MJ | après les dés", e); } }, delai);
+  const dsn = game.modules.get("dice-so-nice")?.active && game.dice3d && msg?.rolls?.length;
+  if (!dsn) return lancer();
+  let fait = false;
+  const id = Hooks.on("diceSoNiceRollComplete", (mid) => { if (mid !== msg.id || fait) return; fait = true; Hooks.off("diceSoNiceRollComplete", id); lancer(); });
+  setTimeout(() => { if (!fait) { fait = true; Hooks.off("diceSoNiceRollComplete", id); lancer(); } }, 8000);
+}
+const surJet = (fn) => (msg, ...r) => apresDes(msg, () => fn(msg, ...r));
+Hooks.once("init", () => game.settings.register(MOD, "delaiAnimations", {
+  name: "Délai avant les animations (ms)", hint: "Temps d'attente entre la fin des dés 3D et les animations, sons et effets. 1200 = 1,2 seconde.",
+  scope: "world", config: true, type: Number, default: 1200, range: { min: 0, max: 4000, step: 100 }
+}));
 /* Fonctions activables une à une (Paramètres → Torg – États lisibles → « Fonctions Torg-MJ ») */
 const actif = (k) => { try { return game.settings.get(MOD, "fonctions")?.[k] !== false; } catch (e) { return true; } };
 
@@ -4263,13 +4280,13 @@ Hooks.once("init", () => {
 
 /* ===== 43. Contradiction : l'image passe en noir et blanc et tremble un instant (chez tout le monde) =====
    Déclenché quand un jet provoque une déconnexion (le système l'écrit dans le message). */
-Hooks.on("createChatMessage", (msg) => {
+Hooks.on("createChatMessage", surJet((msg) => {
   if (!actif("contradiction") || !msg.system?.disconnection) return;
   const board = document.getElementById("board"); if (!board) return;
   board.classList.remove("te-contradiction"); void board.offsetWidth;
   board.classList.add("te-contradiction");
   setTimeout(() => board.classList.remove("te-contradiction"), 650);
-});
+}));
 
 
 /* ===== 44. Vignettes des jetons sélectionnés (à côté de la barre de nettoyage) =====
@@ -5422,7 +5439,7 @@ function entreeSequencer(liste) {
   for (const k of liste) try { if (db.entryExists(k)) return k; } catch (e) {}
   return null;
 }
-Hooks.on("createChatMessage", (msg) => {
+Hooks.on("createChatMessage", surJet((msg) => {
   try {
     if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
     // Automated Animations actif : il fait déjà l'effet simple (une balle, un sort) ; on n'ajoute que ce qu'il ne fait pas : rafales et souffle du corps à corps
@@ -5485,7 +5502,7 @@ Hooks.on("createChatMessage", (msg) => {
     }
     seq.play();
   } catch (e) { console.warn("Torg-MJ | animation", e); }
-});
+}));
 
 
 /* ===== 52 ter. Effets de sorts : lanceur → trajet → cible =====
@@ -5588,7 +5605,7 @@ function familleSort(test) {
   for (const f of SORT_FAMILLES) if (f.rx.test(desc)) return f;
   return null;
 }
-Hooks.on("createChatMessage", (msg) => {
+Hooks.on("createChatMessage", surJet((msg) => {
   try {
     if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
     if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;   // une seule fois : chez l'auteur du jet
@@ -5633,7 +5650,7 @@ Hooks.on("createChatMessage", (msg) => {
     }
     if (!rien) seq.play();
   } catch (e) { console.warn("Torg-MJ | effet de sort", e); }
-});
+}));
 
 /* ===== 52 quater. Signature visuelle par personnage (façon City of Heroes) =====
    Chaque personnage a un motif et une couleur, ajoutés autour de lui à CHAQUE lancement de sort, miracle ou pouvoir,
@@ -5856,7 +5873,7 @@ Hooks.on("getHeaderControlsApplicationV2", (app, controls) => {
   controls.push({ action: "teSignature", icon: "fa-solid fa-wand-sparkles", label: "Ma signature visuelle", onClick: () => ouvrirSignature(a) });
 });
 // Attaques (armes, attaques naturelles) : la signature choisie apparaît autour de l'attaquant, si « aussi quand il attaque » est coché
-Hooks.on("createChatMessage", (msg) => {
+Hooks.on("createChatMessage", surJet((msg) => {
   try {
     if (!actif("animations") || !globalThis.Sequence || !game.modules.get("sequencer")?.active) return;
     if (msg.author?.id !== game.user.id && !(game.user.isGM && !msg.author?.active)) return;
@@ -5868,7 +5885,7 @@ Hooks.on("createChatMessage", (msg) => {
     if (!tok || tok.document.parent !== canvas.scene) return;
     const seq = new Sequence(); if (ajouterSignature(seq, tok, sig)) seq.play();
   } catch (e) { console.warn("Torg-MJ | signature à l'attaque", e); }
-});
+}));
 globalThis.TorgSignature = { ouvrir: ouvrirSignature, de: signatureDe, motifs: SIG_MOTIFS, couleurs: SIG_COULEURS };
 
 /* ===== 52 quinquies. Possibilité dépensée : implosion rouge et violette =====
@@ -5992,18 +6009,14 @@ function auraDes(msg) {
   }
   if (!rien) seq.play();
 }
-Hooks.on("createChatMessage", (msg) => {
+Hooks.on("createChatMessage", surJet((msg) => {
   try {
     if (!actif("animations") || !game.modules.get("sequencer")?.active) return;
     if (msg.author?.id !== game.user.id) return;          // chez celui qui lance ; Sequencer le montre à tous
     if (!msg.system?.testType || !msg.rolls?.length) return;
-    const dsn = game.modules.get("dice-so-nice")?.active && game.dice3d;
-    if (!dsn) return auraDes(msg);
-    let fait = false;
-    const id = Hooks.on("diceSoNiceRollComplete", (mid) => { if (mid !== msg.id || fait) return; fait = true; Hooks.off("diceSoNiceRollComplete", id); auraDes(msg); });
-    setTimeout(() => { if (!fait) { fait = true; Hooks.off("diceSoNiceRollComplete", id); auraDes(msg); } }, 6000);
+    auraDes(msg);
   } catch (e) { console.warn("Torg-MJ | aura des dés", e); }
-});
+}));
 globalThis.TorgAuraDes = { essai: (relance = true) => { const tok = canvas.tokens.controlled[0]; if (!tok) return ui.notifications.warn("Sélectionne un jeton."); auraDes({ system: { actor: tok.actor.uuid }, rolls: [{ dice: [{ faces: 20, results: relance ? [{ result: 20, exploded: true, active: true }, { result: 7, active: true }] : [{ result: 1, active: true }] }] }], speaker: {} }); } };
 
 /* ===== 52 bis. Sons d'attaque =====
@@ -6081,7 +6094,7 @@ function jouerSon(cles, { volume = 0.7, tous = true } = {}) {
   return true;
 }
 Hooks.once("ready", () => { if (game.user.isGM) lireSonsArmes(); });
-Hooks.on("createChatMessage", async (msg) => {
+Hooks.on("createChatMessage", surJet(async (msg) => {
   try {
     if (!actif("sons") || !estResponsable()) return;      // le MJ déclenche, tout le monde entend (une seule fois)
     if (!SONS_ARMES) await lireSonsArmes();
@@ -6104,7 +6117,7 @@ Hooks.on("createChatMessage", async (msg) => {
     if (marge < 0) return;                                // échec : silence
     if (jouerSon(famillesSon(test, nat), { tous }) && marge >= 10) setTimeout(() => jouerSon("coup-lourd", { tous }), 220);
   } catch (e) { console.warn("Torg-MJ | sons d'attaque", e); }
-});
+}));
 
 /* ===== 53. Annuler les 3 dernières actions du MJ (bouton ↶ de la barre du MJ) =====
    Une « action » = toutes les modifications faites d'un coup (moins d'1,5 s d'écart) : déplacement, percussion
@@ -8866,13 +8879,13 @@ async function tirDangereux(msg) {
   if (!lignes.length) return;
   await ChatMessage.create({ speaker: msg.speaker, content: `<div class="te-tir-dangereux-carte"><h4><i class="fa-solid fa-triangle-exclamation"></i> Tir dangereux (règle maison, Règles p.127)</h4><ul>${lignes.join("")}</ul></div>` });
 }
-Hooks.on("createChatMessage", (msg) => {
+Hooks.on("createChatMessage", surJet((msg) => {
   try {
     if (msg.author?.id !== game.user.id || !msg.system?.testType) return;
     if (!canvas?.ready) return;
     tirDangereux(msg).catch(e => console.warn("Torg-MJ | tir dangereux", e));
   } catch (e) { console.warn("Torg-MJ | tir dangereux", e); }
-});
+}));
 Hooks.on("renderChatMessageHTML", (msg, html) => {
   for (const b of html.querySelectorAll?.("button.te-tir-dangereux") ?? []) {
     b.addEventListener("click", async (ev) => {
