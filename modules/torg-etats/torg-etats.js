@@ -5961,24 +5961,50 @@ function lignesAurasDes() {
   return l;
 }
 Hooks.once("diceSoNiceReady", (dice3d) => { try { dice3d.addSFXDefaults?.(lignesAurasDes()); } catch (e) { console.warn("Torg-MJ | auras de dés (défauts)", e); } });
-Hooks.once("init", () => game.settings.register(MOD, "desAurasPosees2", { scope: "world", config: false, type: Boolean, default: false }));
-Hooks.once("ready", async () => {
+// Plan B, sûr : les effets spéciaux de Dice So Nice dépendent des réglages de chaque joueur (et Dice So Nice
+// réécrit sa liste). Le module joue donc lui-même une aura sur le JETON du personnage, vue par toute la table :
+//  - relance sur 10 ou 20 (Règles p.108) : l'énergie des possibilités s'enroule autour de lui, en or ;
+//  - échec critique, 1 au premier dé (Règles p.109) : une bouffée noire.
+// Elle part une fois les dés 3D posés (ou tout de suite sans Dice So Nice).
+const DES_RELANCE = J("extras.tmfx.inflow.circle.01", "energy_strands.in.green.01");
+const DES_RELANCE2 = J("twinkling_stars.points05.orange", "twinkling_stars");
+const DES_CRITIQUE = J("smoke.puff.centered.grey", "smoke.puff.centered", "darkness.black");
+function auraDes(msg) {
+  const test = msg.system, roll = msg.rolls?.[0], de = roll?.dice?.[0];
+  if (!de?.results?.length || de.faces !== 20) return;
+  const res = de.results.filter(r => r.active !== false || r.exploded).map(r => Number(r.result));
+  const relance = de.results.some(r => r.exploded) || (res.length > 1 && res.slice(0, -1).some(v => v === 10 || v === 20));
+  const critique = res[0] === 1;
+  if (!relance && !critique) return;
+  let a = null; try { a = test?.actor ? fromUuidSync(test.actor) : null; } catch (e) {}
+  a ??= ChatMessage.getSpeakerActor?.(msg.speaker);
+  const tok = a ? (a.isToken ? a.token?.object : canvas.tokens?.placeables.find(t => t.actor?.id === a.id)) : null;
+  if (!tok || tok.document.parent !== canvas.scene || !globalThis.Sequence) return;
+  const seq = new Sequence(); let rien = true;
+  if (relance) {
+    const f1 = entreeSequencer(DES_RELANCE), f2 = entreeSequencer(DES_RELANCE2);
+    if (f1) { seq.effect().file(f1).atLocation(tok).scaleToObject(2.4).tint("#ffcf4a").opacity(0.9).fadeOut(400); rien = false; }
+    if (f2) { seq.effect().file(f2).atLocation(tok).scaleToObject(2).delay(200).fadeOut(400); rien = false; }
+  }
+  if (critique) {
+    const f = entreeSequencer(DES_CRITIQUE);
+    if (f) { seq.effect().file(f).atLocation(tok).scaleToObject(1.8).tint("#1a1a1a").opacity(0.85).fadeOut(500); rien = false; }
+  }
+  if (!rien) seq.play();
+}
+Hooks.on("createChatMessage", (msg) => {
   try {
-    if (!game.user.isGM || !game.modules.get("dice-so-nice")?.active || game.settings.get(MOD, "desAurasPosees2")) return;
-    if (game.users.activeGM && game.users.activeGM.id !== game.user.id) return;
-    const sauve = game.user.getFlag("dice-so-nice", "saved") ?? {};
-    // si le MJ n'avait jamais enregistré ses effets, Dice So Nice affichait les effets par défaut : on part de là
-    const base = sauve.sfx ? (game.user.getFlag("dice-so-nice", "sfxList") ?? []) : [];
-    const liste = foundry.utils.duplicate(Array.isArray(base) ? base : Object.values(base));
-    for (const l of lignesAurasDes()) {
-      if (!liste.some(x => x.diceType === l.diceType && [].concat(x.onResult).join() === l.onResult.join() && x.specialEffect === l.specialEffect)) liste.push(l);
-    }
-    await game.user.setFlag("dice-so-nice", "sfxList", liste);
-    await game.user.setFlag("dice-so-nice", "saved", { appearance: !!sauve.appearance, sfx: true });
-    await game.settings.set(MOD, "desAurasPosees2", true);
-    ui.notifications.info("Dés Torg : auras installées pour toute la table (10 et 20 = spirale d'énergie, 1 = assombri). Visibles dans Dice So Nice → Effets spéciaux.");
-  } catch (e) { console.warn("Torg-MJ | auras de dés", e); }
+    if (!actif("animations") || !game.modules.get("sequencer")?.active) return;
+    if (msg.author?.id !== game.user.id) return;          // chez celui qui lance ; Sequencer le montre à tous
+    if (!msg.system?.testType || !msg.rolls?.length) return;
+    const dsn = game.modules.get("dice-so-nice")?.active && game.dice3d;
+    if (!dsn) return auraDes(msg);
+    let fait = false;
+    const id = Hooks.on("diceSoNiceRollComplete", (mid) => { if (mid !== msg.id || fait) return; fait = true; Hooks.off("diceSoNiceRollComplete", id); auraDes(msg); });
+    setTimeout(() => { if (!fait) { fait = true; Hooks.off("diceSoNiceRollComplete", id); auraDes(msg); } }, 6000);
+  } catch (e) { console.warn("Torg-MJ | aura des dés", e); }
 });
+globalThis.TorgAuraDes = { essai: (relance = true) => { const tok = canvas.tokens.controlled[0]; if (!tok) return ui.notifications.warn("Sélectionne un jeton."); auraDes({ system: { actor: tok.actor.uuid }, rolls: [{ dice: [{ faces: 20, results: relance ? [{ result: 20, exploded: true, active: true }, { result: 7, active: true }] : [{ result: 1, active: true }] }] }], speaker: {} }); } };
 
 /* ===== 52 bis. Sons d'attaque =====
    Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
