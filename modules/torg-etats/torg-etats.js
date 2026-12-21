@@ -4008,8 +4008,8 @@ function reconnaitPouvoir(type) {
   const comps = COMP_CONNAISSANCE[type]; if (!comps) return true;
   return game.actors.some(a => a.isOwner && a.type === "stormknight" && comps.some(k => Number(a.system?.skills?.[k]?.adds) > 0));
 }
-/* Au plus DEUX auras par jeton (pas d'arc-en-ciel) : une pour les bonus, une pour les malus.
-   Malus par défaut = fumée noire ; déconnecté prend la place des malus ; concentration remplace le bonus s'il n'y en a pas.
+/* Au plus QUATRE auras par jeton (pas d'arc-en-ciel) : une pour les bonus, une pour les malus,
+   plus la déconnexion (vue par tous) et la concentration (MJ, propriétaire, compétence adaptée). Malus par défaut = fumée noire.
    Une aura venant d'un sort, d'un miracle ou d'un pouvoir n'est montrée qu'au MJ, au propriétaire du jeton
    et aux joueurs dont un personnage a la compétence qui permet de le reconnaître (magie, foi, psi). */
 function aurasActeur(actor, viewerTok = null) {
@@ -4017,12 +4017,12 @@ function aurasActeur(actor, viewerTok = null) {
   const st = actor.statuses ?? new Set();
   if (st.has("dead")) return [];
   const proprio = actor.isOwner;
-  let bonus = null, malus = null, bonusDefaut = false, malusDefaut = false, sansConc = false;
+  let bonus = null, malus = null, bonusDefaut = false, malusDefaut = false, sansConc = false, typeConc = null;
   for (const e of actor.appliedEffects ?? []) {
     if (e.disabled) continue;
     const it = itemDeEffet(e), a = it?.getFlag?.(MOD, "aura") ?? e.getFlag?.(MOD, "aura");
     if (a?.style === "aucune") continue;
-    if (e.statuses?.has?.("concentrating")) sansConc = true;
+    if (e.statuses?.has?.("concentrating")) { sansConc = true; if (it?.type) typeConc = it.type; }
     const pol = polariteEffet(e, it, actor);
     if (!pol) continue;
     const pouvoir = it && ["spell", "miracle", "psionicpower"].includes(it.type);
@@ -4031,11 +4031,18 @@ function aurasActeur(actor, viewerTok = null) {
     else if (pol === "malus") malusDefaut = true; else bonusDefaut = true;
   }
   if ([...st].some(x => AURA_MALUS.has(x))) malusDefaut = true;
-  if (st.has("disconnected")) malus = auraCat("deconnexion");
   if (!malus && malusDefaut) malus = auraCat("malus");
   if (!bonus && bonusDefaut) bonus = auraCat("bonus");
-  if (!bonus && st.has("concentrating") && !sansConc) bonus = auraCat("concentration");
-  return [malus, bonus].filter(x => x?.style && x.style !== "aucune");
+  // Déconnexion : vue par tous (Règles p.179 : l'équipement « disparaît et réapparaît par flashs incohérents »)
+  const deco = st.has("disconnected") ? auraCat("deconnexion") : null;
+  // Concentration : vue par le MJ, le propriétaire et ceux qui ont la compétence (magie, foi ou psi ; Règles p.185)
+  let conc = null;
+  if (st.has("concentrating") || sansConc) {
+    const voit = proprio || game.user.isGM || (typeConc ? reconnaitPouvoir(typeConc) : ["spell", "miracle", "psionicpower"].some(t => reconnaitPouvoir(t)));
+    if (voit) conc = auraCat("concentration");
+  }
+  // au plus 4 auras : déconnexion, malus, bonus, concentration
+  return [deco, malus, bonus, conc].filter(x => x?.style && x.style !== "aucune");
 }
 const ADD = () => (typeof PIXI.Graphics.prototype.circle === "function") ? "add" : PIXI.BLEND_MODES.ADD;
 function cercle(gr, x, y, r, col, a) { if (V8()) gr.circle(x, y, r).fill({ color: col, alpha: a }); else { gr.beginFill(col, a); gr.drawCircle(x, y, r); gr.endFill(); } }
