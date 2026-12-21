@@ -2304,7 +2304,17 @@ function masquerVs(msg, html) {
   if (!racine) return;
   const w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
   const noeuds = []; while (w.nextNode()) noeuds.push(w.currentNode);
-  for (const n of noeuds) if (/vs\.?\s*-?\d+/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/(vs\.?\s*)-?\d+/g, "$1?");
+  const cacher = () => {
+    const w = document.createTreeWalker(racine, NodeFilter.SHOW_TEXT);
+    const noeuds = []; while (w.nextNode()) noeuds.push(w.currentNode);
+    for (const n of noeuds) if (/vs\.?\s*-?\d+/.test(n.nodeValue)) n.nodeValue = n.nodeValue.replace(/(vs\.?\s*)-?\d+/g, "$1?");
+  };
+  cacher();
+  // le système Torg redessine sa carte juste après : on recache à chaque changement (sinon le « vs. 9 » réapparaît)
+  const obs = new MutationObserver(() => { obs.disconnect(); cacher(); obs.observe(racine, { childList: true, subtree: true, characterData: true }); });
+  obs.observe(racine, { childList: true, subtree: true, characterData: true });
+  for (const t of [150, 500, 1200, 3000]) setTimeout(cacher, t);
+  setTimeout(() => obs.disconnect(), 6000);
 }
 Hooks.on("renderChatMessageHTML", masquerVs);
 
@@ -7010,15 +7020,30 @@ function ajouterChances(el, s, bonus, jet) {
         else if (k.min != null) texte = `au plus ${pct(chancesTorg(k.min + extra - base))}`;
       }
     }
-    lignes.push(`${t.targetName && cibles.length > 1 ? `${t.targetName} : ` : ""}<b>${texte ?? "?"}</b>`);
+    lignes.push([t.targetName, texte ?? "?"]);
   }
   if (!lignes.length) return;
+  const memes = lignes.every(([n, x]) => n === lignes[0][0] && x === lignes[0][1]);
+  const html = memes ? `<b>${lignes[0][1]}</b>${lignes.length > 1 ? ` (${lignes.length} cibles)` : ""}`
+    : lignes.map(([n, x]) => `${n && lignes.length > 1 ? `${n} : ` : ""}<b>${x}</b>`).join(" · ");
   const d = document.createElement("div");
   d.className = "te-chances";
   d.dataset.tooltip = "Chances qu'avait cette action de réussir (même compétence, mêmes modificateurs), d'après la Table des bonus. Connues seulement si la défense visée l'est.";
-  d.innerHTML = `🎯 Chances de réussite : ${lignes.join(" · ")}`;
+  d.innerHTML = `🎯 Chances de réussite : ${html}`;
   (el.querySelector(".message-content") ?? el).append(d);
 }
+// Les joueurs apprennent quelque chose juste après le jet : on recalcule les chances des derniers messages
+Hooks.on("updateActor", (a, ch) => {
+  if (!foundry.utils.hasProperty(ch, `flags.${MOD}`)) return;
+  setTimeout(() => {
+    for (const msg of game.messages.contents.slice(-15)) {
+      const s = msg.system; if (!s?.testType || !s.targets?.some(t => t.type === "threat")) continue;
+      const el = document.querySelector(`#chat-log [data-message-id="${msg.id}"], .chat-log [data-message-id="${msg.id}"]`); if (!el) continue;
+      const jet = Number(s.rollTotal), b = Number.isFinite(Number(s.bonus)) ? Number(s.bonus) : bonusDe(jet);
+      el.querySelector(".te-chances")?.remove(); ajouterChances(el, s, b, jet);
+    }
+  }, 100);
+});
 Hooks.on("createChatMessage", (msg) => {
   const s = msg.system; if (!s?.testType || msg.author?.id !== game.user.id) return;
   dernierJet = Number(s.rollTotal); majTableBonus();
