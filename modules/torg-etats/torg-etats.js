@@ -6020,7 +6020,7 @@ Hooks.on("createChatMessage", surJet((msg) => {
 globalThis.TorgAuraDes = { essai: (relance = true) => { const tok = canvas.tokens.controlled[0]; if (!tok) return ui.notifications.warn("Sélectionne un jeton."); auraDes({ system: { actor: tok.actor.uuid }, rolls: [{ dice: [{ faces: 20, results: relance ? [{ result: 20, exploded: true, active: true }, { result: 7, active: true }] : [{ result: 1, active: true }] }] }], speaker: {} }); } };
 
 /* ===== 52 bis. Sons d'attaque =====
-   Une attaque RÉUSSIE (arme, sort, pouvoir) fait entendre son arme à tous ; un échec reste muet.
+   Un tir (arme à distance, sort à projectile) s'entend toujours, même raté ; une attaque au corps à corps ratée reste muette.
    Un jeu de base est dans le module (sons/) ; tes fichiers dans torg-donnees/sons/armes/ passent devant. Choix, du plus précis au plus général :
      1. un fichier au nom de l'arme ou du pouvoir (thompson_1.mp3, electro-rayon.mp3 ; thompson_courte_1, thompson_longue_1 pour les rafales) ;
      2. le fichier de sa famille (pistolet, fusil, pompe, rafale_courte, lame, poing, serpent, rayon…) ;
@@ -6114,7 +6114,9 @@ Hooks.on("createChatMessage", surJet(async (msg) => {
       const m = String(t.actionTotalContent ?? test.actionTotalContent ?? "").match(/(-?\d+)\s*vs\.?\s*(-?\d+)/);
       marge = Math.max(marge, m ? Number(m[1]) - Number(m[2]) : (Number(test.result) || 0) >= 3 ? 0 : -1);
     }
-    if (marge < 0) return;                                // échec : silence
+    // une arme à distance (ou un sort à projectile) s'entend même quand elle rate ; un coup de poing raté reste muet
+    const tirDist = nat.n !== "melee";
+    if (marge < 0 && !tirDist) return;
     if (jouerSon(famillesSon(test, nat), { tous }) && marge >= 10) setTimeout(() => jouerSon("coup-lourd", { tous }), 220);
   } catch (e) { console.warn("Torg-MJ | sons d'attaque", e); }
 }));
@@ -8972,3 +8974,15 @@ Hooks.on("renderChatMessageHTML", (msg, html) => {
     });
   }
 });
+
+/* Cartes de résultat qui s'affichent en bas à droite (chat replié) : durée réglable, 10 s par défaut (Foundry : 5 s) */
+Hooks.once("init", () => game.settings.register(MOD, "dureeCartesChat", {
+  name: "Durée d'affichage des cartes de résultat (s)", hint: "Quand le chat est replié, les résultats s'affichent en bas à droite pendant ce temps (Foundry : 5 s).",
+  scope: "world", config: true, type: Number, default: 10, range: { min: 3, max: 30, step: 1 },
+  onChange: (v) => appliquerDureeCartes(v)
+}));
+function appliquerDureeCartes(v) {
+  const ms = (Number(v) || 10) * 1000;
+  for (const C of [foundry.applications?.sidebar?.tabs?.ChatLog, CONFIG.ui?.chat]) if (C && "NOTIFY_DURATION" in C) C.NOTIFY_DURATION = ms;
+}
+Hooks.once("setup", () => { try { appliquerDureeCartes(game.settings.get(MOD, "dureeCartesChat")); } catch (e) {} });
