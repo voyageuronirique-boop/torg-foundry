@@ -6,7 +6,7 @@ Modules Foundry VTT maison pour une campagne **Torg Eternity** (système Torg Et
 | --- | --- |
 | `torg-etats` | Interface de jeu : états, attaques, munitions, cartes, aide de jeu, personnages des joueurs, cartes de menace et dévoilement progressif |
 | `torg-menaces` | Objets (Tech, cosm, axiome secondaire, livre/page, description), illustrations |
-| `torg-scenarios` | Journaux de scénario créés et mis à jour automatiquement |
+| `torg-scenarios` | Journaux de scénario créés et mis à jour automatiquement, prompteur du MJ |
 | `torg-scene-bulle` | Masquer la carte pour voir le fond, bulle pour la rappeler |
 | `rappel-sauvegarde` | Rappel de sauvegarde à l'ouverture du monde |
 | `interaction-choix` | Choix Déstabilisé / Vulnérable après une attaque d'interaction |

@@ -16,10 +16,11 @@ class FenetrePage extends ApplicationV2 {
     const corps = p?.type === "text" ? await TE().enrichHTML(p.text?.content ?? "", { secrets: game.user.isGM, relativeTo: p })
       : p?.type === "image" ? `<img src="${p.src}" style="max-width:100%;border:none">` : `<p><i>Page de type « ${p?.type} » : ouvre-la dans le journal.</i></p>`;
     const d = document.createElement("div");
-    d.className = "tl-page";
+    d.className = "tl-page"; if (p) d.dataset.pageId = p.id;
     d.innerHTML = `<nav class="tl-nav"><a data-n="-1" data-tooltip="Page précédente">◀</a><span>${this.index + 1} / ${l.length}</span><a data-n="1" data-tooltip="Page suivante">▶</a>
       <a class="tl-sommaire" data-tooltip="Ouvrir le sommaire"><i class="fa-solid fa-list"></i></a>
       <a class="tl-pnj" data-tooltip="PNJ et véhicules du scénario"><i class="fa-solid fa-users"></i></a>
+      ${game.user.isGM ? `<a class="tl-prompteur" data-tooltip="Lire au prompteur"><i class="fa-solid fa-scroll"></i></a>` : ""}
       <a class="tl-journal" data-tooltip="Ouvrir dans le journal complet"><i class="fa-solid fa-book"></i></a></nav>
       <h1 class="tl-titre">${p?.name ?? ""}</h1><article class="tl-corps journal-page-content">${corps}</article>`;
     return d;
@@ -36,6 +37,7 @@ class FenetrePage extends ApplicationV2 {
       this.index = k; this.render(); sommaire.render();
     });
     content.querySelector(".tl-sommaire")?.addEventListener("click", () => sommaire.ouvrir(this.entry));
+    content.querySelector(".tl-prompteur")?.addEventListener("click", () => globalThis.TorgPrompteur?.ouvrir({ page: pagesTriees(this.entry)[this.index] }));
     content.querySelector(".tl-journal")?.addEventListener("click", () => this.entry.sheet.render(true, { pageId: pagesTriees(this.entry)[this.index]?.id }));
     content.scrollTop = 0;
   }

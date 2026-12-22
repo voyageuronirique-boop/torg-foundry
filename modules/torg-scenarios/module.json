@@ -1,8 +1,8 @@
 {
   "id": "torg-scenarios",
   "title": "Torg Scénarios – journaux de MJ",
-  "description": "Journaux de scénario créés et mis à jour tout seuls, thème Torg pour les journaux (Monk's Enhanced Journal compris), épingles créées depuis un texte sélectionné.",
-  "version": "1.22.0",
+  "description": "Journaux de scénario créés et mis à jour tout seuls, thème Torg pour les journaux (Monk's Enhanced Journal compris), épingles créées depuis un texte sélectionné, prompteur du MJ.",
+  "version": "1.23.0",
   "authors": [
     {
       "name": "Jérémy"
@@ -20,7 +20,8 @@
     "liens-acteurs.js",
     "lien-selection.js",
     "avancement.js",
-    "sons.js"
+    "sons.js",
+    "prompteur.js"
   ],
   "url": "https://github.com/voyageuronirique-boop/torg-foundry",
   "manifest": "https://raw.githubusercontent.com/voyageuronirique-boop/torg-foundry/main/modules/torg-scenarios/module.json",

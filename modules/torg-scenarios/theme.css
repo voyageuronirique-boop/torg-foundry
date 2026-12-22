@@ -192,3 +192,35 @@ li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #
 .directory-item.te-finie .te-coche-scene { color: #7fd07f; }
 .directory-item.te-finie { filter: grayscale(.85) brightness(.7); }
 .directory-item.te-finie:hover { filter: none; }
+
+/* ===== Prompteur du MJ : texte clair sur fond sombre ===== */
+#te-bouton-prompteur { position: fixed; z-index: 10000; display: none; width: auto; height: auto; padding: 4px 10px; border-radius: 14px; cursor: pointer;
+  background: linear-gradient(#ffe9a6, #d4a937); color: #1a1a2a; border: 2px solid #1a1a2a; font-weight: bold; font-size: 13px; line-height: 1.3; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+#te-bouton-prompteur:hover { box-shadow: 0 0 10px 3px #ffd76a; }
+.te-prompteur .window-content { padding: 0 !important; background: #0b0d14 !important; overflow: hidden; }
+.te-prompteur .tp-racine { display: flex; flex-direction: column; flex: 1; height: 100%; min-height: 0; outline: none; color: #fff8e6; }
+.te-prompteur .tp-tete { padding: 6px 14px; color: #ffd76a; font-size: 14px; background: #161a28; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.te-prompteur .tp-ecran { flex: 1; min-height: 0; position: relative; overflow: hidden; cursor: pointer; }
+.te-prompteur .tp-ruban { position: absolute; inset: 0 0 auto; padding: 0 5%; transition: transform .55s ease; }
+.te-prompteur .tp-para { margin: 0 0 .7em; font: 400 var(--tp-taille, 48px)/1.32 Georgia, "Times New Roman", serif; color: #fff8e6; opacity: .28; text-shadow: none; transition: opacity .4s; user-select: none; white-space: pre-line; overflow-wrap: anywhere; }
+.te-prompteur .tp-secret::before { content: "SECRET MJ — ne pas lire"; display: block; font: 700 16px/1.6 system-ui, sans-serif; color: #ffb27a; }
+.te-prompteur .tp-secret { border-left: 4px solid #ffb27a; padding-left: .4em; }
+.te-prompteur:not(:focus-within) .tp-tete::before { content: "⏸ Clique ici pour reprendre la main — "; color: #ffb27a; font-weight: 700; }
+.te-prompteur .tp-para.passe { opacity: .12; }
+.te-prompteur .tp-para.actif { opacity: 1; }
+.te-prompteur .tp-para strong { color: #ffd76a; font-weight: 700; }
+.te-prompteur .tp-para em { font-style: italic; }
+.te-prompteur .tp-titre { color: #ffd76a; font-weight: 700; }
+.te-prompteur .tp-mot { display: inline-block; margin: 0 0 .15em; color: #ffd76a; font-weight: 700; }
+.te-prompteur .tp-mot + .tp-mot::before { content: " ·  "; white-space: pre; color: #fff8e6; font-weight: 400; }
+.te-prompteur .tp-fin { text-align: center; font-size: calc(var(--tp-taille, 48px) * .6); }
+.te-prompteur .tp-fin b { display: block; color: #9fe0a8; }
+.te-prompteur .tp-fin span { display: block; font-size: .7em; }
+.te-prompteur .tp-temps { height: 3px; background: #161a28; } .te-prompteur .tp-temps i { display: block; height: 100%; width: 0; background: #d4a937; }
+.te-prompteur .tp-barre { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; justify-content: center; padding: 6px; background: #161a28; }
+.te-prompteur .tp-sep { width: 14px; }
+.te-prompteur .tp-racine button { width: auto; height: auto; min-height: 32px; padding: 3px 12px; font-size: 14px; line-height: 1.3; color: #ffe9a6; background: #232a42; border: 1px solid #d4a937; border-radius: 6px; cursor: pointer; box-shadow: none; }
+.te-prompteur .tp-racine button:hover:not(:disabled) { background: #323c5e; color: #fff8e6; }
+.te-prompteur .tp-racine button.actif { background: #ffd76a; color: #1a1a2a; }
+.te-prompteur .tp-racine button:disabled { opacity: .45; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .te-prompteur .tp-ruban, .te-prompteur .tp-para { transition: none; } }

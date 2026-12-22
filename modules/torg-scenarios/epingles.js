@@ -24,7 +24,7 @@ function bouton() {
   }
   return b;
 }
-function pageDepuis(el) {
+export function pageDepuis(el) {
   const art = el?.closest?.("[data-page-id]");
   const pageId = art?.dataset?.pageId;
   // Retrouver l'entrée : fenêtre du journal (cœur ou Monk's Enhanced Journal)
