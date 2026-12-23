@@ -120,7 +120,8 @@ export const dureeLecture = (p, motsMinute) => Math.max(2500, p.t.split(/\s+/).l
 
 /* ---------- 3. La fenêtre ---------- */
 const VUES = [["texte", "Texte"], ["gras", "Mots-clés en gras"], ["mots", "Mots-clés seuls"]];
-const VITESSES = [90, 110, 130, 150, 180];   // mots par minute
+const VITESSES = [70, 90, 110, 130, 150, 180];   // mots par minute
+const FONDS = [["noir", "Fond noir"], ["transparent", "Fond transparent"], ["clair", "Fond clair"]];
 const TMIN = 24, TMAX = 110;
 const lire = (k) => game.settings.get(MODP, k), ecrire = (k, v) => game.settings.set(MODP, k, v);
 const TEP = () => foundry.applications?.ux?.TextEditor?.implementation ?? globalThis.TextEditor;
@@ -186,10 +187,11 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
       <footer class="tp-barre">
         ${b("encart-", "⏮", "Encart précédent (←)")}${b("moins", "▲", "Paragraphe précédent (↑)")}
         ${b("auto", "▶ Auto", "Défilement automatique (A)")}
-        ${b("vitesse", "", "Vitesse du défilement automatique, en mots par minute")}
+        ${b("vitesse", "", "Vitesse du défilement automatique, en mots par minute (clic : plus vite, clic droit : plus lent)")}
         ${b("plus", "▼", "Paragraphe suivant (espace, ↓, molette, clic)")}${b("encart+", "⏭", "Encart suivant (→)")}
         <span class="tp-sep"></span>
         ${b("vue", "", "Changer de vue (K) : texte, mots-clés en gras, mots-clés seuls")}
+        ${b("fond", "", "Fond du prompteur (F) : noir, transparent (on voit la carte derrière), ou clair (lettres noires sur blanc)")}
         ${b("source", "", "Lire seulement les encarts, ou toute la page")}
         <span class="tp-sep"></span>${b("petit", "A−", "Texte plus petit (−)")}${b("grand", "A+", "Texte plus grand (+)")}
       </footer>`;
@@ -201,6 +203,10 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
       const a = ev.target.closest("[data-a]")?.dataset.a;
       if (a) this.agir(a); else if (ev.target.closest(".tp-ecran")) this.agir("plus");
       result.focus({ preventScroll: true });
+    });
+    result.querySelector('[data-a="vitesse"]').addEventListener("contextmenu", (ev) => {   // clic droit : plus lent
+      ev.preventDefault(); ev.stopPropagation();
+      const v = lire("prompteurVitesse"); ecrire("prompteurVitesse", [...VITESSES].reverse().find(x => x < v) ?? VITESSES.at(-1)).then(() => this.dessiner());
     });
     result.querySelector(".tp-ecran").addEventListener("contextmenu", (ev) => { ev.preventDefault(); this.agir("moins"); });
     result.addEventListener("wheel", (ev) => {
@@ -225,9 +231,10 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     cadre.addEventListener("pointerup", () => setTimeout(() => { if (this.rendered) this.racine?.focus({ preventScroll: true }); }, 0));
     cadre.addEventListener("keydown", (ev) => {
       if (ev.ctrlKey || ev.altKey || ev.metaKey) return;
+      if (ev.shiftKey && ev.key.length === 1 && /\p{L}/u.test(ev.key)) return;   // Maj+lettre : raccourci de Foundry ou d'un module (ex. Maj+F = ma fiche)
       const surBouton = ev.target.closest("button") && (ev.key === " " || ev.key === "Enter");
       const a = { " ": "plus", Enter: "plus", ArrowDown: "plus", PageDown: "plus", ArrowUp: "moins", PageUp: "moins", Backspace: "moins",
-        ArrowRight: "encart+", ArrowLeft: "encart-", "+": "grand", "=": "grand", "-": "petit", a: "auto", k: "vue", Escape: "fermer" }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
+        ArrowRight: "encart+", ArrowLeft: "encart-", "+": "grand", "=": "grand", "-": "petit", a: "auto", k: "vue", f: "fond", Escape: "fermer" }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
       if (!a) return;
       ev.stopPropagation(); if (surBouton) return;
       ev.preventDefault(); if (ev.repeat && a !== "grand" && a !== "petit") return;
@@ -240,6 +247,8 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     const enc = this.liste[this.e], vue = lire("prompteurVue");
     const suite = this.voisin(1), suivante = this.suivante;
     r.style.setProperty("--tp-taille", `${lire("prompteurTaille")}px`);
+    const fond = lire("prompteurFond"), cadre = r.closest(".te-prompteur");
+    for (const [f] of FONDS) cadre?.classList.toggle(`tp-fond-${f}`, f === fond);
     r.querySelector(".tp-tete").textContent = this.entiere ? `${this.nom} — page entière${this.sansEncart ? " (pas d'encart ici)" : ""}`
       : `${this.nom} — encart ${this.e + 1} / ${this.liste.length}${enc.titre && enc.titre !== this.nom ? ` · ${enc.titre}` : ""}`;
     const ruban = r.querySelector(".tp-ruban");
@@ -248,6 +257,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
       + (suite !== null ? `<span>Ensuite : encart ${suite + 1}${this.liste[suite].titre ? ` · ${echapper(this.liste[suite].titre)}` : ""}</span>` : "")
       + (suite === null && suivante ? `<button type="button" data-a="page+">Page suivante : ${echapper(suivante.name)}</button>` : "") + `</div>`;
     r.querySelector('[data-a="vue"]').textContent = VUES.find(v => v[0] === vue)?.[1] ?? "Texte";
+    r.querySelector('[data-a="fond"]').textContent = FONDS.find(f => f[0] === fond)?.[1] ?? "Fond noir";
     r.querySelector('[data-a="vitesse"]').textContent = `${lire("prompteurVitesse")} mots/min`;
     const s = r.querySelector('[data-a="source"]'); s.textContent = this.entiere ? "Page entière" : "Encarts"; s.disabled = !!this.sansEncart;
     this.situer(false);
@@ -284,13 +294,14 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     this.situer();
   }
   agir(a) {
-    if (!["auto", "vue", "petit", "grand", "vitesse"].includes(a)) this.arreter();
+    if (!["auto", "vue", "petit", "grand", "vitesse", "fond"].includes(a)) this.arreter();
     switch (a) {
       case "plus": this.avancer(); break;
       case "moins": this.reculer(); break;
       case "encart+": case "encart-": { const s = this.voisin(a === "encart+" ? 1 : -1); if (s !== null) this.e = s; else if (a === "encart+") break; this.i = 0; this.fin = false; this.dessiner(); break; }
       case "auto": this.auto ? this.arreter() : this.lancer(); break;
       case "vue": { const k = VUES.findIndex(v => v[0] === lire("prompteurVue")); ecrire("prompteurVue", VUES[(k + 1) % VUES.length][0]).then(() => this.dessiner()); break; }
+      case "fond": { const k = FONDS.findIndex(f => f[0] === lire("prompteurFond")); ecrire("prompteurFond", FONDS[(k + 1) % FONDS.length][0]).then(() => this.dessiner()); break; }
       case "petit": case "grand": ecrire("prompteurTaille", Math.min(TMAX, Math.max(TMIN, lire("prompteurTaille") + (a === "grand" ? 6 : -6)))).then(() => this.dessiner()); break;
       case "source": this.recharger(!this.entiere, false); break;
       case "vitesse": { const v = lire("prompteurVitesse"); ecrire("prompteurVitesse", VITESSES.find(x => x > v) ?? VITESSES[0]).then(() => this.dessiner()); break; }
@@ -399,6 +410,7 @@ Hooks.once("init", () => {
   game.settings.register(MODP, "prompteurTaille", { scope: "client", config: false, type: Number, default: 48 });
   game.settings.register(MODP, "prompteurVitesse", { scope: "client", config: false, type: Number, default: 130 });
   game.settings.register(MODP, "prompteurPos", { scope: "client", config: false, type: Object, default: {} });
+  game.settings.register(MODP, "prompteurFond", { scope: "client", config: false, type: String, default: "noir" });
   game.settings.register(MODP, "prompteurVue", { scope: "client", config: false, type: String, default: "gras" });
   game.keybindings.register(MODP, "prompteur", {
     name: "Ouvrir / fermer le prompteur", hint: "Lit la page de journal affichée.", editable: [{ key: "KeyP", modifiers: ["Shift"] }], restricted: true,

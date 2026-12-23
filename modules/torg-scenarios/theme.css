@@ -224,3 +224,20 @@ li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #
 .te-prompteur .tp-racine button.actif { background: #ffd76a; color: #1a1a2a; }
 .te-prompteur .tp-racine button:disabled { opacity: .45; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .te-prompteur .tp-ruban, .te-prompteur .tp-para { transition: none; } }
+
+/* Prompteur : fond transparent (la carte se voit derrière) ou clair (lettres noires sur blanc, mots-clés surlignés en jaune) */
+.te-prompteur.tp-fond-transparent { background: transparent !important; box-shadow: none; backdrop-filter: none !important; }
+.te-prompteur.tp-fond-transparent .window-content { background: transparent !important; backdrop-filter: none !important; }
+.te-prompteur.tp-fond-transparent .tp-tete, .te-prompteur.tp-fond-transparent .tp-barre, .te-prompteur.tp-fond-transparent .tp-temps { background: #161a28b0; }
+.te-prompteur.tp-fond-transparent .tp-para { text-shadow: 0 0 4px #000, 0 0 8px #000, 2px 2px 2px #000; }
+.te-prompteur.tp-fond-transparent .tp-para.passe { opacity: 0; }
+.te-prompteur.tp-fond-transparent .tp-para:not(.actif):not(.passe) { opacity: .45; }
+.te-prompteur.tp-fond-clair .window-content { background: #fbf8f0 !important; }
+.te-prompteur.tp-fond-clair .tp-racine, .te-prompteur.tp-fond-clair .tp-para { color: #111; }
+.te-prompteur.tp-fond-clair .tp-para strong, .te-prompteur.tp-fond-clair .tp-mot, .te-prompteur.tp-fond-clair .tp-titre { color: #111; background: #ffd23f; box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: 0 .1em; }
+.te-prompteur.tp-fond-clair .tp-titre { background: none; color: #8a5a00; }
+.te-prompteur.tp-fond-clair .tp-mot + .tp-mot::before { content: ""; }
+.te-prompteur.tp-fond-clair .tp-mot { margin-right: .5em; }
+.te-prompteur.tp-fond-clair .tp-fin b { color: #1d7a2c; }
+.te-prompteur.tp-fond-clair .tp-secret::before { color: #b04a00; }
+.te-prompteur.tp-fond-clair .tp-para.passe { opacity: .2; }
