@@ -222,7 +222,7 @@ async function remplacerScene(scene, sc) {
     const ancien = { img: niv?.background?.src ?? scene.background?.src ?? null, w: scene.width, h: scene.height,
       padding: scene.padding, grid: scene.grid.toObject?.() ?? { ...scene._source.grid }, name: scene.name, navName: scene.navName };
     const rx = sc.w / (scene.width || sc.w), ry = sc.h / (scene.height || sc.h);
-    const d = scene.dimensions, ox = d?.sceneX ?? 0, oy = d?.sceneY ?? 0;
+    const d = scene.dimensions, ox = d?.sceneX ?? 0, oy = d?.sceneY ?? 0, gAvant = scene.grid.size;
     await scene.update({
       name: sc.nom, navName: sc.court ?? sc.nom, width: sc.w, height: sc.h, padding: tac ? 0.1 : 0,
       grid: tac ? { type: CONST.GRID_TYPES.SQUARE, size: sc.grille ?? 50, distance: sc.distance ?? 1, units: "m" }
@@ -233,7 +233,14 @@ async function remplacerScene(scene, sc) {
     // Jetons et épingles : même place relative sur la nouvelle image
     const d2 = scene.dimensions, nx = d2?.sceneX ?? 0, ny = d2?.sceneY ?? 0;
     const bouge = (o) => ({ _id: o.id, x: Math.round(nx + (o.x - ox) * rx), y: Math.round(ny + (o.y - oy) * ry) });
-    if (scene.tokens.size) await scene.updateEmbeddedDocuments("Token", scene.tokens.map(bouge), { animate: false, teOrient: true });
+    // Jetons : x/y sont le coin haut-gauche ; on garde le CENTRE du jeton au même endroit de l'image, même si la case change de taille
+    const gApres = scene.grid.size;
+    const bougeJeton = (t) => {
+      const w = t.width ?? 1, h = t.height ?? 1;
+      const cx = nx + (t.x + w * gAvant / 2 - ox) * rx, cy = ny + (t.y + h * gAvant / 2 - oy) * ry;
+      return { _id: t.id, x: Math.round(cx - w * gApres / 2), y: Math.round(cy - h * gApres / 2) };
+    };
+    if (scene.tokens.size) await scene.updateEmbeddedDocuments("Token", scene.tokens.map(bougeJeton), { animate: false, teOrient: true });
     if (scene.notes.size) await scene.updateEmbeddedDocuments("Note", scene.notes.map(bouge));
     try { const t = await scene.createThumbnail({ img: src }); if (t?.thumb) await scene.update({ thumb: t.thumb }); } catch (e) {}
     ui.notifications.info(`Scène « ${sc.nom} » : nouvelle carte posée (ancienne gardée en réserve). Jetons et épingles ont suivi ; vérifie leur place.`, { permanent: true });
