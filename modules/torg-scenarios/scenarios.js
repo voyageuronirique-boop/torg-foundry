@@ -429,6 +429,48 @@ async function lireDonnee(fichier) {
   return meilleur?.texte;
 }
 
+// Corrections des fiches de menaces décrites dans le fichier du scénario (« fiches ») : chaque fiche est corrigée une
+// seule fois par version (étiquette sur l'acteur). Un objet trouvé reçoit ses changements ; un objet absent est pris
+// dans un compendium d'objets (« chercher » = nom, expression régulière), sinon créé d'après « creer ».
+async function depuisCompendium(motif, type) {
+  const re = new RegExp(motif, "i");
+  for (const pack of game.packs.filter(p => p.documentName === "Item")) {
+    try {
+      const e = (await pack.getIndex()).find(x => re.test(x.name) && (!type || !x.type || x.type === type));
+      if (!e) continue;
+      const doc = await pack.getDocument(e._id);
+      if (!doc || (type && doc.type !== type)) continue;
+      const o = game.items?.fromCompendium ? game.items.fromCompendium(doc) : doc.toObject();
+      delete o._id; return o;
+    } catch (err) { console.warn(`${MOD} | compendium ${pack.collection} illisible`, err); }
+  }
+  return null;
+}
+async function corrigerFiches(s, fiches) {
+  if (!game.user.isGM || !fiches?.acteurs) return;
+  const v = Number(fiches.version) || 1, faites = [];
+  for (const f of fiches.acteurs) {
+    const actor = game.actors.get(f.id) ?? game.actors.getName(f.nom);
+    if (!actor) { console.warn(`${MOD} | fiche ${f.nom} absente : correction remise au prochain chargement`); continue; }
+    if ((actor.getFlag(MOD, "fiches") ?? 0) >= v) continue;
+    try {
+      for (const o of f.objets ?? []) {
+        const re = o.chercher ? new RegExp(o.chercher, "i") : null;
+        const it = actor.items.find(i => i.name === o.nom) ?? (re ? actor.items.find(i => re.test(i.name)) : null);
+        if (it) { if (o.maj) await it.update(o.maj); continue; }
+        let data = o.chercher ? await depuisCompendium(o.chercher, o.creer?.type) : null;
+        if (data) data.name = o.nom; else if (o.creer) data = foundry.utils.deepClone(o.creer);
+        if (!data) continue;
+        if (o.maj) for (const [k, val] of Object.entries(o.maj)) foundry.utils.setProperty(data, k, val);
+        await actor.createEmbeddedDocuments("Item", [data]);
+      }
+      await actor.setFlag(MOD, "fiches", v);
+      faites.push(actor.name);
+    } catch (e) { console.error(`${MOD} | correction de ${f.nom}`, e); ui.notifications.error(`Correction de la fiche « ${f.nom} » impossible (voir la console F12).`); }
+  }
+  if (faites.length) ui.notifications.info(`Fiches corrigées : ${faites.join(", ")}.`);
+}
+
 async function installer(s) {
   const html = await lireFichier(s);
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
@@ -437,6 +479,7 @@ async function installer(s) {
   if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1, json.arboRetirer);
   if (json?.importer) await importerActeurs(json.importer);
   if (json?.portraits) await appliquerPortraits(json.portraits);
+  if (json?.fiches) await corrigerFiches(s, json.fiches);
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
   const version = Math.max(s.version, Number(json?.version) || 0);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
