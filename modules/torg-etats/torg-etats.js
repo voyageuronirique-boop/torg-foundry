@@ -1231,7 +1231,7 @@ Hooks.on("updateUser", (u, chg) => {
    Visite pas à pas (Tour natif de Foundry : surlignage + bulle, Suivant / Précédent, croix pour fermer),
    lancée seule à la 1re connexion d'un joueur (flag sur l'utilisateur), rouvrable : bouton « 🎓 Tuto »,
    commande /tuto, macro « Tuto (première heure) ». Une étape dont l'élément n'est pas à l'écran est sautée.
-   « 🆘 Où est… ? » (ou Maj+H, ou /sos) : un clic surligne l'élément quelques secondes, ouvre la fiche ou centre le jeton.
+   « 🆘 Où est… ? » (ou Maj+O, ou /sos) : un clic surligne l'élément quelques secondes, ouvre la fiche ou centre le jeton.
    Le tuto explique le jeu et l'interface, jamais le scénario. Le MJ coupe pour tous (Fonctions Torg-MJ),
    chaque joueur pour lui (réglage « Tuto et bouton 🆘 pour moi »). Étapes : tuto-etapes.js. */
 const RE_DOSSIER_PJ = /player.?character|personnages?.?(des )?joueurs|arch[ée]typ|pr[ée].?tir|mod[eè]le/i;
@@ -1268,6 +1268,15 @@ function marquerPastille() {
   p.setAttribute("data-te-moi", "1");
   return "#scene-navigation [data-te-moi]";
 }
+// Le dernier bouton « Possibility » visible dans le chat (sous mon dernier jet)
+function marquerDernierePoss() {
+  document.querySelectorAll("[data-te-poss]").forEach(e => e.removeAttribute("data-te-poss"));
+  const b = [...document.querySelectorAll('#chat [data-action="rollPossibility"], .chat-log [data-action="rollPossibility"]')]
+    .filter(x => x.getClientRects().length && !x.classList.contains("hidden")).at(-1);
+  if (!b) return null;
+  b.setAttribute("data-te-poss", "1");
+  return "[data-te-poss]";
+}
 function ctxTuto() {
   const sc = canvas?.ready ? canvas.scene : null;
   let aJeton = false;
@@ -1276,7 +1285,7 @@ function ctxTuto() {
   return {
     aPerso: !!game.user.character, aScene: !!sc, aJeton,
     fiche: s ? `#${CSS.escape(s.id)}` : null,
-    pastille: marquerPastille(), dossierPJ: dossierPersonnages()
+    pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss()
   };
 }
 // L'élément est-il vraiment à l'écran ? (présent et affiché)
@@ -1370,12 +1379,15 @@ function classeTuto() {
   };
 }
 
-async function lancerTuto({ chapitre = null, depuis = null, auto = false } = {}) {
+async function lancerTuto({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
   try {
     const Cls = classeTuto();
     if (!Cls) return ui.notifications.warn("Tuto indisponible dans cette version de Foundry (visites guidées absentes).");
     try { if (TUTO_EN_COURS) { TUTO_EN_COURS._teFini = true; TUTO_EN_COURS.exit(); } } catch (e) {}
-    const etapes = construireParcours({ chapitre, depuis, sansPerso: !game.user.isGM && !game.user.character });
+    const sansPerso = !game.user.isGM && !game.user.character;
+    const etapes = construireParcours({ chapitre, depuis, essentiel, sansPerso });
+    // parcours « sans personnage » : quand le MJ ou le joueur attribue un personnage, le tuto reprend tout seul à la fiche
+    try { if (sansPerso && !chapitre && !depuis) localStorage.setItem(`${MOD}.tutoApresChoix`, "1"); } catch (e) {}
     const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${e.texte}</p>` }));
     const t = new Cls({ namespace: MOD, id: "premiere-heure", title: "Tuto de la première heure", steps, canBeResumed: false, display: true },
       { id: "premiere-heure", namespace: MOD });
@@ -1456,12 +1468,13 @@ async function montrerOuEst(id) {
       await ouvrirMaFicheEtAttendre();
       return surligner(resoudreCible([(c) => c.fiche && `${c.fiche} [data-action="openHand"]`], ctxTuto(), aLEcran), "Clique ici : ta main");
     case "chat": await ouvrirOnglet("chat"); break;
+    case "combat": await ouvrirOnglet("combat"); break;
     case "mj": return parlerAuMJ();
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
-  if (sel) surligner(sel, ent.aide ?? "C'est ici !");
+  if (sel) surligner(sel, "C'est ici !");
   else if (!["jeton", "livre", "fiche"].includes(ent.faire)) ui.notifications.info(`« ${ent.label} » n'est pas à l'écran pour l'instant.`);
-  if (ent.aide && sel) ui.notifications.info(ent.aide);
+  if (ent.aide) ui.notifications.info(ent.aide);
 }
 
 /* --- Fenêtre « 🆘 Où est… ? » --- */
@@ -1501,7 +1514,8 @@ class MenuTuto extends foundry.applications.api.ApplicationV2 {
       <button type="button" data-mj="reproposer"><i class="fa-solid fa-rotate"></i> Le reproposer à tous les joueurs</button>` : "";
     return `<div class="te-menu-tuto">
       <p class="te-note">Où est chaque chose à l'écran, pas à pas. Rien sur l'histoire.</p>
-      <button type="button" data-tuto="tout" class="te-tuto-principal"><i class="fa-solid fa-play"></i> Tout le tuto (10 min)</button>
+      <button type="button" data-tuto="essentiel" class="te-tuto-principal"><i class="fa-solid fa-play"></i> L'essentiel (5 min)</button>
+      <button type="button" data-tuto="tout"><i class="fa-solid fa-list-check"></i> Tout le tuto (15 min)</button>
       ${etRep ? `<button type="button" data-tuto="reprendre"><i class="fa-solid fa-forward"></i> Reprendre : ${etRep.titre}</button>` : ""}
       <p class="te-note">Ou un seul chapitre :</p>
       ${CHAPITRES.map(c => `<button type="button" data-chap="${c.id}"><i class="fa-solid ${c.icone}"></i> ${c.titre}</button>`).join("")}
@@ -1512,6 +1526,7 @@ class MenuTuto extends foundry.applications.api.ApplicationV2 {
     content.innerHTML = result;
     let reprise = null; try { reprise = localStorage.getItem(CLE_REPRISE); } catch (e) {}
     const go = async (opts) => { await this.close(); lancerTuto(opts); };
+    content.querySelector('[data-tuto="essentiel"]')?.addEventListener("click", () => go({ essentiel: true }));
     content.querySelector('[data-tuto="tout"]')?.addEventListener("click", () => go({}));
     content.querySelector('[data-tuto="reprendre"]')?.addEventListener("click", () => go({ depuis: reprise }));
     content.querySelectorAll("[data-chap]").forEach(b => b.addEventListener("click", () => go({ chapitre: b.dataset.chap })));
@@ -1554,7 +1569,7 @@ function boutonsTuto(barre) {
   if (!game.user.isGM) {
     const s = document.createElement("button");
     s.type = "button"; s.className = "te-tuto-pastille te-sos-btn";
-    s.dataset.tooltip = "Je ne sais pas où c'est : je te le montre (Maj+H)";
+    s.dataset.tooltip = "Je ne sais pas où c'est : je te le montre (Maj+O)";
     s.innerHTML = "🆘 Où est… ?"; s.addEventListener("click", ouvrirOuEst);
     z.append(s);
   }
@@ -1612,7 +1627,7 @@ Hooks.once("init", () => {
   });
   game.keybindings.register(MOD, "ouEst", {
     name: "🆘 Je ne sais pas où c'est", hint: "Ouvre la liste « Où est… ? » : un clic montre l'élément à l'écran.",
-    editable: [{ key: "KeyH", modifiers: ["Shift"] }],
+    editable: [{ key: "KeyO", modifiers: ["Shift"] }],   // Maj+H ouvre déjà la gestion des cartes du système
     onDown: () => { if (!tutoActif()) return false; ouvrirOuEst(); return true; }
   });
   game.settings.register(MOD, "visiteGuidee", {
@@ -1632,13 +1647,20 @@ Hooks.once("ready", () => {
   boutonVisite();
   setTimeout(essayerTutoAuto, 4500);
 });
+Hooks.on("updateUser", (u, chg) => {
+  if (!u.isSelf || !("character" in chg) || !chg.character || !tutoVisible()) return;
+  let attend = false; try { attend = localStorage.getItem(`${MOD}.tutoApresChoix`) === "1"; } catch (e) {}
+  if (!attend) return;
+  try { localStorage.removeItem(`${MOD}.tutoApresChoix`); } catch (e) {}
+  setTimeout(() => lancerTuto({ depuis: "ma-fiche", essentiel: true }), 1500);
+});
 // Lancement automatique : 1re connexion d'un joueur, jamais pendant un combat (il attendra la fin du combat)
 let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
   _teTutoAutoFait = true;
-  lancerTuto({ auto: true });
+  lancerTuto({ auto: true, essentiel: true });
 }
 Hooks.on("deleteCombat", () => setTimeout(essayerTutoAuto, 1500));
 Hooks.on("updateCombat", (c, chg) => { if ("started" in chg || "round" in chg) setTimeout(essayerTutoAuto, 1500); });
