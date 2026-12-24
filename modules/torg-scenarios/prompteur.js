@@ -98,9 +98,13 @@ export function encarts(racine, pageEntiere = false, options = {}) {
         if (c.matches(CONSIGNE)) { if (mj) poser(consigne(c)); continue; }
         if (c.matches(ILLUS) || c.tagName === "IMG") { poser(illustration(c)); continue; }
         // Bloc de rangement (div, section…) qui contient d'autres blocs : on regarde dedans
-        if (!/^(P|UL|OL|LI|TABLE|DL|PRE|DETAILS)$/.test(c.tagName) && c.querySelector(`blockquote,h1,h2,h3,h4,${ITEMS},p,ul,ol,table`)) { parcourir(c); continue; }
-        // Texte hors citation (notes du MJ, stats, 🎲, dilemmes…) : pour toi, pas à lire
-        if (mj) { const x = consigne(c, true); if (x) poser({ ...x, note: true }); }
+        if (c.querySelector("blockquote") || (!/^(P|UL|OL|LI|TABLE|DL|PRE|DETAILS)$/.test(c.tagName) && c.querySelector(`h1,h2,h3,h4,${ITEMS},p,ul,ol,table`))) { parcourir(c); continue; }
+        // Texte hors citation (notes du MJ, stats, 🎲, dilemmes…) : pour toi, pas à lire.
+        // Ses images en sortent, juste après, avec leur bouton « Montrer » (même quand C cache les notes).
+        const k = c.cloneNode(true), illus = [...k.querySelectorAll(`${ILLUS}, img`)].filter(x => !x.parentElement?.closest(ILLUS));
+        for (const x of illus) x.remove();
+        if (mj) { const x = consigne(k, true); if (x) poser({ ...x, note: true }); }
+        for (const x of illus) poser(illustration(x));
       }
     };
     parcourir(racine);
