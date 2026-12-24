@@ -332,6 +332,8 @@ li.card .te-poser:hover i { color: #000; }
 .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image,
 .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .xp { display: flex !important; }
 .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image { max-height: 110px; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image img.profile-img { max-height: 100px !important; height: auto !important; }
+.sheet.actor.torgeternity.stormknight.compact .tab.stats .tabbody .sheet-header .axiomsbox { flex-wrap: wrap !important; }
 .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .sheet-header { order: 1; }
 .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image { order: 2; }
 .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .defense { order: 3; }
