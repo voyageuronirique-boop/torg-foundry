@@ -79,6 +79,14 @@ function decorerJournal(fenetre) {
     const p = pageParId(li.dataset.pageId); if (!p) continue;
     li.classList.toggle("te-finie", estFinie(p));
   }
+  // Boutons de page qui n'ont qu'une icône : on écrit en clair ce qu'ils font (une seule fois)
+  for (const [act, txt] of [["previousPage", "Page précédente"], ["nextPage", "Page suivante"]]) {
+    for (const nb of fenetre.querySelectorAll(`[data-action="${act}"]`)) {
+      if (nb.querySelector(".te-nav-libelle") || nb.textContent.trim()) continue;
+      const s = document.createElement("span"); s.className = "te-nav-libelle"; s.textContent = txt;
+      if (act === "previousPage") nb.append(s); else nb.prepend(s);
+    }
+  }
   // Pied de page : bouton entre « précédente » et « suivante »
   const pied = fenetre.querySelector("footer.action-buttons"); if (!pied || !pied.querySelector('[data-action="nextPage"]')) return;
   let b = pied.querySelector(".te-coche-page");

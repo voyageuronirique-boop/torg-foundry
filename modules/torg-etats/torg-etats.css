@@ -519,3 +519,7 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 .te-tir-dangereux-carte ul { margin: 0; padding-left: 16px; }
 .te-tir-dangereux-carte li { margin: 3px 0; }
 .te-tir-dangereux-carte button { margin-top: 3px; line-height: 1.6; }
+
+/* ===== 43. Plein écran des fenêtres ===== */
+.application.te-plein-ecran-on, .app.te-plein-ecran-on { border-radius: 0 !important; max-width: none !important; max-height: none !important; }
+.application .window-header .te-plein-ecran:hover { color: #ffd76a; text-shadow: 0 0 6px #ffd76a; }

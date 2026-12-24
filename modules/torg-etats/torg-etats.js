@@ -3685,7 +3685,7 @@ const JC = {
   estOuvert: () => !!JC.app?.rendered,
   construire() { if (!JC.app) JC.app = new JournalCombatApp(); return JC.app; },
   memoriser: foundry.utils.debounce(() => {
-    const p = JC.app?.position; if (!JC.estOuvert() || !p || JC.app.window?.windowId) return;   // détachée : on garde la place dans Foundry
+    const p = JC.app?.position; if (!JC.estOuvert() || !p || JC.app.window?.windowId || JC.app.element?.classList.contains("te-plein-ecran-on")) return;   // détachée : on garde la place dans Foundry
     game.settings.set(MOD, "journalPos", { left: p.left, top: p.top, width: p.width, height: p.height });
   }, 400),
   videApres: 0,
@@ -3936,7 +3936,8 @@ const FONCTIONS_TORG = [
     ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"],
     ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"],
     ["configScene", "Bouton ⚙ « Régler la scène » dans les outils Jetons + raccourci Maj+C"],
-    ["grilleAuto", "Nouvelle scène : grille carrée en mètres réglée d'office"]]]
+    ["grilleAuto", "Nouvelle scène : grille carrée en mètres réglée d'office"],
+    ["pleinEcran", "Bouton « Plein écran » dans l'en-tête des fenêtres (MJ) : toute la fenêtre du navigateur, par-dessus la barre de macros"]]]
 ];
 class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -9297,3 +9298,72 @@ Hooks.once("init", () => {
       onDown: () => { if (!game.user.isGM || canvas?.activeLayer !== canvas?.walls) return false; reglerMursSelectionnes(); return true; } });
   } catch (e) { console.warn("Torg-MJ | raccourci murs", e); }
 });
+
+/* ===== 43. Plein écran pour les fenêtres (MJ) =====
+   Foundry 14 n'a pas de bouton « agrandir » : celui des modules d'ajout laisse la place à la barre de macros.
+   Ici, un bouton ⤢ dans l'en-tête de chaque fenêtre : la fenêtre prend tout l'onglet du navigateur
+   (par-dessus la barre de macros et la barre latérale) ; second clic = elle revient à sa place et à sa taille.
+   Case « pleinEcran » dans Fonctions Torg-MJ. API publique : setPosition, bringToFront, hooks de rendu. */
+const PE = {
+  avant: new Map(),                       // app → position d'avant le plein écran
+  el: (app) => app.element instanceof HTMLElement ? app.element : app.element?.[0],   // V1 : élément jQuery
+  vue: (app) => PE.el(app)?.ownerDocument?.defaultView ?? window,   // fenêtre détachée (Foundry 14) : son propre écran
+  etat(app) { return PE.avant.has(app); },
+  majBouton(app) {
+    const b = PE.el(app)?.querySelector?.(".te-plein-ecran, .te-plein-ecran-v1"); if (!b) return;
+    const on = PE.etat(app), i = b.matches(".te-plein-ecran") ? b : (b.querySelector("i") ?? b);
+    i.classList.toggle("fa-expand", !on); i.classList.toggle("fa-compress", on);
+    b.dataset.tooltip = on ? "Revenir à la taille d'avant" : "Plein écran (par-dessus la barre de macros)";
+    b.setAttribute("aria-label", b.dataset.tooltip);
+  },
+  remplir(app) {
+    const v = PE.vue(app);
+    app.setPosition({ left: 0, top: 0, width: v.innerWidth, height: v.innerHeight });
+  },
+  async basculer(app) {
+    try {
+      if (app.minimized) await app.maximize();      // fenêtre réduite : on la déplie d'abord
+      if (PE.etat(app)) {
+        const p = PE.avant.get(app); PE.avant.delete(app);
+        PE.el(app)?.classList.remove("te-plein-ecran-on");
+        app.setPosition(p);
+      } else {
+        const p = app.position ?? {};
+        PE.avant.set(app, { left: p.left, top: p.top, width: p.width, height: p.height });
+        PE.el(app)?.classList.add("te-plein-ecran-on");
+        PE.remplir(app);
+        app.bringToFront?.();
+      }
+      PE.majBouton(app);
+    } catch (e) { console.warn("Torg-MJ | plein écran", e); ui.notifications.warn("Plein écran impossible pour cette fenêtre (voir la console F12)."); }
+  },
+  creerBouton(app, classes) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = `${classes} te-plein-ecran fa-solid fa-expand`;
+    for (const ev of ["pointerdown", "mousedown", "dblclick"]) b.addEventListener(ev, (e) => e.stopPropagation());   // ni glisser, ni réduire
+    b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); PE.basculer(app); });
+    return b;
+  }
+};
+const peActif = () => game.user?.isGM && actif("pleinEcran");
+/* Fenêtres ApplicationV2 (journaux, fiches, prompteur…) : le cadre n'est créé qu'une fois, on y ajoute le bouton une fois */
+Hooks.on("renderApplicationV2", (app) => {
+  if (!peActif() || !app.hasFrame || !app.options?.window?.resizable) return;   // fenêtres redimensionnables seulement (pas les petites boîtes de dialogue)
+  const tete = app.window?.header; if (!tete || tete.querySelector(".te-plein-ecran")) return;
+  const b = PE.creerBouton(app, "header-control icon");
+  const fermer = app.window?.close;
+  if (fermer?.parentElement === tete) fermer.before(b); else tete.append(b);
+  PE.majBouton(app);
+});
+/* Anciennes fenêtres (ApplicationV1, ex. certains modules) : bouton d'en-tête classique */
+Hooks.on("getApplicationHeaderButtons", (app, boutons) => {
+  if (!peActif() || app.options?.resizable === false || boutons.some(x => x.class === "te-plein-ecran-v1")) return;
+  boutons.unshift({ label: "", class: "te-plein-ecran-v1", icon: "fa-solid fa-expand", onclick: () => PE.basculer(app) });
+});
+const peFerme = (app) => PE.avant.delete(app);
+Hooks.on("closeApplicationV2", peFerme);
+Hooks.on("closeApplication", peFerme);
+/* Le navigateur change de taille : les fenêtres en plein écran suivent */
+window.addEventListener("resize", foundry.utils.debounce(() => {
+  for (const app of PE.avant.keys()) { if (app.rendered) PE.remplir(app); else PE.avant.delete(app); }
+}, 150));
