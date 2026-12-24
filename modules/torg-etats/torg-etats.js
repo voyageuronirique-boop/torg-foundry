@@ -76,6 +76,7 @@ function sansFlou(o) {
 }
 
 import { EXPLICATIONS } from "./explications.js";
+import { niveauEtat, blessureInfligee, modeAnimation } from "./ecran-etat.js";
 import "./aide-joueurs.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
@@ -4242,14 +4243,14 @@ const CHOIX_NETTOYAGE = {
   corps: { titre: "Retirer les corps (menaces mortes ou vaincues)", tuiles: null, corps: true },
   tout: { titre: "Tout effacer (sang, traces et corps)", tuiles: () => true, corps: true }
 };
-async function nettoyer(quoi, partout) {
+async function nettoyer(quoi, partout, { confirmer = true } = {}) {
   const C = CHOIX_NETTOYAGE[quoi] ?? CHOIX_NETTOYAGE.tout;
   const scenes = partout ? [...game.scenes] : (canvas?.scene ? [canvas.scene] : []);
   const tuilesDe = (sc) => C.tuiles ? sc.tiles.filter(t => t.getFlag(MOD, "trace") && C.tuiles(t)) : [];
   let nT = 0, nC = 0;
   for (const sc of scenes) { nT += tuilesDe(sc).length; if (C.corps) nC += corpsDe(sc).length; }
   if (!nT && !nC) return ui.notifications.info("Rien à nettoyer" + (partout ? " sur aucune scène." : " sur cette scène."));
-  const ok = await foundry.applications.api.DialogV2.confirm({
+  const ok = !confirmer || await foundry.applications.api.DialogV2.confirm({
     window: { title: C.titre + " ?", icon: "fa-solid fa-broom" },
     content: `<p>${partout ? "<b>Toutes les scènes</b>" : `Scène <b>${foundry.utils.escapeHTML(canvas.scene.name)}</b>`} :</p><ul>
       ${C.tuiles ? `<li>${nT} trace(s) au sol</li>` : ""}${C.corps ? `<li>${nC} corps, retirés aussi du combat</li>` : ""}</ul>
@@ -4428,6 +4429,8 @@ const FONCTIONS_TORG = [
     ["remonteeErreurs", "Messages d'erreur des joueurs copiés au MJ (chuchotement, une fois par message)"],
     ["verifEcran", "Vérifier la taille de la fenêtre des joueurs à la connexion (conseils + MJ prévenu)"],
     ["tuto", "Tuto de la première heure des joueurs (🎓 Tuto) et bouton « 🆘 Où est… ? »"],
+    ["sceneEssai", "Bouton « Remettre la scène d'essai » dans les outils Jetons (MJ) + macro"],
+    ["ecranEtat", "Écran qui réagit à l'état du héros (bord rouge chez le joueur blessé, bref flash quand un PJ prend une Blessure)"],
     ["pleinEcran", "Bouton « Plein écran » dans l'en-tête des fenêtres (MJ) : toute la fenêtre du navigateur, par-dessus la barre de macros"]]]
 ];
 class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
@@ -10134,3 +10137,228 @@ Hooks.on("chatMessage", (_log, message) => {
   const m = String(message ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim().toLowerCase();
   if (m === "/pc" || m === "/perf" || m === "/ordi") { ouvrirPerf(); return false; }
 });
+
+/* ===== 86. « Remettre la scène d'essai » (MJ) =====
+   Sur la scène affichée, chaque jeton qui n'appartient à aucun joueur : Choc 0, Blessures 0, plus aucun statut,
+   « vaincu » retiré du combat, et (au choix) rendu visible. Options : retirer les copies d'essai précédentes,
+   ajouter N copies de chaque PNJ (posées à une case, jetons indépendants), effacer traces et corps (barre de nettoyage).
+   Bouton dans les outils Jetons + macro « Remettre la scène d'essai » (créée une fois pour le MJ). Case « sceneEssai ». */
+const ESSAI_DECALAGES = [[1, 0], [0, 1], [-1, 0], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [0, 2], [-2, 0], [0, -2], [2, 1], [1, 2], [-2, 1], [2, -1]];
+function placeLibreEssai(sc, td, occupees) {
+  const s = sc.grid?.size || 100, w = (td.width || 1) * s, h = (td.height || 1) * s;
+  const W = sc.dimensions?.width ?? Infinity, H = sc.dimensions?.height ?? Infinity;
+  const chevauche = (x, y) => occupees.some(o => x < o.x + o.w && x + w > o.x && y < o.y + o.h && y + h > o.y);
+  for (const [dx, dy] of ESSAI_DECALAGES) {
+    const x = td.x + dx * w, y = td.y + dy * h;
+    if (x < 0 || y < 0 || x + w > W || y + h > H || chevauche(x, y)) continue;
+    occupees.push({ x, y, w, h }); return { x, y };
+  }
+  const x = td.x + s, y = td.y; occupees.push({ x, y, w, h }); return { x, y };   // tout est pris : à une case, tant pis
+}
+async function remettreSceneEssai() {
+  try {
+    if (!game.user.isGM) return ui.notifications.warn("Réservé au MJ.");
+    if (!actif("sceneEssai")) return ui.notifications.info("« Remettre la scène d'essai » est désactivé (Fonctions Torg-MJ).");
+    const sc = canvas?.scene; if (!sc) return ui.notifications.warn("Aucune scène affichée.");
+    const estPNJ = (td) => !!td.actor && !td.actor.hasPlayerOwner;
+    const pnj = () => sc.tokens.filter(estPNJ);
+    const liste = pnj();
+    if (!liste.length) return ui.notifications.info("Aucun jeton de PNJ sur cette scène.");
+    const copiesAvant = liste.filter(td => td.getFlag(MOD, "copieEssai")).length;
+    const caches = liste.filter(td => td.hidden).length;
+    const originaux = liste.length - copiesAvant;
+    const esc = foundry.utils.escapeHTML;
+    const choix = await foundry.applications.api.DialogV2.wait({
+      window: { title: "Remettre la scène d'essai ?", icon: "fa-solid fa-arrows-rotate" },
+      position: { width: 440 },
+      content: `<p>Scène <b>${esc(sc.name)}</b> : ${liste.length} jeton(s) de PNJ (les PJ ne sont jamais touchés).</p>
+        <ul><li>Choc et Blessures remis à 0</li><li>Tous les statuts retirés (KO, Déstabilisé, Vulnérable…)</li><li>« Vaincu » retiré du combat</li></ul>
+        <div class="form-group"><label>Ajouter des copies de chaque PNJ</label>
+          <select name="copies">${[0, 1, 2, 3, 4, 5].map(i => `<option value="${i}">${i}</option>`).join("")}</select></div>
+        <p class="te-note">Copies posées à une case de l'original, jetons indépendants (chacun ses points de vie).</p>
+        ${copiesAvant ? `<label class="checkbox"><input type="checkbox" name="retirer" checked> Retirer les ${copiesAvant} copie(s) d'essai précédente(s)</label><br>` : ""}
+        ${caches ? `<label class="checkbox"><input type="checkbox" name="visibles" checked> Rendre visibles les ${caches} jeton(s) caché(s)</label><br>` : ""}
+        <label class="checkbox"><input type="checkbox" name="nettoyer"> Effacer traces et corps (les PNJ morts sont retirés au lieu d'être relevés)</label>`,
+      buttons: [
+        { action: "ok", label: "Remettre", icon: "fa-solid fa-arrows-rotate", default: true,
+          callback: (_ev, bouton) => {
+            const f = bouton.form?.elements ?? {};
+            return { copies: Math.max(0, Math.min(5, Number(f.copies?.value) || 0)), retirer: !!f.retirer?.checked,
+              visibles: !!f.visibles?.checked, nettoyer: !!f.nettoyer?.checked };
+          } },
+        { action: "non", label: "Annuler" }
+      ],
+      rejectClose: false
+    });
+    if (!choix || typeof choix !== "object") return;
+    const bilan = [];
+    // 1. Copies d'essai précédentes
+    if (choix.retirer) {
+      const ids = sc.tokens.filter(td => td.getFlag(MOD, "copieEssai")).map(td => td.id);
+      if (ids.length) {
+        for (const c of game.combats) {
+          const cids = c.combatants.filter(cb => cb.sceneId === sc.id && ids.includes(cb.tokenId)).map(cb => cb.id);
+          if (cids.length) try { await c.deleteEmbeddedDocuments("Combatant", cids); } catch (e) { console.warn("Torg-MJ | scène d'essai : combattants", e); }
+        }
+        await sc.deleteEmbeddedDocuments("Token", ids); bilan.push(`${ids.length} copie(s) retirée(s)`);
+      }
+    }
+    // 2. Traces et corps (fonction de la barre de nettoyage, sans seconde confirmation)
+    if (choix.nettoyer) {
+      try { await nettoyer("tout", false, { confirmer: false }); } catch (e) { console.warn("Torg-MJ | scène d'essai : nettoyage", e); }
+    }
+    // 3. Remise à zéro (un acteur lié partagé par plusieurs jetons n'est remis qu'une fois)
+    const faits = new Set(); let nRemis = 0, nStatuts = 0, erreurs = 0;
+    const restants = pnj();
+    for (const td of restants) {
+      const a = td.actor; if (!a || faits.has(a.uuid)) continue; faits.add(a.uuid);
+      try {
+        const maj = {};
+        if (foundry.utils.hasProperty(a.system ?? {}, "shock.value")) maj["system.shock.value"] = 0;
+        if (foundry.utils.hasProperty(a.system ?? {}, "wounds.value")) maj["system.wounds.value"] = 0;
+        if (Object.keys(maj).length) await a.update(maj);
+        for (const id of [...(a.statuses ?? [])]) {
+          try { await a.toggleStatusEffect(id, { active: false }); nStatuts++; }
+          catch (e) {   // statut venant d'un objet ou inconnu de CONFIG.statusEffects : on retire l'effet qui le porte
+            const effets = a.effects.filter(ef => ef.statuses?.has?.(id) && !ef.isSuppressed && ef.parent === a).map(ef => ef.id);
+            if (effets.length) try { await a.deleteEmbeddedDocuments("ActiveEffect", effets); nStatuts++; } catch (e2) { erreurs++; }
+          }
+        }
+        nRemis++;
+      } catch (e) { erreurs++; console.warn("Torg-MJ | scène d'essai :", td.name, e); }
+    }
+    for (const c of game.combats) {
+      const maj = c.combatants.filter(cb => cb.sceneId === sc.id && cb.defeated && restants.some(td => td.id === cb.tokenId)).map(cb => ({ _id: cb.id, defeated: false }));
+      if (maj.length) try { await c.updateEmbeddedDocuments("Combatant", maj); } catch (e) { console.warn("Torg-MJ | scène d'essai : vaincus", e); }
+    }
+    bilan.unshift(`${nRemis} PNJ remis à neuf${nStatuts ? ` (${nStatuts} statut(s) retiré(s))` : ""}`);
+    // 4. Réafficher
+    if (choix.visibles) {
+      const ids = sc.tokens.filter(td => estPNJ(td) && td.hidden).map(td => ({ _id: td.id, hidden: false }));
+      if (ids.length) { await sc.updateEmbeddedDocuments("Token", ids); bilan.push(`${ids.length} rendu(s) visible(s)`); }
+    }
+    for (const td of sc.tokens) try { td.object?.renderFlags?.set?.({ refreshBars: true, refreshEffects: true }); } catch (e) {}
+    // 5. Copies (jamais de copie d'une copie)
+    if (choix.copies > 0) {
+      const sources = sc.tokens.filter(td => estPNJ(td) && !td.getFlag(MOD, "copieEssai"));
+      const total = sources.length * choix.copies;
+      if (total > 60 && !(await foundry.applications.api.DialogV2.confirm({ window: { title: "Beaucoup de jetons" },
+        content: `<p>Cela ajoute <b>${total}</b> jetons sur la scène. Continuer ?</p>` }))) {
+        bilan.push("copies annulées");
+      } else {
+        const s = sc.grid?.size || 100;
+        const occupees = sc.tokens.map(td => ({ x: td.x, y: td.y, w: (td.width || 1) * s, h: (td.height || 1) * s }));
+        const datas = [];
+        for (const td of sources) for (let k = 0; k < choix.copies; k++) {
+          const d = td.toObject(); delete d._id;
+          const p = placeLibreEssai(sc, td, occupees);
+          d.x = p.x; d.y = p.y; d.hidden = false;
+          d.actorLink = false;                  // jeton indépendant : ses Blessures ne touchent ni l'original ni l'acteur
+          d.name = `${td.name} ${k + 2}`;
+          foundry.utils.setProperty(d, `flags.${MOD}.copieEssai`, true);
+          datas.push(d);
+        }
+        if (datas.length) { await sc.createEmbeddedDocuments("Token", datas); bilan.push(`${datas.length} copie(s) ajoutée(s)`); }
+      }
+    }
+    ui.notifications.info(`Scène d'essai remise : ${bilan.join(", ")}.`);
+    if (erreurs) ui.notifications.warn(`${erreurs} jeton(s) n'ont pas pu être remis entièrement (détail dans la console F12).`);
+  } catch (e) {
+    console.error("Torg-MJ | remettre la scène d'essai", e);
+    ui.notifications.error("Impossible de remettre la scène d'essai (voir la console F12).");
+  }
+}
+globalThis.TorgSceneEssai = { remettre: remettreSceneEssai };
+Hooks.on("getSceneControlButtons", (controls) => {
+  try {
+    if (!game.user.isGM || !actif("sceneEssai")) return;
+    const tok = controls.tokens ?? controls.token; if (!tok?.tools) return;
+    tok.tools.teSceneEssai = { name: "teSceneEssai", order: 101, button: true,
+      title: "Remettre la scène d'essai (PNJ soignés, statuts retirés, copies…)", icon: "fa-solid fa-arrows-rotate",
+      onChange: () => remettreSceneEssai() };
+  } catch (e) { console.warn("Torg-MJ | bouton scène d'essai", e); }
+});
+Hooks.once("ready", () => setTimeout(async () => {
+  try {
+    if (!estMJActif() || !actif("sceneEssai")) return;
+    const cmd = "TorgSceneEssai?.remettre?.()";
+    if (game.macros.some(m => m.command === cmd)) return;
+    await Macro.create({ name: "Remettre la scène d'essai", type: "script", command: cmd, img: "icons/svg/regen.svg" });
+  } catch (e) { console.warn("Torg-MJ | macro scène d'essai", e); }
+}, 3500));
+
+/* ===== 87. Écran qui réagit à l'état du héros =====
+   Chez le SEUL joueur qui possède le personnage : bord rouge qui pulse doucement quand son PJ est mal en point
+   (2 Blessures sur 3, ou Choc à 2 du maximum), plus fort à KO ; s'éteint quand ça redescend.
+   Sur tous les écrans : bref flash rouge (0,4 s) quand un coup inflige une Blessure à un PJ.
+   Profil d'ordinateur : faible = bord fixe, pas de flash ; moyen = pulsation lente.
+   CSS pur, calque fixe qui ne capte pas la souris : aucun effet sur la carte. Seuils : ecran-etat.js.
+   Case « ecranEtat » (Fonctions Torg-MJ) + réglage du joueur « ecranEtatPerso ». */
+const EE = {
+  vus: new Map(),       // uuid de l'acteur → Blessures connues (pour repérer un nouveau coup)
+  estPJ: (a) => !!a && a.type !== "vehicle" && (a.type === "stormknight" || a.hasPlayerOwner),
+  on() { try { return actif("ecranEtat") && game.settings.get(MOD, "ecranEtatPerso") !== false; } catch (e) { return false; } },
+  calque() {
+    let c = document.getElementById("te-ecran-etat");
+    if (!c) { c = document.createElement("div"); c.id = "te-ecran-etat"; c.setAttribute("aria-hidden", "true"); document.body.appendChild(c); }
+    return c;
+  },
+  mesPJ() {
+    if (game.user.isGM) return [];
+    const l = game.actors.filter(a => a.type === "stormknight" && a.isOwner);
+    for (const td of canvas?.scene?.tokens ?? []) if (!td.actorLink && td.actor?.type === "stormknight" && td.actor.isOwner) l.push(td.actor);
+    return l;
+  },
+  maj() {
+    try {
+      const niv = EE.on() ? Math.max(0, ...EE.mesPJ().map(a => niveauEtat(a.system, a.statuses))) : 0;
+      if (!niv && !document.getElementById("te-ecran-etat")) return;
+      const c = EE.calque();
+      c.classList.toggle("te-ee-1", niv === 1); c.classList.toggle("te-ee-2", niv === 2);
+      const mode = modeAnimation(perfNiv());
+      c.classList.toggle("te-ee-fixe", mode === "fixe"); c.classList.toggle("te-ee-lent", mode === "lent");
+    } catch (e) { console.warn("Torg-MJ | écran état", e); }
+  },
+  flash() {
+    try {
+      if (!EE.on() || perfNiv() <= 0) return;
+      let f = document.getElementById("te-ecran-flash");
+      if (!f) { f = document.createElement("div"); f.id = "te-ecran-flash"; f.setAttribute("aria-hidden", "true"); document.body.appendChild(f); }
+      f.classList.remove("te-flash"); void f.offsetWidth; f.classList.add("te-flash");
+      clearTimeout(EE._t); EE._t = setTimeout(() => f.classList.remove("te-flash"), 450);
+    } catch (e) {}
+  },
+  memoriser(a) { if (EE.estPJ(a) && !EE.vus.has(a.uuid)) EE.vus.set(a.uuid, Number(a.system?.wounds?.value) || 0); },
+  suivre(a) {
+    if (!EE.estPJ(a)) return;
+    const w = Number(a.system?.wounds?.value) || 0, avant = EE.vus.get(a.uuid);
+    EE.vus.set(a.uuid, w);
+    if (blessureInfligee(avant, w)) EE.flash();
+  },
+  remplir() {
+    for (const a of game.actors) EE.memoriser(a);
+    for (const td of canvas?.scene?.tokens ?? []) if (!td.actorLink && td.actor) EE.memoriser(td.actor);
+  }
+};
+Hooks.once("init", () => game.settings.register(MOD, "ecranEtatPerso", {
+  name: "Bord rouge quand mon héros est mal en point",
+  hint: "Le bord de ton écran pulse en rouge quand ton personnage a 2 Blessures (ou presque tout son Choc), plus fort s'il est KO, et un bref flash quand un héros prend une Blessure. Décoche si ça te gêne.",
+  scope: "client", config: true, type: Boolean, default: true, onChange: () => EE.maj()
+}));
+Hooks.once("ready", () => { EE.remplir(); EE.maj(); });
+Hooks.on("canvasReady", () => { EE.remplir(); EE.maj(); });
+Hooks.on("updateActor", (a, ch) => {
+  if (!foundry.utils.hasProperty(ch, "system")) return;
+  EE.suivre(a);
+  if (!game.user.isGM && a.isOwner) EE.maj();
+});
+Hooks.on("updateToken", (td, ch) => {   // jetons non liés : les changements passent par le delta du jeton
+  if (td.actorLink || !td.actor || !("delta" in ch || "actorData" in ch)) return;
+  EE.suivre(td.actor);
+  if (!game.user.isGM && td.actor.isOwner) EE.maj();
+});
+const eeEffet = (ef) => { const a = ef?.parent; if (a?.documentName === "Actor" && !game.user.isGM && a.isOwner) EE.maj(); };
+Hooks.on("createActiveEffect", eeEffet);
+Hooks.on("deleteActiveEffect", eeEffet);
+Hooks.on("updateActiveEffect", eeEffet);
+globalThis.TorgEcranEtat = { maj: () => EE.maj(), flash: () => EE.flash(), niveau: niveauEtat };
