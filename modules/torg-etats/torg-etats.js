@@ -9982,6 +9982,7 @@ async function reglerPoste(profil) {
 }
 // Redessine tout de suite les effets maison selon le profil (pas besoin de recharger pour eux)
 function rafraichirEffetsPoste() {
+  try { globalThis.TorgEcranEtat?.maj?.(); } catch (e) {}
   if (!canvas?.ready) return;
   for (const t of canvas.tokens?.placeables ?? []) {
     try { majAura(t); } catch (e) {}
@@ -10160,7 +10161,7 @@ async function remettreSceneEssai() {
     if (!game.user.isGM) return ui.notifications.warn("Réservé au MJ.");
     if (!actif("sceneEssai")) return ui.notifications.info("« Remettre la scène d'essai » est désactivé (Fonctions Torg-MJ).");
     const sc = canvas?.scene; if (!sc) return ui.notifications.warn("Aucune scène affichée.");
-    const estPNJ = (td) => !!td.actor && !td.actor.hasPlayerOwner;
+    const estPNJ = (td) => !!td.actor && td.actor.type !== "stormknight" && !td.actor.hasPlayerOwner;   // un PJ sans joueur reste un PJ
     const pnj = () => sc.tokens.filter(estPNJ);
     const liste = pnj();
     if (!liste.length) return ui.notifications.info("Aucun jeton de PNJ sur cette scène.");
@@ -10252,7 +10253,7 @@ async function remettreSceneEssai() {
         for (const td of sources) for (let k = 0; k < choix.copies; k++) {
           const d = td.toObject(); delete d._id;
           const p = placeLibreEssai(sc, td, occupees);
-          d.x = p.x; d.y = p.y; d.hidden = false;
+          d.x = p.x; d.y = p.y; d.hidden = td.hidden;   // copie d'un PNJ caché : cachée aussi (embuscade)
           d.actorLink = false;                  // jeton indépendant : ses Blessures ne touchent ni l'original ni l'acteur
           d.name = `${td.name} ${k + 2}`;
           foundry.utils.setProperty(d, `flags.${MOD}.copieEssai`, true);
@@ -10303,11 +10304,15 @@ const EE = {
     if (!c) { c = document.createElement("div"); c.id = "te-ecran-etat"; c.setAttribute("aria-hidden", "true"); document.body.appendChild(c); }
     return c;
   },
+  // Le personnage du joueur (game.user.character), sinon le premier PJ dont il est propriétaire ;
+  // son jeton non lié sur la scène affichée prime (c'est lui qui prend les coups)
   mesPJ() {
     if (game.user.isGM) return [];
-    const l = game.actors.filter(a => a.type === "stormknight" && a.isOwner);
-    for (const td of canvas?.scene?.tokens ?? []) if (!td.actorLink && td.actor?.type === "stormknight" && td.actor.isOwner) l.push(td.actor);
-    return l;
+    const base = game.user.character?.type === "stormknight" ? game.user.character
+      : game.actors.find(a => a.type === "stormknight" && a.isOwner);
+    if (!base) return [];
+    const jeton = (canvas?.scene?.tokens ?? []).find(td => !td.actorLink && td.actorId === base.id && td.actor?.isOwner);
+    return [jeton?.actor ?? base];
   },
   maj() {
     try {

@@ -8,10 +8,11 @@ export function niveauEtat(sys, statuts) {
   const st = statuts instanceof Set ? statuts : new Set(statuts ?? []);
   const wv = n(sys?.wounds?.value), wm = n(sys?.wounds?.max) || 3;
   const sv = n(sys?.shock?.value), sm = n(sys?.shock?.max);
-  // KO : statut posé, Choc au maximum, ou Blessures au maximum (le système plafonne la valeur au max)
+  // Fort : statut KO / mort, ou Choc / Blessures au-delà du maximum.
+  // Choc = max ou Blessures = max restent au niveau 1 (le système plafonne la valeur ; le KO passe par le statut).
   if (st.has("unconscious") || st.has("dead") || st.has("dying")) return 2;
-  if (sm > 0 && sv >= sm) return 2;
-  if (wm > 0 && wv >= wm) return 2;
+  if (sm > 0 && sv > sm) return 2;
+  if (wm > 0 && wv > wm) return 2;
   // Mal en point : 2 Blessures sur 3 (wounds >= max − 1), ou Choc >= max − 2
   if (wv > 0 && wv >= wm - 1) return 1;
   if (sv > 0 && sm > 0 && sv >= sm - 2) return 1;
