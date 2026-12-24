@@ -84,7 +84,7 @@ export const ETAPES_TUTO = [
   /* ---------- Mes cartes ---------- */
   { id: "main", chap: "cartes", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F('[data-action="openHand"]'), F(".open-hand")], titre: "Ta main de cartes",
-    texte: "Cette icône (ou <b>H</b>) ouvre ta main : 4 cartes <b>Destin</b> (bonus, relances, coups de théâtre) et ta carte <b>Cosm</b>. Hors combat, joue une carte quand tu veux : bouton <b>▶ Play</b> sous la carte." },
+    texte: "Cette icône (ou <b>H</b>) ouvre ta main : 4 cartes <b>Destin</b> (bonus, relances, coups de théâtre) et ta carte <b>Cosm</b>. Hors combat, joue une carte quand tu veux : bouton <b>▶ Play</b> sous la carte. Tes cartes sont <b>toujours là</b>, pas dans un onglet de droite." },
   { id: "reserve", chap: "cartes", titre: "La Réserve en combat",
     texte: "En combat, on ne joue plus depuis la main : à la fin de ton tour, ta main s'ouvre, clique <b>Poser</b> sous <b>une</b> carte pour la mettre en <b>Réserve</b> (case <b>In Pool?</b>). Les cartes en Réserve se jouent ensuite à tout moment." },
 
@@ -92,6 +92,8 @@ export const ETAPES_TUTO = [
   { id: "chat", chap: "table", prep: "chat", requis: true,
     cibles: ['#sidebar-tabs [data-tab="chat"]', '#sidebar [data-tab="chat"]', '[data-tab="chat"]'], titre: "Le chat et les résultats",
     texte: "Tous les jets arrivent ici : niveau de succès, dommages, et le bouton <b>Possibility</b> sous ton résultat." },
+  { id: "onglets-droite", chap: "table", si: (c) => c.modeSimple, requis: true, cibles: ["#sidebar-tabs", "#sidebar nav"], titre: "Les onglets de droite",
+    texte: "Seulement ce qui sert : <b>Chat</b> (les jets), <b>Combat</b> (le tour), <b>Acteurs</b> (les personnages), <b>Journal</b> (les notes du MJ), <b>Paramètres</b>. Le reste est rangé : tu n'en as pas besoin pour jouer." },
   { id: "barre", chap: "table", requis: true, cibles: ["#hotbar"], titre: "La barre de raccourcis",
     texte: "Tes armes, attaques et compétences favorites, rangées toutes seules. Un clic = le même jet que sur la fiche." },
   { id: "adjust", chap: "table", requis: true, cibles: ["#te-ajust"], titre: "La case Adjust",
@@ -117,7 +119,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jet", "attaquer", "possibilites", "main", "reserve", "combat", "blessures", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jet", "attaquer", "possibilites", "main", "reserve", "combat", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [
@@ -148,6 +150,7 @@ export const OU_EST = [
   { id: "livre", label: "Le livre d'aide", icone: "fa-book-open", faire: "livre", cibles: ["#te-boutons-joueur .te-aide-btn"] },
   { id: "mj", label: "Parler au MJ", icone: "fa-hand", faire: "mj", cibles: [] },
   { id: "ecran", label: "🖥️ Mon écran est trop petit", icone: "fa-display", faire: "ecran", cibles: [] },
+  { id: "rappels", label: "⚔️ Rappels de combat (« C'est à toi »)", icone: "fa-bell", faire: "rappels", cibles: [] },
   { id: "perf", label: "Mon ordinateur rame", icone: "fa-gauge-simple", faire: "perf", cibles: [] },
   { id: "tuto", label: "Relancer le tuto", icone: "fa-graduation-cap", faire: "tuto", cibles: [] }
 ];

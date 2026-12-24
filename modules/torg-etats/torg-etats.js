@@ -77,6 +77,7 @@ function sansFlou(o) {
 
 import { EXPLICATIONS } from "./explications.js";
 import { niveauEtat, blessureInfligee, modeAnimation } from "./ecran-etat.js";
+import { ONGLETS_MASQUES, ongletsAMasquer, filtrerControles, CONTROLES_GARDES, aMoiDeJouer, decider, etatVide, rappelPermis, lignesRappel, RAPPEL_CARTES } from "./mode-simple.js";
 import "./aide-joueurs.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
@@ -1336,7 +1337,7 @@ function ctxTuto() {
   try { aJeton = !!sc && jetonsDuJoueur(game.user, sc).length > 0; } catch (e) {}
   const s = ficheOuverte();
   return {
-    aPerso: !!game.user.character, aScene: !!sc, aJeton,
+    aPerso: !!game.user.character, aScene: !!sc, aJeton, modeSimple: modeSimpleActif(),
     fiche: s ? `#${CSS.escape(s.id)}` : null,
     pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss()
   };
@@ -1526,6 +1527,7 @@ async function montrerOuEst(id) {
     case "ecran": return verifierEcran({ toujours: true });
     case "mj": return parlerAuMJ();
     case "perf": return ouvrirPerf();
+    case "rappels": return RT.reactiver();
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
   if (sel) surligner(sel, "C'est ici !");
@@ -4429,6 +4431,8 @@ const FONCTIONS_TORG = [
     ["remonteeErreurs", "Messages d'erreur des joueurs copiés au MJ (chuchotement, une fois par message)"],
     ["verifEcran", "Vérifier la taille de la fenêtre des joueurs à la connexion (conseils + MJ prévenu)"],
     ["tuto", "Tuto de la première heure des joueurs (🎓 Tuto) et bouton « 🆘 Où est… ? »"],
+    ["modeSimple", "Mode simple des joueurs : barre de droite réduite à Chat, Combat, Acteurs, Journal, Paramètres ; outils de gauche réduits à Jetons et mesure (chaque joueur peut le décocher pour lui)"],
+    ["rappelsTour", "Rappels « C'est à toi » pendant les 2 premiers rounds de combat de chaque joueur (réactivables par 🆘)"],
     ["sceneEssai", "Bouton « Remettre la scène d'essai » dans les outils Jetons (MJ) + macro"],
     ["ecranEtat", "Écran qui réagit à l'état du héros (bord rouge chez le joueur blessé, bref flash quand un PJ prend une Blessure)"],
     ["pleinEcran", "Bouton « Plein écran » dans l'en-tête des fenêtres (MJ) : toute la fenêtre du navigateur, par-dessus la barre de macros"]]]
@@ -10367,3 +10371,132 @@ Hooks.on("createActiveEffect", eeEffet);
 Hooks.on("deleteActiveEffect", eeEffet);
 Hooks.on("updateActiveEffect", eeEffet);
 globalThis.TorgEcranEtat = { maj: () => EE.maj(), flash: () => EE.flash(), niveau: niveauEtat };
+
+/* ===== 87. Mode simple joueur et rappels « C'est à toi » (logique : mode-simple.js) =====
+   Mode simple (Fonctions Torg-MJ « modeSimple », chaque joueur peut le couper pour lui) : chez les joueurs,
+   la barre de droite ne garde que Chat, Combat, Acteurs, Journal, Paramètres, et les outils de gauche
+   ne gardent que Jetons (sélection, cible, règle). Rien n'est supprimé : les onglets sont seulement cachés à l'écran.
+   Rappels de tour (« rappelsTour ») : quand le camp du joueur joue et que son personnage n'a pas fini,
+   un petit encart non bloquant rappelle les 4 gestes. Pendant 2 rounds, puis plus jamais (🆘 → Rappels de combat). */
+Hooks.once("init", () => {
+  game.settings.register(MOD, "modeSimplePerso", {
+    name: "Mode simple pour moi (joueurs)",
+    hint: "Cache les onglets et outils inutiles pour jouer (Cartes, Objets, Tables, Playlists, Compendiums…). Décoche si tu connais Foundry et veux tout voir. Sans effet pour le MJ.",
+    scope: "client", config: true, type: Boolean, default: true, onChange: () => appliquerModeSimple(true)
+  });
+  game.settings.register(MOD, "rappelsTourPerso", {
+    name: "Rappels « C'est à toi » en combat (pour moi)",
+    hint: "Pendant tes 2 premiers rounds de combat, un petit encart rappelle quoi faire quand ton camp joue. Décoche pour ne pas l'avoir.",
+    scope: "client", config: true, type: Boolean, default: true, onChange: () => RT.evaluer()
+  });
+});
+const modeSimpleActif = () => {
+  try { return !game.user.isGM && actif("modeSimple") && game.settings.get(MOD, "modeSimplePerso") !== false; } catch (e) { return false; }
+};
+// Barre latérale : on cache les boutons d'onglets (et leur <li>), on les remet si le mode est coupé
+function appliquerOngletsSimples() {
+  try {
+    const simple = modeSimpleActif();
+    const boutons = [...document.querySelectorAll('#sidebar-tabs [data-tab], #sidebar nav [data-action="tab"][data-tab]')];
+    const presents = [...new Set(boutons.map(b => b.dataset.tab))];
+    const masquer = new Set(simple ? ongletsAMasquer(presents) : []);
+    for (const b of boutons) {
+      const cible = (b.parentElement?.tagName === "LI" && b.parentElement.children.length === 1) ? b.parentElement : b;
+      if (masquer.has(b.dataset.tab)) { cible.style.display = "none"; cible.dataset.teSimple = "1"; }
+      else if (cible.dataset.teSimple) { cible.style.display = ""; delete cible.dataset.teSimple; }
+    }
+    // onglet actif devenu caché : retour au chat
+    const actifOnglet = ui.sidebar?.tabGroups?.primary ?? ui.sidebar?.activeTab;
+    if (simple && actifOnglet && ONGLETS_MASQUES.includes(actifOnglet)) {
+      if (ui.sidebar?.changeTab) ui.sidebar.changeTab("chat", "primary"); else ui.sidebar?.activateTab?.("chat");
+    }
+  } catch (e) { console.warn("Torg-MJ | mode simple (onglets)", e); }
+}
+function appliquerModeSimple(redessinerOutils = false) {
+  document.body.classList.toggle("te-mode-simple", modeSimpleActif());
+  appliquerOngletsSimples();
+  if (!redessinerOutils) return;
+  try { ui.controls?.render?.({ reset: true }); } catch (e) { try { ui.controls?.render?.(); } catch (e2) {} }
+}
+Hooks.on("getSceneControlButtons", (controls) => {
+  try { if (modeSimpleActif()) filtrerControles(controls); } catch (e) { console.warn("Torg-MJ | mode simple (outils)", e); }
+});
+// Outil actif caché (ex. le joueur était sur Notes) : retour aux Jetons
+Hooks.on("renderSceneControls", (app) => {
+  try {
+    if (!modeSimpleActif()) return;
+    const nom = app?.control?.name ?? app?.activeControl;
+    if (nom && !CONTROLES_GARDES.includes(nom) && typeof app.activate === "function") app.activate({ control: "tokens" });
+  } catch (e) {}
+});
+Hooks.on("renderSidebar", () => setTimeout(appliquerOngletsSimples, 0));
+Hooks.once("ready", () => { appliquerModeSimple(true); setTimeout(appliquerOngletsSimples, 1500); });
+
+const RT = {
+  _cle: null,
+  permis() {
+    const c = game.combat;
+    let perso = true; try { perso = game.settings.get(MOD, "rappelsTourPerso"); } catch (e) {}
+    return rappelPermis({ estMJ: game.user.isGM, fonctionMJ: actif("rappelsTour"), perso, demarre: c?.started, round: c?.round });
+  },
+  monTour() {
+    const c = game.combat; if (!c) return null;
+    const turns = (c.turns ?? []).map(t => ({
+      id: t.id, nom: t.name, disposition: t.token?.disposition ?? null,
+      turnTaken: !!t.turnTaken, isWaiting: !!t.isWaiting,
+      mien: !!(t.isOwner && t.actor?.hasPlayerOwner)
+    }));
+    return aMoiDeJouer(turns);
+  },
+  fermer() { document.getElementById("te-rappel-tour")?.remove(); },
+  _ferme: null,
+  _cleTour(moi) { return `${game.combat?.id}:${game.combat?.round}:${moi?.id}`; },
+  montrer(moi) {
+    if (RT._ferme === RT._cleTour(moi)) return;   // fermé à la main pour ce tour : on ne le remontre pas
+    let el = document.getElementById("te-rappel-tour");
+    if (el && el.dataset.combattant === moi.id) return;
+    el?.remove();
+    el = document.createElement("div");
+    el.id = "te-rappel-tour"; el.dataset.combattant = moi.id;
+    el.setAttribute("role", "status");
+    if (perfNiv() > 0) el.classList.add("te-anim");
+    el.innerHTML = `<button type="button" class="te-rt-fermer" data-tooltip="Fermer"><i class="fa-solid fa-xmark"></i></button>
+      <div class="te-rt-titre">⚔️ C'est à toi, ${echapper(moi.nom ?? "")} !</div>
+      <ol>${lignesRappel().map(l => `<li>${l}</li>`).join("")}</ol>
+      <div class="te-rt-cartes">${RAPPEL_CARTES}</div>`;
+    el.querySelector(".te-rt-fermer").addEventListener("click", () => { RT._ferme = RT._cleTour(moi); RT.fermer(); });
+    document.body.append(el);
+  },
+  async evaluer() {
+    try {
+      if (game.user.isGM) return;
+      if (!RT.permis()) return RT.fermer();
+      const moi = RT.monTour();
+      if (!moi) return RT.fermer();
+      const c = game.combat, cle = `${c.id}:${c.round}`;
+      const d = decider(game.user.getFlag(MOD, "rappelsTour") ?? etatVide(), c.id, c.round);
+      if (d.change && RT._cle !== cle + (d.montrer ? "" : ":fin")) {
+        RT._cle = cle + (d.montrer ? "" : ":fin");
+        await game.user.setFlag(MOD, "rappelsTour", d.etat);
+      }
+      if (d.montrer) RT.montrer(moi); else RT.fermer();
+    } catch (e) { console.warn("Torg-MJ | rappels de tour", e); }
+  },
+  async reactiver() {
+    try {
+      await game.user.setFlag(MOD, "rappelsTour", etatVide());
+      RT._cle = null; RT._ferme = null;
+      if (game.settings.get(MOD, "rappelsTourPerso") === false) await game.settings.set(MOD, "rappelsTourPerso", true);
+      if (!actif("rappelsTour")) return ui.notifications.info("Les rappels de combat sont coupés par le MJ (Fonctions Torg-MJ).");
+      ui.notifications.info("Rappels de combat réactivés : ils s'afficheront pendant tes 2 prochains rounds de combat.");
+      RT.evaluer();
+    } catch (e) { console.warn("Torg-MJ | rappels de tour", e); ui.notifications.warn("Les rappels n'ont pas pu être réactivés."); }
+  }
+};
+let _rtT = null;
+const _rtEval = () => { clearTimeout(_rtT); _rtT = setTimeout(() => RT.evaluer(), 250); };
+for (const h of ["updateCombat", "updateCombatant", "createCombatant", "deleteCombatant", "combatStart", "canvasReady"]) Hooks.on(h, () => _rtEval());
+Hooks.on("deleteCombat", () => { RT.fermer(); _rtEval(); });
+Hooks.on("createActiveEffect", _rtEval); Hooks.on("deleteActiveEffect", _rtEval);   // statut « waiting »
+Hooks.once("ready", () => setTimeout(_rtEval, 2000));
+globalThis.TorgModeSimple = { actif: modeSimpleActif, appliquer: appliquerModeSimple, rappel: () => RT.evaluer(), reactiverRappels: () => RT.reactiver() };
