@@ -431,6 +431,51 @@ async function rangerScenes(s, arbo, version, retirer = []) {
 
 // Les épingles automatiques des scènes illustrées sont de nouveau visibles (24/12, demande de Jérémy) : petites épingles
 // colorées (epingles.js), à déplacer où l'on veut. L'icône 📖 de torg-scene-bulle reste en plus.
+// Épingles du scénario façon Fantasy Grounds ({ epingles: [{ id, scene, xy: [fx, fy] (fraction de l'image), type, texte,
+// page?, acteur?, son? }] }) : posées une seule fois chacune (flag « epingle »), jamais déplacées ensuite.
+// Quand une scène reçoit ses épingles, les anciennes épingles automatiques (gros livres) sont retirées.
+// Les scènes qui ont leurs épingles de scénario n'ont plus les épingles « livre » ; les autres les gardent.
+function sansEpingles(json) {
+  const avec = new Set((json?.epingles ?? []).map(e => e.scene));
+  return (json?.liensScenes ?? []).filter(l => !avec.has(l.scene));
+}
+async function poserEpingles(s, liste) {
+  if (!game.user.isGM || !liste?.length) return;
+  const j = game.journal.find(x => x.getFlag(MOD, "cle") === s.cle); if (!j) return;
+  let n = 0;
+  const parScene = new Map(); for (const e of liste) { if (!parScene.has(e.scene)) parScene.set(e.scene, []); parScene.get(e.scene).push(e); }
+  for (const [sid, eps] of parScene) {
+    const sc = game.scenes.get(sid); if (!sc) continue;
+    const d = sc.dimensions ?? {}; const W = d.sceneWidth ?? sc.width, H = d.sceneHeight ?? sc.height, X0 = d.sceneX ?? 0, Y0 = d.sceneY ?? 0;
+    // Une épingle déjà posée une fois n'est jamais reposée, même si le MJ l'a supprimée.
+    const deja = new Set([...(sc.getFlag(MOD, "epinglesPosees") ?? []), ...sc.notes.map(no => no.getFlag(MOD, "epingle")).filter(Boolean)]);
+    // Les épingles déjà posées gardent leur place ; seul leur lien de page est recollé par son nom (le journal a pu être refait).
+    const maj = [];
+    for (const no of sc.notes) {
+      const e = eps.find(x => x.id === no.getFlag(MOD, "epingle")); if (!e?.page) continue;
+      const pg = j.pages.find(p => p.name === e.page);
+      if (pg && (no.entryId !== j.id || no.pageId !== pg.id)) maj.push({ _id: no.id, entryId: j.id, pageId: pg.id });
+    }
+    if (maj.length) { try { await sc.updateEmbeddedDocuments("Note", maj); } catch (err) { console.warn(`${MOD} | liens d'épingles de ${sc.name}`, err); } }
+    const nouvelles = [];
+    for (const e of eps) {
+      if (deja.has(e.id)) continue;
+      const pg = e.page ? j.pages.find(p => p.name === e.page) : null;
+      nouvelles.push({ entryId: j.id, pageId: pg?.id ?? null, x: Math.round(X0 + e.xy[0] * W), y: Math.round(Y0 + e.xy[1] * H), text: e.texte,
+        textAnchor: CONST.TEXT_ANCHOR_POINTS.BOTTOM,
+        flags: { [MOD]: { epingle: e.id, type: e.type, page: e.page ?? null, acteur: e.acteur ?? null, son: e.son ?? null } } });
+    }
+    if (!nouvelles.length) continue;
+    try {
+      await sc.createEmbeddedDocuments("Note", nouvelles); n += nouvelles.length;
+      await sc.setFlag(MOD, "epinglesPosees", [...deja, ...nouvelles.map(x => x.flags[MOD].epingle)]);
+      const vieilles = sc.notes.filter(no => no.getFlag(MOD, "auto")).map(no => no.id);
+      if (vieilles.length) await sc.deleteEmbeddedDocuments("Note", vieilles);
+    } catch (e) { console.warn(`${MOD} | épingles de ${sc.name}`, e); }
+  }
+  if (n) ui.notifications.info(`${s.nom} : ${n} épingle(s) posée(s) sur les scènes (MJ seul). Double-clic : page, fiche ou son.`);
+}
+
 // Liens scène → journal ({ liensScenes: [{ scene, pages: [noms] }] }) : sur chaque scène créée par le module,
 // une épingle « Narration » (note de carte native, MJ seul) par page qui décrit l'image, empilées sur le bord gauche.
 // Clic : ouvre le journal sur la bonne page, on navigue ensuite normalement. Jamais en double ; une épingle déplacée reste où on l'a mise.
@@ -597,7 +642,7 @@ async function installer(s) {
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
   const version = Math.max(s.version, Number(json?.version) || 0);
   const existant = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
-  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) { if (json?.liensScenes) await lierScenes(s, json.liensScenes); if (json?.scenes) await poserCartes(s, json.scenes); return; }
+  if (existant && (existant.getFlag(MOD, "version") ?? 0) >= version) { if (json?.liensScenes) await lierScenes(s, sansEpingles(json)); if (json?.scenes) await poserCartes(s, json.scenes); if (json?.epingles) await poserEpingles(s, json.epingles); return; }
   let donnees = json ? pagesJSON(json) : pages(html);
   if (s.joueurs) donnees = droitsPages(donnees);
   if (existant) {
@@ -616,9 +661,10 @@ async function installer(s) {
       flags: { [MOD]: { cle: s.cle, version } } });
     ui.notifications.info(`${s.nom} : journal créé dans le dossier « ${s.dossier} ».`);
   }
-  if (json?.liensScenes) await lierScenes(s, json.liensScenes);
+  if (json?.liensScenes) await lierScenes(s, sansEpingles(json));   // les épingles du scénario remplacent les gros livres
   // Cartes posées après le journal : les épingles des passages secrets pointent vers les pages à jour
   if (json?.scenes) await poserCartes(s, json.scenes);
+  if (json?.epingles) await poserEpingles(s, json.epingles);
 }
 
 Hooks.once("ready", async () => {

@@ -8,19 +8,21 @@ const MODE = "torg-scenarios";
 export const ICONE_EPINGLE = `modules/${MODE}/icones/epingle.svg`;
 export const TYPES_EPINGLE = {
   narration: { label: "Narration", icon: ICONE_EPINGLE, tint: "#2f6fd6" },
-  menace:    { label: "Menace",    icon: ICONE_EPINGLE, tint: "#d62f2f" },
-  indice:    { label: "Indice",    icon: ICONE_EPINGLE, tint: "#e6c12e" },
-  musique:   { label: "Musique",   icon: ICONE_EPINGLE, tint: "#2f9e4f" },
-  lieu:      { label: "Lieu / force au loin", icon: ICONE_EPINGLE, tint: "#ef7d22" },
+  menace:    { label: "Menace", icon: ICONE_EPINGLE, tint: "#d62f2f" },
+  musique:   { label: "Musique / déclencheur", icon: ICONE_EPINGLE, tint: "#2f9e4f" },
+  piege:     { label: "Piège / danger", icon: ICONE_EPINGLE, tint: "#ef7d22" },
+  tresor:    { label: "Trésor / objet / indice", icon: ICONE_EPINGLE, tint: "#e6c12e" },
   secret:    { label: "Passage secret", icon: ICONE_EPINGLE, tint: "#8e44ad" }
 };
+const ALIAS_TYPES = { lieu: "menace", indice: "tresor" };
 const couleur = (type) => { let c = null; try { c = game.settings.get(MODE, `couleur-${type}`); } catch (e) {} c = c?.css ?? (c ? String(c) : null); return /^#[0-9a-f]{6}$/i.test(c ?? "") ? c : TYPES_EPINGLE[type]?.tint; };
 // Type d'une note posée par le module (ancienne ou nouvelle) ; null = note de Jérémy sans type : jamais touchée
 export function typeDeNote(n) {
   const f = n?.flags?.[MODE] ?? {};
   if (f.type && TYPES_EPINGLE[f.type]) return f.type;
+  if (f.type && ALIAS_TYPES[f.type]) return ALIAS_TYPES[f.type];
   if (f.auto) return "narration";
-  if (f.carte) { const src = n.texture?.src ?? ""; return /cave/.test(src) ? "secret" : /target/.test(src) ? "lieu" : /padlock/.test(src) ? "indice" : "narration"; }
+  if (f.carte) { const src = n.texture?.src ?? ""; return /cave/.test(src) ? "secret" : /target/.test(src) ? "menace" : /padlock/.test(src) ? "tresor" : "narration"; }
   return null;
 }
 export function styleEpingle(type, scene) {
@@ -139,8 +141,8 @@ async function creerEpingle({ entry, page, texte, html }) {
   });
   if (!res || typeof res !== "object") return;
   if (res.barre) {
-    const ico = { narration: "📖", musique: "🔊", menace: "💀", indice: "👁", lieu: "📍", secret: "🚪" }[res.type] ?? "📌";
-    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, extrait: html, cat: ({ narration: "narration", musique: "son", menace: "menace", indice: "indice" }[res.type] ?? "narration"), fichier: `${entry.name}${page ? " › " + page.name : ""}` });
+    const ico = { narration: "📖", musique: "🔊", menace: "💀", piege: "⚠️", tresor: "💰", secret: "🚪" }[res.type] ?? "📌";
+    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, extrait: html, cat: ({ narration: "narration", musique: "son", menace: "menace", tresor: "indice", piege: "indice" }[res.type] ?? "narration"), fichier: `${entry.name}${page ? " › " + page.name : ""}` });
   }
   ui.notifications.info("Clique sur la carte à l'endroit de l'épingle (Échap pour annuler).");
   const pos = await attendreClicCarte();
@@ -169,4 +171,28 @@ function attendreClicCarte() {
 Hooks.on("refreshNote", (note) => {
   if (game.user.isGM || !typeDeNote(note.document)) return;
   note.renderable = false; note.visible = false;
+});
+
+// Double-clic façon Fantasy Grounds : une épingle Menace ouvre la fiche, une épingle Musique lance (ou coupe) le son ;
+// les autres ouvrent leur page du journal (comportement normal de Foundry).
+async function jouerSon(nom) {
+  const cle = String(nom).toLowerCase();
+  for (const pl of game.playlists) for (const so of pl.sounds) {
+    let chemin = String(so.path ?? ""); try { chemin = decodeURIComponent(chemin); } catch { /* nom avec % */ }
+    const f = chemin.split("/").pop().replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+    if (f !== cle && so.name?.toLowerCase() !== cle) continue;
+    if (so.playing) { await pl.stopSound(so); ui.notifications.info(`🔇 ${so.name} arrêté.`); return; }
+    if (/ambiance/i.test(pl.name)) for (const autre of pl.sounds) if (autre.playing) await pl.stopSound(autre);   // une ambiance à la fois
+    await pl.playSound(so); ui.notifications.info(`🎵 ${so.name}`); return;
+  }
+  ui.notifications.warn(`Son « ${nom} » introuvable dans les playlists (dossier torg-donnees/sons).`);
+}
+Hooks.on("activateNote", (note, options) => {
+  const f = note.document?.flags?.[MODE] ?? {};
+  if (f.acteur) {
+    const a = game.actors.get(f.acteur) ?? null;
+    if (a) { a.sheet.render(true); return false; }
+    ui.notifications.warn(`Fiche introuvable pour « ${note.document.text} » : ouverture de la page à la place.`);
+  }
+  if (f.son) { jouerSon(f.son); return false; }
 });
