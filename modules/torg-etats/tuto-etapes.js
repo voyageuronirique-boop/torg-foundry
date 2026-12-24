@@ -131,6 +131,7 @@ export const ETAPES_CHOIX_PERSO = [
 
 // Liste « 🆘 Où est… ? » : chaque entrée dit quoi faire (ouvrir, centrer) et quoi surligner
 export const OU_EST = [
+  { id: "heros", label: "🦸 Choisir mon héros", icone: "fa-user-plus", faire: "heros", cibles: [] },
   { id: "fiche", label: "Ma fiche", icone: "fa-id-card", faire: "fiche", cibles: [(c) => c.fiche] },
   { id: "jeton", label: "Mon jeton", icone: "fa-chess-pawn", faire: "jeton", cibles: [(c) => c.pastille] },
   { id: "cartes", label: "Mes cartes", icone: "fa-layer-group", faire: "main", cibles: [] },

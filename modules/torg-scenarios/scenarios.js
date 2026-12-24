@@ -19,10 +19,10 @@ function pagesJSON(d) {
 // Journal des joueurs : chaque page « Ton accroche – X » n'est visible que par le MJ et le(s) joueur(s) du pré-tiré X.
 // Personne n'a encore le personnage : la page reste cachée (avant, elle héritait du « tous observateurs » du journal).
 function cleNom(t) { return String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function aliasPJ(pj) { const cle = cleNom(pj).replace(/^le /, ""); return { lion: "kamil" }[cle] ?? cle; }
 function droitsPage(pj) {
   const N = CONST.DOCUMENT_OWNERSHIP_LEVELS;
-  const cle = cleNom(pj).replace(/^le /, "");
-  const alias = { lion: "kamil" }[cle] ?? cle;
+  const alias = aliasPJ(pj);
   // tous les acteurs du pré-tiré (l'original et les copies données aux joueurs)
   const acteurs = game.actors.filter(x => x.type === "stormknight" && cleNom(x.name).includes(alias));
   const droits = { default: N.NONE };
@@ -769,3 +769,21 @@ Hooks.on("updateActor", (a, chg) => { if ("name" in chg || "folder" in chg || "i
 
 // Revenir à l'ancienne carte d'une scène remplacée (console F12 : TorgScenarios.annulerRemplacement("junS000000000013"))
 globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), annulerRemplacement };
+
+// Pré-tirés des scénarios installés (journal du scénario présent dans le monde), pour la fenêtre « Choisis ton héros »
+// de torg-etats. Côté MJ seulement (le journal du MJ est invisible des joueurs : chez eux la liste est vide).
+function pretiresInstalles() {
+  return SCENARIOS.filter(s => s.pretires?.length && game.journal.some(j => j.getFlag(MOD, "cle") === s.cle))
+    .map(s => ({ cle: s.cle, nom: s.nom, noms: [...s.pretires] }));
+}
+// Page « Ton accroche » d'un pré-tiré (même rapprochement nom ↔ page que pour les droits des pages), ou null
+function accrochePour(acteur) {
+  const nom = cleNom(acteur?.name); if (!nom) return null;
+  for (const s of SCENARIOS.filter(x => x.joueurs)) {
+    const j = game.journal.find(x => x.getFlag(MOD, "cle") === s.cle); if (!j) continue;
+    const p = j.pages.find(x => { const pj = x.getFlag(MOD, "pj"); return pj && nom.includes(aliasPJ(pj)); });
+    if (p) return p;
+  }
+  return null;
+}
+globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), pretires: pretiresInstalles, accrochePour };

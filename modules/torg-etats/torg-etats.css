@@ -635,3 +635,22 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 .te-perf-details { margin: 6px 0; font-size: 12px; }
 .te-perf-details summary { cursor: pointer; font-weight: bold; }
 .te-perf-details ul { margin: 0 0 4px 18px; }
+
+/* « Choisis ton héros » (26 bis) : gros boutons, 3 colonnes (2 sur petit écran), tient en 1024 × 650 */
+.te-heros-fenetre .window-content { padding: 8px 10px; }
+.te-heros .te-heros-intro { margin: 0 0 8px; font-size: 1.1em; }
+.te-heros .te-heros-grille { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-height: calc(100vh - 190px); overflow-y: auto; padding: 2px; }
+@media (max-width: 760px) { .te-heros .te-heros-grille { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.te-heros .te-heros-carte { display: flex; flex-direction: column; align-items: center; gap: 4px; height: auto; min-height: 0; padding: 8px; margin: 0;
+  border: 2px solid #b08a2e; border-radius: 10px; background: rgba(20, 16, 8, 0.6); color: #f3e6c4; cursor: pointer; line-height: 1.25; white-space: normal; }
+.te-heros .te-heros-carte:hover:not([disabled]) { border-color: #ffd36b; box-shadow: 0 0 10px #ffd36b88; }
+.te-heros .te-heros-carte img { width: 100%; height: clamp(90px, 18vh, 190px); object-fit: cover; object-position: top; border: none; border-radius: 6px; }
+.te-heros .te-heros-nom { font-size: 1.25em; font-weight: bold; }
+.te-heros .te-heros-phrase { font-size: 0.92em; opacity: 0.9; text-align: center; }
+.te-heros .te-heros-jouer { margin-top: auto; padding: 4px 14px; border-radius: 6px; background: #b08a2e; color: #1a1408; font-weight: bold; }
+.te-heros .te-heros-etat { margin-top: auto; font-weight: bold; }
+.te-heros .te-heros-carte[disabled] { opacity: 0.6; cursor: not-allowed; }
+.te-heros .te-heros-carte.te-pris { filter: grayscale(1); }
+.te-heros .te-heros-carte.te-attente-heros { opacity: 1; border-color: #ffd36b; }
+.te-heros-bouton { margin: 4px 6px; width: calc(100% - 12px); font-weight: bold; }
+.te-heros-masque { display: none !important; }
