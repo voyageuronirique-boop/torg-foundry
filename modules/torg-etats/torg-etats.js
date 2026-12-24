@@ -9257,19 +9257,26 @@ async function reglerMursSelectionnes() {
   if (!murs.length) return ui.notifications.warn("Sélectionne d'abord des murs (outil de sélection, cadre ou Maj+clic).");
   const S = CONST.WALL_SENSE_TYPES, M = CONST.WALL_MOVEMENT_TYPES;
   const opt = (liste) => `<option value="">— inchangé —</option>` + liste.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
-  const sens = [[S.NORMAL, "Bloque (normal)"], [S.LIMITED, "Limitée (on voit l'objet, pas derrière)"], [S.NONE, "Ne bloque pas (aucun)"], [S.PROXIMITY, "Proximité (fenêtre)"]];
+  const sens = [[S.NORMAL, "Bloque (normal)"], [S.LIMITED, "Limitée (on voit l'objet, pas derrière)"], [S.NONE, "Ne bloque pas (aucun)"],
+    [S.PROXIMITY, "Proximité : ne bloque pas de près"], [S.DISTANCE, "Distance : ne bloque pas de loin"]];
+  const unite = canvas.scene?.grid?.units || "m";
   const content = `<p>${murs.length} mur(s) sélectionné(s). Chaque ligne dit ce que le mur <b>arrête</b>.</p>
     <div class="form-group"><label>Déplacement</label><select name="move">${opt([[M.NORMAL, "Bloque (on ne passe pas)"], [M.NONE, "Ne bloque pas (on passe)"]])}</select></div>
     <div class="form-group"><label>Vue</label><select name="sight">${opt(sens)}</select></div>
+    <div class="form-group"><label>Distance de la vue (${unite})</label><input type="number" name="dSight" min="0" step="0.5" placeholder="inchangée"></div>
     <div class="form-group"><label>Lumière</label><select name="light">${opt(sens)}</select></div>
+    <div class="form-group"><label>Distance de la lumière (${unite})</label><input type="number" name="dLight" min="0" step="0.5" placeholder="inchangée"></div>
+    <p class="hint">La distance ne sert qu'avec « Proximité » ou « Distance ».</p>
     <div class="form-group"><label>Son</label><select name="sound">${opt([[S.NORMAL, "Bloque"], [S.NONE, "Ne bloque pas"]])}</select></div>`;
   const D = foundry.applications.api.DialogV2;
   const choix = await D.wait({ window: { title: "Régler les murs sélectionnés" }, content, rejectClose: false,
     buttons: [{ action: "ok", label: "Appliquer à tous", default: true,
-      callback: (e, b) => Object.fromEntries(["move", "sight", "light", "sound"].map(k => [k, b.form.elements[k].value])) },
+      callback: (e, b) => Object.fromEntries(["move", "sight", "light", "sound", "dSight", "dLight"].map(k => [k, b.form.elements[k].value])) },
       { action: "annuler", label: "Annuler", callback: () => null }] });
   if (!choix) return;
-  const maj = {}; for (const [k, v] of Object.entries(choix)) if (v !== "") maj[k] = Number(v);
+  const maj = {}; for (const k of ["move", "sight", "light", "sound"]) if (choix[k] !== "") maj[k] = Number(choix[k]);
+  if (choix.dSight !== "") maj["threshold.sight"] = Number(choix.dSight);
+  if (choix.dLight !== "") maj["threshold.light"] = Number(choix.dLight);
   if (!Object.keys(maj).length) return ui.notifications.info("Rien à changer.");
   const ids = murs.map(w => w.document.id);
   await canvas.scene.updateEmbeddedDocuments("Wall", ids.map(_id => ({ _id, ...maj, [`flags.${MOD}.retouche`]: true })));
