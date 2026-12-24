@@ -58,9 +58,14 @@ function animDetail(seq) {
   const moi = game.user.isGM || perf("animExtra");
   if (!ids.length && !moi) return null;
   const e = seq.effect();
-  // liste vide = tout le monde pour Sequencer : on y met au moins le MJ ou moi-même
-  const pour = ids.length ? ids : [game.user.id];
-  try { e.forUsers(pour); } catch (err) {}
+  // tous les joueurs connectés sont « bon » : pas de filtre (sinon Sequencer estompe l'effet chez ceux qui ne sont pas listés)
+  let tousBon = false;
+  try { tousBon = game.users.filter(u => u.active && !u.isGM).every(u => ids.includes(u.id)); } catch (err) {}
+  if (tousBon) return e;
+  // les MJ toujours dans la liste (jamais d'effet estompé chez eux), et jamais de liste vide (= tout le monde pour Sequencer)
+  let mjs = []; try { mjs = game.users.filter(u => u.isGM).map(u => u.id); } catch (err) {}
+  const pour = [...new Set([...ids, ...mjs, ...(perf("animExtra") || game.user.isGM ? [game.user.id] : [])])];
+  try { if (pour.length) e.forUsers(pour); } catch (err) {}
   return e;
 }
 // Retire les flous d'un dessin (auras, ombres) sur les postes faibles et moyens
@@ -1694,7 +1699,7 @@ function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
   // la fenêtre « Qualité graphique » de la première connexion est ouverte : le tuto attend qu'elle soit fermée
-  try { if (foundry.applications.instances?.get("te-perf")) { setTimeout(essayerTutoAuto, 2000); return; } } catch (e) {}
+  try { if (_tePerfEnCours || foundry.applications.instances?.get("te-perf")) { setTimeout(essayerTutoAuto, 2000); return; } } catch (e) {}
   _teTutoAutoFait = true;
   lancerTuto({ auto: true });
 }
@@ -4285,7 +4290,7 @@ class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
     for (const [, liste] of FONCTIONS_TORG) for (const [k] of liste) etat[k] = !!form.elements[k]?.checked;
     await game.settings.set(MOD, "fonctions", etat);
     const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Recharger ?" }, content: "<p>Les changements s'appliquent après rechargement. Recharger maintenant ?</p>" });
-    if (ok) foundry.utils.debouncedReload?.() ?? window.location.reload();
+    if (ok) { if (typeof foundry.utils.debouncedReload === "function") foundry.utils.debouncedReload(); else window.location.reload(); }
   }
 }
 Hooks.once("init", () => {
@@ -9777,10 +9782,24 @@ async function reglerPoste(profil) {
       if (cible === undefined) {                                   // ce profil ne touche pas ce réglage : on remet la valeur d'origine
         if (!(r.cle in avant)) continue;
         cible = avant[r.cle]; delete avant[r.cle];
+        if (r.cle === "core.performanceMode") delete avant.modeAuto;
       } else {
         const base = r.cle in avant ? avant[r.cle] : cur;
-        if (!(r.cle in avant)) avant[r.cle] = cur;
-        if (r.plafond && typeof base === "number") cible = Math.min(base, cible);
+        if (r.plafond) {
+          // valeur effective : en mode auto de Foundry (réglage vide), celle que Foundry a choisie pour ce poste
+          let eff = base;
+          if (eff == null && r.cle === "core.performanceMode") { try { eff = avant.modeAuto ?? canvas?.performance?.mode ?? null; } catch (e) { eff = null; } }
+          if (typeof eff !== "number" || eff <= cible) {          // déjà aussi bas (ou inconnu) : on ne relève jamais
+            if (!(r.cle in avant)) continue;
+            cible = avant[r.cle]; delete avant[r.cle]; delete avant.modeAuto;   // on remet la valeur d'origine (peut-être « auto »)
+            if (cible !== cur) { await ecrireReglage(r.cle, cible); change = true; }
+            continue;
+          }
+        }
+        if (!(r.cle in avant) && cible !== cur) {
+          avant[r.cle] = cur;
+          if (cur == null && r.cle === "core.performanceMode") { try { avant.modeAuto = canvas?.performance?.mode ?? null; } catch (e) {} }   // mode choisi par Foundry en auto
+        }
         const rg = game.settings.settings.get(r.cle)?.range;
         if (rg && typeof cible === "number") cible = Math.max(rg.min ?? cible, Math.min(rg.max ?? cible, cible));
       }
@@ -9812,16 +9831,24 @@ Hooks.on("refreshTile", (tile) => {
     if (tile.mesh) tile.mesh.visible = false;
   } catch (e) {}
 });
+let _tePerfEnCours = false;   // choix en cours (jusqu'à la réponse « Recharger ? ») : le tuto automatique attend
 async function choisirProfil(profil) {
   if (!(profil in PERF_NIV)) return;
+  _tePerfEnCours = true;
+  let recharge = false;
+  try { recharge = await choisirProfilSuite(profil); } finally { if (!recharge) _tePerfEnCours = false; }   // rechargement : le drapeau reste levé
+}
+async function choisirProfilSuite(profil) {
   await game.settings.set(MOD, "perfProfil", profil);
   try { if (game.user.getFlag(MOD, "perfNiveau") !== profil) await game.user.setFlag(MOD, "perfNiveau", profil); } catch (e) {}
   const change = await reglerPoste(profil);
   ui.notifications.info(`Qualité graphique : « ${PERF_TEXTES[profil].titre} » pour cet ordinateur seulement. Rien ne change chez les autres.`);
-  if (!change) return;
+  if (!change) return false;
   const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Recharger ?" },
     content: "<p>Des réglages de Foundry ont changé : ils s'appliquent complètement après rechargement. Recharger maintenant ?</p>", rejectClose: false });
-  if (ok) foundry.utils.debouncedReload?.() ?? window.location.reload();
+  if (!ok) return false;
+  if (typeof foundry.utils.debouncedReload === "function") foundry.utils.debouncedReload(); else window.location.reload();
+  return true;
 }
 // Ce que dit le navigateur de l'ordinateur, et le profil conseillé
 function infosPoste() {
@@ -9833,6 +9860,7 @@ function infosPoste() {
   try {
     const avant = game.settings.get(MOD, "perfAvant") ?? {};
     r.modeFoundry = "core.performanceMode" in avant ? avant["core.performanceMode"] : game.settings.get("core", "performanceMode");
+    if (r.modeFoundry == null) r.modeFoundry = canvas?.performance?.mode ?? null;   // mode auto : celui choisi par Foundry
   } catch (e) { r.modeFoundry = null; }
   const logiciel = /swiftshader|llvmpipe|software|basic render/i.test(r.gpu);
   const integre = /intel|uhd|iris|hd graphics|mali|adreno|powervr|vivante/i.test(r.gpu);
