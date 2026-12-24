@@ -79,7 +79,7 @@ function sansFlou(o) {
 import { EXPLICATIONS } from "./explications.js";
 import { niveauEtat, blessureInfligee, modeAnimation } from "./ecran-etat.js";
 import "./aide-joueurs.js";
-import { capVehicule, rotationLumiere, decalageBalayage, cadenceBalayage, reglagesLumiere, boutonsPour } from "./phares-calc.js";
+import { capVehicule as capPhares, rotationLumiere, decalageBalayage, cadenceBalayage, reglagesLumiere, boutonsPour } from "./phares-calc.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
 
@@ -9929,7 +9929,7 @@ const PERF_TEXTES = {
       "Rafales : 3 balles par cible au lieu de 18 ; pas de souffle ni d'onde de choc au corps à corps",
       "Auras et ombre de vol : sans flou (le flou est ce qui coûte le plus)",
       "Sons d'attaque : deux à la fois au plus",
-      "Projecteur qui balaie : mouvement plus saccadé (4 images par seconde au lieu de 10)",
+      "Projecteur qui balaie : mouvement plus saccadé (3 images par seconde au lieu de 5)",
       "Foundry : qualité de rendu « moyenne » au plus"] },
   bon: { titre: "Bon ordinateur", icone: "fa-rocket", resume: "Ordinateur de jeu ou récent.",
     coupe: ["Rien : tout est affiché.", "Les réglages de Foundry baissés par un autre profil reviennent comme avant."] }
@@ -10391,7 +10391,7 @@ globalThis.TorgEcranEtat = { maj: () => EE.maj(), flash: () => EE.flash(), nivea
    TorgPhares.eteindre(jeton), TorgPhares.basculer(jeton, options), TorgPhares.etat(jeton). */
 const PH = { decalage: new Map(), balayeurs: new Set(), ticker: null, dernier: 0, patch: null, prevenu: false };
 const pharesDe = (td) => { try { return td?.getFlag?.(MOD, "phares") ?? null; } catch (e) { return null; } };
-const capDe = (td) => capVehicule({ orientAngle: td?.getFlag?.(MOD, "orient")?.angle ?? 0, avant: avantDe(td), rotation: td?.rotation ?? 0 });
+const capDe = (td) => capPhares({ orientAngle: td?.getFlag?.(MOD, "orient")?.angle ?? 0, avant: avantDe(td), rotation: td?.rotation ?? 0 });
 const peutEclairer = (td) => estVehicule(td) && !estMonture(td) && !RX_SANS_MOTEUR.test(nomsVeh(td));
 
 /* Sous-classe du jeton : seule la direction de la lumière émise change, et seulement si les phares sont allumés */

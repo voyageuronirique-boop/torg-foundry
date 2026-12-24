@@ -23,7 +23,7 @@ export function decalageBalayage(t, amplitude = 35, periode = 6) {
 
 // Images de balayage par seconde selon le profil d'ordinateur (0 faible, 1 moyen, 2 bon) : 0 = pas de balayage
 export function cadenceBalayage(niveauPerf) {
-  return niveauPerf <= 0 ? 0 : niveauPerf === 1 ? 4 : 10;
+  return niveauPerf <= 0 ? 0 : niveauPerf === 1 ? 3 : 5;
 }
 
 /* Réglages de la lumière NATIVE du jeton (TokenDocument.light), en unités de la scène.
