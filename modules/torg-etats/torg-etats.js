@@ -4616,6 +4616,7 @@ function allumerMur(w) {
   canvas.controls.addChild(gr); surbrillanceMur.g = gr;
 }
 function eteindreMur() { try { surbrillanceMur.g?.destroy(); } catch (e) {} surbrillanceMur.g = null; }
+const HAUTEUR_MUR = 2.5;   // mètres
 const murBloquant = (w) => w?.document && (w.document.move ?? 1) > 0 && !(w.document.door > 0 && w.document.ds === 1);
 function distSegment(p, c) {
   const [x1, y1, x2, y2] = c, dx = x2 - x1, dy = y2 - y1, L = dx * dx + dy * dy || 1;
@@ -4942,7 +4943,12 @@ function murSurTrajet(td, positions) {
   const g = td.parent.grid.size, m = g * 0.2;
   // murs déjà sous le véhicule au départ : ignorés (sinon chaque déplacement déclencherait la question)
   const depart = { x: positions[0].x + m, y: positions[0].y + m, w: td.width * g - 2 * m, h: td.height * g - 2 * m };
-  const murs = canvas.walls.placeables.filter(w => murBloquant(w) && !murCoupeRect(w.document.c, depart));
+  // Hauteur des murs (24/12, demande de Jérémy) : 2,50 m par défaut, ou la hauteur notée sur le mur par le module des cartes.
+  // Un véhicule aérien (zeppelin, avion…) ou un jeton plus haut que le mur passe au-dessus : pas de percussion.
+  if (String(td.actor?.system?.type ?? "").toLowerCase() === "air") return null;
+  const alt = Number(td.elevation) || 0;
+  const hauteurMur = (w) => Number(w.document.getFlag?.("torg-scenarios", "hauteur")) || HAUTEUR_MUR;
+  const murs = canvas.walls.placeables.filter(w => murBloquant(w) && !murCoupeRect(w.document.c, depart) && alt <= hauteurMur(w));
   const pts = pointsEmprise(td);
   for (let i = 1; i < positions.length; i++) {
     let meilleur = null;

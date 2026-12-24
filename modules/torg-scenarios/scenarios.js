@@ -529,6 +529,34 @@ async function corrigerFiches(s, fiches) {
   if (faites.length) ui.notifications.info(`Fiches corrigées : ${faites.join(", ")}.`);
 }
 
+// Cosm et type de zone de chaque scène du scénario (« cosm », « zone », « cosm2 » dans le fichier) : sans cosm, le système
+// ne déclenche aucune Contradiction. Appliqué quand la valeur du fichier change ; un réglage fait à la main par le MJ
+// (différent de « aucun » et de la dernière valeur posée par le module) n'est jamais écrasé.
+async function reglerCosms(liste) {
+  if (!game.user.isGM) return;
+  const faits = [];
+  for (const sc of liste ?? []) {
+    if (!sc.cosm) continue;
+    const scene = game.scenes.get(sc.id); if (!scene) continue;
+    const zone = sc.zone ?? "pure", cosm2 = sc.cosm2 ?? "none", cle = `${sc.cosm}/${zone}/${cosm2}`;
+    const avant = scene.getFlag(MOD, "cosm");
+    const t = scene.flags?.torgeternity ?? {};
+    const sansCosm = (t.cosm ?? "none") === "none";   // « aucun » : axiomes à 0, tout objet serait en Contradiction
+    if (avant === cle && !sansCosm) continue;
+    const actuel = `${t.cosm ?? "none"}/${t.zone ?? "pure"}/${t.cosm2 ?? "none"}`;
+    if (!sansCosm && actuel !== avant) {   // réglé à la main : on n'y touche pas
+      console.log(`${MOD} | ${scene.name} : cosm réglé à la main (${actuel}), laissé tel quel`);
+      await scene.setFlag(MOD, "cosm", cle); continue;
+    }
+    const getAx = CONFIG.Scene?.documentClass?.getAxioms;
+    const axioms = typeof getAx === "function" ? getAx(sc.cosm, cosm2, zone) : (CONFIG.torgeternity?.axiomByCosm?.[sc.cosm] ?? null);
+    const maj = { "flags.torgeternity.cosm": sc.cosm, "flags.torgeternity.zone": zone, "flags.torgeternity.cosm2": cosm2, [`flags.${MOD}.cosm`]: cle };
+    if (axioms) maj["flags.torgeternity.axioms"] = axioms;
+    try { await scene.update(maj); faits.push(scene.name); } catch (e) { console.warn(`${MOD} | cosm de ${scene.name}`, e); }
+  }
+  if (faits.length) ui.notifications.info(`Cosm et zone réglés sur ${faits.length} scène(s) : ${faits.join(", ")}.`);
+}
+
 async function installer(s) {
   const html = await lireFichier(s);
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
@@ -537,6 +565,7 @@ async function installer(s) {
   if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1, json.arboRetirer);
   if (json?.importer) await importerActeurs(json.importer);
   if (json?.pnj) await creerPnj(s, json.pnj);
+  if (json?.scenes) await reglerCosms(json.scenes);
   if (json?.portraits) await appliquerPortraits(json.portraits);
   if (json?.fiches) await corrigerFiches(s, json.fiches);
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
