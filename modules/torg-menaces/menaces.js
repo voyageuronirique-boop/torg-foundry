@@ -32,6 +32,23 @@ Hooks.once("init", () => {
   });
 });
 
+/* Verrou des compendiums partagé entre toutes les fonctions du module : le compendium est déverrouillé à la première
+   demande et reverrouillé (s'il l'était) quand la dernière a fini — deux tâches ne se referment plus la porte au nez. */
+const _ouverts = new Map();
+async function ouvrirPack(pack) {
+  const e = _ouverts.get(pack.collection) ?? { n: 0, verrou: pack.locked };
+  e.n++; _ouverts.set(pack.collection, e);
+  try { if (pack.locked) await pack.configure({ locked: false }); }
+  catch (err) { if (--e.n <= 0) _ouverts.delete(pack.collection); throw err; }
+  return true;
+}
+async function fermerPack(pack) {
+  const e = _ouverts.get(pack.collection); if (!e) return;
+  if (--e.n > 0) return;
+  _ouverts.delete(pack.collection);
+  if (e.verrou) try { await pack.configure({ locked: true }); } catch (err) {}
+}
+
 function estResponsable() {
   const gms = game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id));
   return gms[0]?.id === game.user.id;
@@ -788,14 +805,14 @@ async function versoCompendiums() {
   for (const pack of game.packs.filter(p => p.documentName === "Actor")) {
     const cibles = pack.index.filter(e => versoPour(e.name));
     if (!cibles.length) continue;
-    const verrou = pack.locked;
+    let ouvert = false;
     try {
-      if (verrou) await pack.configure({ locked: false });
+      ouvert = await ouvrirPack(pack);
       let n = 0;
       for (const e of cibles) { try { if (await ajouterVerso(await pack.getDocument(e._id))) n++; } catch (err) {} }
       if (n) console.log(`${MOD} | verso ajouté à ${n} archétype(s) de ${pack.title}`);
     } catch (err) { console.warn(`${MOD} | compendium ${pack.title} non modifiable`, err); }
-    finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+    finally { if (ouvert) await fermerPack(pack); }
   }
 }
 Hooks.once("init", () => {
@@ -825,16 +842,16 @@ Hooks.on("createActor", (a) => {
 async function completerCompendiums() {
   const packs = game.packs.filter(p => p.metadata?.packageType === "world" && ["Actor", "Item"].includes(p.documentName));
   for (const pack of packs) {
-    const verrou = pack.locked;
+    let ouvert = false;
     let n = 0;
     try {
       const docs = await pack.getDocuments();
-      if (verrou) await pack.configure({ locked: false });
+      ouvert = await ouvrirPack(pack);
       if (pack.documentName === "Item") n += await completerObjets(docs, null, pack.collection);
       else for (const a of docs) { try { n += await completerObjets(a.items.contents, a); } catch (e) {} }
       if (n) console.log(`${MOD} | ${n} objet(s) complété(s) dans le compendium ${pack.title}`);
     } catch (e) { console.warn(`${MOD} | compendium ${pack.title} non complété`, e); }
-    finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+    finally { if (ouvert) await fermerPack(pack); }
   }
 }
 Hooks.once("ready", () => {
@@ -943,10 +960,10 @@ async function gererVehicules() {
     if (majs.length) try { await sc.updateEmbeddedDocuments("Token", majs); } catch (e) {}
   }
   if (!pack) return;
-  const verrou = pack.locked;
+  let ouvert = false;
   let crees = 0, ranges = 0, images = 0;
   try {
-    if (verrou) await pack.configure({ locked: false });
+    ouvert = await ouvrirPack(pack);
     const dossiers = new Map(pack.folders.map(f => [f.name, f]));
     const dossier = async (nom) => {
       if (dossiers.has(nom)) return dossiers.get(nom);
@@ -1011,7 +1028,7 @@ async function gererVehicules() {
     if (crees || ranges || images) console.log(`${MOD} | véhicules : ${crees} ajouté(s), ${ranges} monture(s) rangée(s), ${images} fiche(s) mise(s) à jour`);
     if (crees) ui.notifications.info(`Compendium des véhicules : ${crees} véhicule(s) du livre de base ajouté(s).`);
   } catch (e) { console.warn(`${MOD} | véhicules`, e); }
-  finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+  finally { if (ouvert) await fermerPack(pack); }
 }
 Hooks.once("init", () => {
   game.settings.register(MOD, "vehiculesAuto", {
@@ -1082,16 +1099,16 @@ async function ajouterMunitions() {
   const index = await pack.getIndex();
   const manque = MUNITIONS.filter(m => !index.some(e => e.name === m.name));
   if (!manque.length) return;
-  const verrou = pack.locked;
+  let ouvert = false;
   try {
-    if (verrou) await pack.configure({ locked: false });
+    ouvert = await ouvrirPack(pack);
     let f = pack.folders.find(x => x.name === "Munitions");
     if (!f) f = await Folder.create({ name: "Munitions", type: "Item", sorting: "a" }, { pack: pack.collection });
     await Item.createDocuments(manque.map(m => ({ name: m.name, type: "ammunition", img: m.img, folder: f.id,
       system: { quantity: m.q, description: `<p>${m.d}</p>` } })), { pack: pack.collection });
     console.log(`${MOD} | ${manque.length} munition(s) de rechange ajoutée(s) au compendium d'équipement`);
   } catch (e) { console.warn(`${MOD} | munitions`, e); }
-  finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+  finally { if (ouvert) await fermerPack(pack); }
 }
 Hooks.once("ready", () => { if (estResponsable() && game.settings.get(MOD, "munitionsRechange")) setTimeout(() => ajouterMunitions(), 16000); });
 
@@ -1276,12 +1293,197 @@ async function corrigerMontures() {
   for (const pack of game.packs.filter(p => p.documentName === "Actor" && p.metadata?.packageType === "world")) {
     let docs; try { docs = await pack.getDocuments(); } catch (e) { continue; }
     const cibles = docs.filter(d => table[d.name] && d.type === "threat"); if (!cibles.length) continue;
-    const verrou = pack.locked;
-    try { if (verrou) await pack.configure({ locked: false }); for (const d of cibles) total += await corriger(d); }
+    let ouvert = false;
+    try { ouvert = await ouvrirPack(pack); for (const d of cibles) total += await corriger(d); }
     catch (e) { console.warn("Torg-MJ | montures du livre", pack.collection, e); }
-    finally { if (verrou) try { await pack.configure({ locked: true }); } catch (e) {} }
+    finally { if (ouvert) await fermerPack(pack); }
   }
   for (const a of game.actors) try { total += await corriger(a); } catch (e) {}
   if (total) console.log(`Torg-MJ | montures : ${total} correction(s) d'après les livres (Choc, Déplacement, Blessures).`);
 }
 Hooks.once("ready", () => { if (estResponsable()) setTimeout(() => corrigerMontures(), 20000); });
+
+/* ===== Équipement des menaces (24/12) =====
+   Les fiches du compendium « torg-menaces-fr » n'avaient aucune arme : leur ligne « Équipements » (texte du livre)
+   a été transformée en liste d'objets dans torg-donnees/menaces/equipement-menaces.json. Chaque objet est repris
+   du compendium d'équipement (torg-equipement-fr) quand il existe, avec les valeurs du texte de la menace
+   (dommages, portée, armure…), sinon créé d'après le texte. Appliqué une seule fois par version du fichier :
+   au compendium des menaces, aux menaces déjà dans le monde, et à toute menace importée plus tard.
+   Les objets sont ajoutés RANGÉS (ni portés ni tenus) : aucune valeur de jeu ne change tant que le MJ ne les équipe pas.
+   Un objet déjà présent (même nom, ou armure/bouclier au nom proche) n'est jamais ajouté en double ; un objet retiré à la
+   main ne revient pas, sauf si une nouvelle version du fichier est déposée. */
+let _equipMenaces = null;
+// Lit torg-donnees/<dossier>/<base>.json et ses copies renommées par Google Drive (« base (1).json ») : garde la version la plus haute
+async function lireVersionnee(dossier, base) {
+  const candidats = new Set([`${dossier}/${base}.json`]);
+  try {
+    const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+    const r = await FP.browse("data", dossier);
+    for (const f of r?.files ?? []) {
+      const nom = decodeURIComponent(f.split("/").pop());
+      if (nom === `${base}.json` || new RegExp(`^${base} \\(\\d+\\)\\.json$`).test(nom)) candidats.add(f);
+    }
+  } catch (e) {}
+  let meilleur = null;
+  for (const c of candidats) {
+    try { const r = await fetch(c, { cache: "no-store" }); if (!r.ok) continue; const d = await r.json();
+      if (!meilleur || (Number(d.version) || 0) > (Number(meilleur.version) || 0)) meilleur = d; } catch (e) {}
+  }
+  return meilleur;
+}
+async function chargerEquipMenaces() {
+  if (_equipMenaces) return _equipMenaces;
+  return (_equipMenaces = await lireVersionnee("torg-donnees/menaces", "equipement-menaces"));
+}
+async function objetsEquipement(def) {
+  const cat = await (async () => {
+    if (_equipCat) return _equipCat;
+    const pack = game.packs.find(p => p.documentName === "Item" && p.metadata?.name === "torg-equipement-fr");
+    const m = new Map(); if (pack) for (const it of await pack.getDocuments()) if (!m.has(it.name)) m.set(it.name, it);
+    return (_equipCat = m);
+  })();
+  const items = [];
+  for (const o of def.objets ?? []) {
+    let data;
+    const src = o.compendium ? cat.get(o.compendium) : null;
+    if (src && src.type === o.type) { data = src.toObject(); delete data._id; delete data.folder; }
+    else data = { type: o.type, system: {} };
+    data.name = o.nom;
+    for (const [k, v] of Object.entries(o.system ?? {})) foundry.utils.setProperty(data, `system.${k}`, v);
+    foundry.utils.setProperty(data, `flags.${MOD}.equipMenace`, true);
+    items.push(data);
+  }
+  return items;
+}
+let _equipCat = null;
+const _enCours = new Set();
+async function equiperActeur(actor, def, version) {
+  if ((actor.getFlag(MOD, "equipementMenaces") ?? 0) >= version || _enCours.has(actor.uuid)) return false;
+  _enCours.add(actor.uuid);
+  try {
+    const deja = new Set(actor.items.map(i => norm(i.name)));
+    const proches = (o) => ["armor", "shield"].includes(o.type) && actor.items.some(i => {
+      const a = norm(i.name), b = norm(o.name);
+      return (["armor", "shield"].includes(i.type) || /^armure/.test(a)) && (a.includes(b) || b.includes(a));
+    });
+    const nouveaux = (await objetsEquipement(def)).filter(o => !deja.has(norm(o.name)) && !proches(o));
+    if (nouveaux.length) await actor.createEmbeddedDocuments("Item", nouveaux);
+    await actor.setFlag(MOD, "equipementMenaces", version);
+    return nouveaux.length > 0;
+  } finally { _enCours.delete(actor.uuid); }
+}
+function defPour(data, actor) {
+  const src = actor._stats?.compendiumSource ?? actor.flags?.core?.sourceId ?? "";
+  return data.menaces.find(m => src.endsWith(`Actor.${m.id}`) || actor.id === m.id) ?? data.menaces.find(m => m.nom === actor.name) ?? null;
+}
+async function equiperMenaces() {
+  if (!game.settings.get(MOD, "equipementMenaces")) return;
+  const data = await chargerEquipMenaces(); if (!data?.menaces) return;
+  const v = Number(data.version) || 1;
+  let nPack = 0, nMonde = 0;
+  const pack = game.packs.find(p => p.documentName === "Actor" && p.metadata?.name === "torg-menaces-fr");
+  if (pack) {
+    let ouvert = false;
+    try {
+      const docs = await pack.getDocuments();
+      if (docs.some(a => a.type === "threat" && defPour(data, a) && (a.getFlag(MOD, "equipementMenaces") ?? 0) < v)) {
+        ouvert = await ouvrirPack(pack);
+        for (const a of docs) { const d = a.type === "threat" ? defPour(data, a) : null; if (d) try { if (await equiperActeur(a, d, v)) nPack++; } catch (e) { console.warn(`${MOD} | équipement de ${a.name} (compendium)`, e); } }
+      }
+    } catch (e) { console.warn(`${MOD} | équipement des menaces (compendium)`, e); }
+    finally { if (ouvert) await fermerPack(pack); }
+  }
+  for (const a of game.actors.filter(x => x.type === "threat")) {
+    const d = defPour(data, a); if (!d) continue;
+    try { if (await equiperActeur(a, d, v)) nMonde++; } catch (e) { console.warn(`${MOD} | équipement de ${a.name}`, e); }
+  }
+  if (nPack || nMonde) ui.notifications.info(`Équipement des menaces : ${nPack} fiche(s) du compendium et ${nMonde} menace(s) du monde équipées (armes et armures du livre).`);
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "equipementMenaces", {
+    name: "Équiper les menaces (armes et armures du livre)",
+    hint: "Ajoute aux menaces les armes et armures de leur ligne « Équipements », une seule fois par fiche.",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", () => { if (estResponsable()) setTimeout(() => equiperMenaces(), 20000); });
+Hooks.on("createActor", async (actor, options, userId) => {
+  try {
+    if (actor.pack || actor.type !== "threat" || !estResponsable() || !game.settings.get(MOD, "equipementMenaces")) return;
+    const data = await chargerEquipMenaces(); if (!data?.menaces) return;
+    const d = defPour(data, actor); if (d) await equiperActeur(actor, d, Number(data.version) || 1);
+  } catch (e) { console.warn(`${MOD} | équipement d'une nouvelle menace`, e); }
+});
+
+/* ===== Texte des atouts des menaces (24/12) =====
+   Un atout de menace n'avait que son nom (ex. « Indomptable ») : on lui ajoute le texte de règle du livre, avec la page,
+   d'après torg-donnees/menaces/atouts.json (lu dans les livres du projet). Une seule fois par version du fichier ;
+   le texte déjà écrit dans l'atout est gardé (le bloc du livre vient en dessous). Compendium des menaces,
+   menaces du monde et menaces importées plus tard. */
+let _atouts = null;
+async function chargerAtouts() {
+  if (_atouts) return _atouts;
+  _atouts = (await lireVersionnee("torg-donnees/menaces", "atouts")) ?? {};
+  return _atouts;
+}
+const cleAtout = (t) => String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9]+/g, " ").trim();
+function refAtout(data, nom) {
+  const tab = data.atouts ?? {}; if (!Object.keys(tab).length) return null;
+  let b = cleAtout(String(nom).split(/\(|•|Possibilit/)[0]);
+  if (data.alias?.[b]) b = data.alias[b];
+  for (const [a, c] of Object.entries(data.alias ?? {})) if (b.startsWith(a + " ")) { b = c; break; }
+  if (tab[b]) return tab[b];
+  const avant = Object.keys(tab).filter(k => b.startsWith(k + " ")).sort((x, y) => y.length - x.length)[0];
+  if (avant) return tab[avant];
+  const apres = Object.keys(tab).filter(k => k.startsWith(b + " ")).sort((x, y) => x.length - y.length)[0];
+  return apres ? tab[apres] : null;
+}
+const echap = (s) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+async function texteAtouts(actor, data, v) {
+  if ((actor.getFlag(MOD, "atoutsTexte") ?? 0) >= v) return 0;
+  const majs = [];
+  for (const it of actor.items.filter(i => i.type === "perk")) {
+    const ref = refAtout(data, it.name); if (!ref) continue;
+    const desc = String(it.system?.description ?? "");
+    if (desc.includes(`class="tm-atout" data-v="${v}"`)) continue;
+    const sans = desc.replace(/<div class="tm-atout"[^>]*>[\s\S]*?<\/div>/g, "");   // ancienne version du bloc remplacée
+    const bloc = `<div class="tm-atout" data-v="${v}"><p><b>${echap(ref.nom)}</b> (${echap(ref.livre)}, p. ${ref.page ?? "?"})</p><p>${echap(ref.texte)}</p></div>`;
+    majs.push({ _id: it.id, "system.description": sans + bloc });
+  }
+  if (majs.length) await actor.updateEmbeddedDocuments("Item", majs, { [MOD]: true });
+  await actor.setFlag(MOD, "atoutsTexte", v);
+  return majs.length;
+}
+async function texteAtoutsPartout() {
+  if (!game.settings.get(MOD, "atoutsTexte")) return;
+  const data = await chargerAtouts(); if (!data?.atouts) return;
+  const v = Number(data.version) || 1; let n = 0;
+  const pack = game.packs.find(p => p.documentName === "Actor" && p.metadata?.name === "torg-menaces-fr");
+  if (pack) {
+    let ouvert = false;
+    try {
+      const docs = (await pack.getDocuments()).filter(a => a.type === "threat");
+      if (docs.some(a => (a.getFlag(MOD, "atoutsTexte") ?? 0) < v)) {
+        ouvert = await ouvrirPack(pack);
+        for (const a of docs) try { n += await texteAtouts(a, data, v); } catch (e) { console.warn(`${MOD} | atouts de ${a.name} (compendium)`, e); }
+      }
+    } catch (e) { console.warn(`${MOD} | atouts (compendium)`, e); }
+    finally { if (ouvert) await fermerPack(pack); }
+  }
+  for (const a of game.actors.filter(x => x.type === "threat")) try { n += await texteAtouts(a, data, v); } catch (e) { console.warn(`${MOD} | atouts de ${a.name}`, e); }
+  if (n) ui.notifications.info(`Atouts des menaces : ${n} atout(s) complété(s) avec leur texte de règle et leur page.`);
+}
+Hooks.once("init", () => {
+  game.settings.register(MOD, "atoutsTexte", {
+    name: "Texte des atouts des menaces",
+    hint: "Ajoute à chaque atout d'une menace le texte de règle du livre et sa page (une seule fois).",
+    scope: "world", config: true, type: Boolean, default: true
+  });
+});
+Hooks.once("ready", () => { if (estResponsable()) setTimeout(() => texteAtoutsPartout(), 26000); });
+Hooks.on("createActor", async (actor) => {
+  try {
+    if (actor.pack || actor.type !== "threat" || !estResponsable() || !game.settings.get(MOD, "atoutsTexte")) return;
+    const data = await chargerAtouts(); if (data?.atouts) await texteAtouts(actor, data, Number(data.version) || 1);
+  } catch (e) { console.warn(`${MOD} | atouts d'une nouvelle menace`, e); }
+});

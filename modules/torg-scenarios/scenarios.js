@@ -459,7 +459,8 @@ async function corrigerFiches(s, fiches) {
   for (const f of fiches.acteurs) {
     const actor = game.actors.get(f.id) ?? game.actors.getName(f.nom);
     if (!actor) { console.warn(`${MOD} | fiche ${f.nom} absente : correction remise au prochain chargement`); continue; }
-    if ((actor.getFlag(MOD, "fiches") ?? 0) >= v) continue;
+    const vf = Number(f.version) || v;   // version propre à chaque fiche : une fiche déjà corrigée n'est pas rejouée
+    if ((actor.getFlag(MOD, "fiches") ?? 0) >= vf) continue;
     try {
       for (const o of f.objets ?? []) {
         const re = o.chercher ? new RegExp(o.chercher, "i") : null;
@@ -471,7 +472,12 @@ async function corrigerFiches(s, fiches) {
         if (o.maj) for (const [k, val] of Object.entries(o.maj)) foundry.utils.setProperty(data, k, val);
         await actor.createEmbeddedDocuments("Item", [data]);
       }
-      await actor.setFlag(MOD, "fiches", v);
+      // Personnalité du vilain (texte du journal) en tête de la description de la fiche, remplacée à chaque version
+      if (f.personnalite) {
+        const desc = String(actor.system?.details?.description ?? "").replace(/<div class="ts-perso"[^>]*>[\s\S]*?<\/div>(<!--ts-perso-->)?/g, "");
+        await actor.update({ "system.details.description": `<div class="ts-perso">${f.personnalite}</div>` + desc });
+      }
+      await actor.setFlag(MOD, "fiches", vf);
       faites.push(actor.name);
     } catch (e) { console.error(`${MOD} | correction de ${f.nom}`, e); ui.notifications.error(`Correction de la fiche « ${f.nom} » impossible (voir la console F12).`); }
   }
