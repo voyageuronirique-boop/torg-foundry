@@ -9223,3 +9223,27 @@ Hooks.on("renderChatMessageHTML", (msg, html) => {
     r?.querySelectorAll(".te-val-menace").forEach(e => { e.textContent = "?"; });
   } catch (e) { console.warn("Torg-MJ | cacher défenses (balles perdues)", e); }
 });
+
+/* ===== Un véhicule terrestre ne monte jamais dans un autre véhicule (24/12) =====
+   Rideable fait « monter » tout jeton posé sur un véhicule qui a des places : un char glissé sur le zeppelin y montait.
+   Un char, un camion, une moto… (véhicule non aérien) qui se retrouve passager d'un autre véhicule est aussitôt
+   redescendu. Un appareil aérien (ex. le Paket accroché sous le zeppelin) peut rester. Les jetons déjà mal montés
+   sont redescendus au chargement de la scène. */
+function vehiculeTerrestre(t) { const a = t?.actor; return a?.type === "vehicle" && String(a.system?.type || "land").toLowerCase() !== "air"; }
+async function descendreIntrus(vd) {
+  const F = RIDE_API(); if (!F || !vd?.parent) return 0;
+  const ids = (F.RiderTokenIDs?.(vd) ?? []).map(x => x?.id ?? x);
+  const intrus = ids.map(id => vd.parent.tokens.get(id)).filter(t => t && vehiculeTerrestre(t));
+  if (!intrus.length) return 0;
+  try { await game.Rideable?.UnMount?.(intrus); } catch (e) { console.warn("Torg-MJ | descendre", e); return 0; }
+  ui.notifications.info(`${intrus.map(t => t.name).join(", ")} : un véhicule terrestre ne monte pas dans « ${vd.name} », il est redescendu.`);
+  return intrus.length;
+}
+Hooks.on("updateToken", (td, ch) => {
+  if (!ch.flags?.Rideable || !estResponsable() || td.actor?.type !== "vehicle") return;
+  setTimeout(() => descendreIntrus(td), 300);
+});
+Hooks.on("canvasReady", () => {
+  if (!estResponsable()) return;
+  setTimeout(() => { for (const t of canvas.tokens?.placeables ?? []) if (t.document.actor?.type === "vehicle") descendreIntrus(t.document); }, 3000);
+});
