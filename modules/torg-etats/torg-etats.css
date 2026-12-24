@@ -576,3 +576,23 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 .te-ou-est button, .te-menu-tuto button { text-align: left; justify-content: flex-start; gap: 8px; }
 .te-menu-tuto .te-tuto-principal { font-weight: bold; border: 2px solid #d4a937; }
 @media (prefers-reduced-motion: reduce) { .te-sos-halo { animation: none; } }
+
+/* ===== Qualité graphique de mon ordinateur (faible / moyen / bon) ===== */
+.te-perf { display: flex; flex-direction: column; gap: 8px; }
+.te-perf .te-note { font-size: 0.9em; opacity: 0.85; margin: 0; }
+.te-perf-intro { margin: 0; padding: 6px 8px; border-left: 3px solid #d4a937; background: rgba(212,169,55,.12); }
+.te-perf-cartes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+@media (max-width: 760px) { .te-perf-cartes { grid-template-columns: 1fr; } }
+.te-perf-carte { display: flex; flex-direction: column; align-items: stretch; text-align: left; gap: 4px; height: auto; min-height: 100%;
+  padding: 8px; line-height: 1.25; white-space: normal; border: 2px solid rgba(212,169,55,.4); border-radius: 6px; cursor: pointer; }
+.te-perf-carte:hover { border-color: #d4a937; box-shadow: 0 0 8px rgba(212,169,55,.6); }
+.te-perf-carte.choisi { border-color: #5fbf5f; box-shadow: 0 0 8px rgba(95,191,95,.6); }
+.te-perf-titre { font-weight: bold; font-size: 1.05em; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.te-perf-badge { font-size: 0.75em; font-weight: normal; padding: 0 5px; border-radius: 8px; background: #5fbf5f; color: #111; }
+.te-perf-badge.conseil { background: #d4a937; }
+.te-perf-resume { font-style: italic; font-size: 0.9em; }
+.te-perf-carte ul { margin: 2px 0 0 0; padding-left: 16px; font-size: 0.85em; }
+.te-perf-carte li { margin: 2px 0; }
+.te-perf-mesure { margin: 0; }
+.te-perf-mesure button { margin: 4px 0; }
+.te-perf-resultat { font-size: 0.9em; }
