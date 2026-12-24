@@ -181,7 +181,7 @@ async function poserCartes(s, liste) {
             const [x, y] = P(e.xy);
             notes.push({ x, y, entryId: journal.id, pageId: page?.id ?? null, text: e.texte,
               texture: { src: e.icone ?? "icons/svg/book.svg" }, iconSize: 48, fontSize: 24, textAnchor: CONST.TEXT_ANCHOR_POINTS.BOTTOM,
-              flags: { [MOD]: { carte: sc.carte, page: e.page ?? null } } });
+              flags: { [MOD]: { carte: sc.carte, page: e.page ?? null, type: e.type ?? (/target/.test(e.icone ?? "") ? "lieu" : /padlock/.test(e.icone ?? "") ? "indice" : "narration") } } });
           }
           for (const p of c.secrets ?? []) {
             const page = journal.pages.find(x => x.name === p.page) ?? null;
@@ -189,7 +189,7 @@ async function poserCartes(s, liste) {
               const [x, y] = P(xy);
               notes.push({ x, y, entryId: journal.id, pageId: page?.id ?? null, text: `🔒 ${p.nom} (${bout})`,
                 texture: { src: "icons/svg/cave.svg" }, iconSize: 48, fontSize: 24, textAnchor: CONST.TEXT_ANCHOR_POINTS.BOTTOM,
-                flags: { [MOD]: { carte: sc.carte, page: p.page ?? null } } });
+                flags: { [MOD]: { carte: sc.carte, page: p.page ?? null, type: "secret" } } });
             }
           }
           const faites = await scene.createEmbeddedDocuments("Note", notes);
@@ -405,16 +405,8 @@ async function rangerScenes(s, arbo, version, retirer = []) {
   } catch (e) { console.warn(`${MOD} | rangement des scènes`, e); }
 }
 
-// Ces épingles automatiques ne se dessinent plus sur l'image : l'icône 📖 de la barre du haut (torg-scene-bulle ≥ 1.6) les remplace.
-// Elles restent dans la scène, car elles portent le lien scène ↔ page (icône, coches « Terminée »). Sans cette barre, on les laisse visibles.
-Hooks.on("refreshNote", (note) => {
-  if (!note.document?.flags?.[MOD]?.auto) return;
-  const barre = game.modules.get("torg-scene-bulle");
-  const cacher = !!barre?.active && foundry.utils.isNewerVersion(barre.version, "1.5.99");
-  note.renderable = !cacher;
-  if (cacher) note.visible = false;
-});
-
+// Les épingles automatiques des scènes illustrées sont de nouveau visibles (24/12, demande de Jérémy) : petites épingles
+// colorées (epingles.js), à déplacer où l'on veut. L'icône 📖 de torg-scene-bulle reste en plus.
 // Liens scène → journal ({ liensScenes: [{ scene, pages: [noms] }] }) : sur chaque scène créée par le module,
 // une épingle « Narration » (note de carte native, MJ seul) par page qui décrit l'image, empilées sur le bord gauche.
 // Clic : ouvre le journal sur la bonne page, on navigue ensuite normalement. Jamais en double ; une épingle déplacée reste où on l'a mise.

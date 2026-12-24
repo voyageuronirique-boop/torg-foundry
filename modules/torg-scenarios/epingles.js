@@ -3,12 +3,74 @@
 import { ajouterABarre } from "./barre-mj.js";
 import { ouvrirExtrait } from "./lecteur.js";
 const MODE = "torg-scenarios";
+// Épingles colorées façon Fantasy Grounds (24/12, demande de Jérémy) : une même épingle, teintée selon son type.
+// Couleurs réglables dans Paramètres → Torg – Scénarios (« Couleur des épingles : … »).
+export const ICONE_EPINGLE = `modules/${MODE}/icones/epingle.svg`;
 export const TYPES_EPINGLE = {
-  narration: { label: "Narration", icon: "icons/svg/book.svg", tint: "#d4a937" },
-  musique:   { label: "Musique",   icon: "icons/svg/sound.svg", tint: "#3a7bd5" },
-  menace:    { label: "Menace",    icon: "icons/svg/skull.svg", tint: "#c0392b" },
-  indice:    { label: "Indice",    icon: "icons/svg/eye.svg",   tint: "#2e8b57" }
+  narration: { label: "Narration", icon: ICONE_EPINGLE, tint: "#2f6fd6" },
+  menace:    { label: "Menace",    icon: ICONE_EPINGLE, tint: "#d62f2f" },
+  indice:    { label: "Indice",    icon: ICONE_EPINGLE, tint: "#e6c12e" },
+  musique:   { label: "Musique",   icon: ICONE_EPINGLE, tint: "#2f9e4f" },
+  lieu:      { label: "Lieu / force au loin", icon: ICONE_EPINGLE, tint: "#ef7d22" },
+  secret:    { label: "Passage secret", icon: ICONE_EPINGLE, tint: "#8e44ad" }
 };
+const couleur = (type) => { let c = null; try { c = game.settings.get(MODE, `couleur-${type}`); } catch (e) {} c = c?.css ?? (c ? String(c) : null); return /^#[0-9a-f]{6}$/i.test(c ?? "") ? c : TYPES_EPINGLE[type]?.tint; };
+// Type d'une note posée par le module (ancienne ou nouvelle) ; null = note de Jérémy sans type : jamais touchée
+export function typeDeNote(n) {
+  const f = n?.flags?.[MODE] ?? {};
+  if (f.type && TYPES_EPINGLE[f.type]) return f.type;
+  if (f.auto) return "narration";
+  if (f.carte) { const src = n.texture?.src ?? ""; return /cave/.test(src) ? "secret" : /target/.test(src) ? "lieu" : /padlock/.test(src) ? "indice" : "narration"; }
+  return null;
+}
+export function styleEpingle(type, scene) {
+  const g = scene?.grid?.size || 100;
+  return { texture: { src: ICONE_EPINGLE, tint: couleur(type) }, iconSize: Math.max(32, Math.min(56, Math.round(g * 0.6))), fontSize: 20 };
+}
+// Restyle (et répare le lien) de toutes les notes du module, sur toutes les scènes
+export async function rafraichirEpingles() {
+  if (!game.user.isGM) return;
+  for (const sc of game.scenes) {
+    const majs = [];
+    for (const n of sc.notes) {
+      const type = typeDeNote(n); if (!type) continue;
+      const st = styleEpingle(type, sc), f = n.flags?.[MODE] ?? {};
+      const m = { _id: n.id };
+      const teinte = n.texture?.tint?.css ?? (n.texture?.tint != null ? String(n.texture.tint) : "");
+      if (n.texture?.src !== st.texture.src || teinte.toLowerCase() !== String(st.texture.tint).toLowerCase()) m.texture = st.texture;
+      if (n.iconSize !== st.iconSize) m.iconSize = st.iconSize;
+      if (n.fontSize !== st.fontSize) m.fontSize = st.fontSize;
+      if (f.type !== type) m[`flags.${MODE}.type`] = type;
+      // lien cassé (journal refait) : on retrouve la page par son nom
+      const nom = f.page ?? f.auto ?? null, entry = n.entryId ? game.journal.get(n.entryId) : null;
+      if (!nom && !entry) {   // épingle de carte sans page, journal disparu : on la rattache au journal du scénario
+        const j = game.journal.find(x => x.getFlag(MODE, "cle") === sc.getFlag(MODE, "cle"));
+        if (j) { m.entryId = j.id; m.pageId = null; }
+      }
+      if (nom && (!entry || (n.pageId && !entry.pages.get(n.pageId)))) {
+        const cle = sc.getFlag(MODE, "cle");
+        const j = game.journal.find(x => x.getFlag(MODE, "cle") === cle && x.pages.some(p => p.name === nom)) ?? game.journal.find(x => x.pages.some(p => p.name === nom));
+        const pg = j?.pages.find(p => p.name === nom);
+        if (pg) { m.entryId = j.id; m.pageId = pg.id; }
+      }
+      if (Object.keys(m).length > 1) majs.push(m);
+    }
+    if (majs.length) try { await sc.updateEmbeddedDocuments("Note", majs); } catch (e) { console.warn(`${MODE} | épingles de ${sc.name}`, e); }
+  }
+}
+Hooks.once("init", () => {
+  for (const [k, t] of Object.entries(TYPES_EPINGLE)) {
+    const type = foundry.data?.fields?.ColorField ? new foundry.data.fields.ColorField({ initial: t.tint }) : String;
+    game.settings.register(MODE, `couleur-${k}`, { name: `Couleur des épingles : ${t.label}`, scope: "world", config: true, type, default: t.tint,
+      onChange: () => rafraichirEpingles() });
+  }
+});
+Hooks.once("ready", () => { if (game.users.activeGM?.isSelf) setTimeout(() => rafraichirEpingles(), 8000); });
+// Toute note créée par le module prend l'épingle de son type
+Hooks.on("preCreateNote", (note, data) => {
+  const type = typeDeNote(data); if (!type) return;
+  note.updateSource({ ...styleEpingle(type, note.parent), [`flags.${MODE}.type`]: type });
+});
 
 let selection = null; // { entry, page, texte }
 function bouton() {
@@ -77,8 +139,8 @@ async function creerEpingle({ entry, page, texte, html }) {
   });
   if (!res || typeof res !== "object") return;
   if (res.barre) {
-    const ico = { narration: "📖", musique: "🔊", menace: "💀", indice: "👁" }[res.type];
-    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, extrait: html, cat: { narration: "narration", musique: "son", menace: "menace", indice: "indice" }[res.type], fichier: `${entry.name}${page ? " › " + page.name : ""}` });
+    const ico = { narration: "📖", musique: "🔊", menace: "💀", indice: "👁", lieu: "📍", secret: "🚪" }[res.type] ?? "📌";
+    return ajouterABarre({ type: page ? "JournalEntryPage" : "JournalEntry", uuid: (page ?? entry).uuid, label: `${ico} ${res.texte}`, img: null, extrait: html, cat: ({ narration: "narration", musique: "son", menace: "menace", indice: "indice" }[res.type] ?? "narration"), fichier: `${entry.name}${page ? " › " + page.name : ""}` });
   }
   ui.notifications.info("Clique sur la carte à l'endroit de l'épingle (Échap pour annuler).");
   const pos = await attendreClicCarte();
@@ -102,8 +164,9 @@ function attendreClicCarte() {
     window.addEventListener("keydown", echap);
   });
 }
-// Une épingle créée à la main avec un type (flag) prend son icône et sa couleur toute seule
-Hooks.on("preCreateNote", (note, data) => {
-  const t = TYPES_EPINGLE[data?.flags?.[MODE]?.type];
-  if (t && !data.texture?.src) note.updateSource({ texture: { src: t.icon, tint: t.tint } });
+
+// Les épingles du module sont pour le MJ seul : un joueur ne les voit jamais (comme avant)
+Hooks.on("refreshNote", (note) => {
+  if (game.user.isGM || !typeDeNote(note.document)) return;
+  note.renderable = false; note.visible = false;
 });
