@@ -2150,11 +2150,10 @@ function refusPrendre(user, a) {
   const c = a.getFlag(MOD, "copiePerso");
   const aLui = !!ancien || (estCopie(a) && (c?.joueur === user.id || (!!c && a.testUserPermission(user, "OWNER"))));
   if (estCopie(a) && !aLui) return "Ce personnage est déjà celui d'un autre joueur.";
-  if (!aLui && actif("choixHeros")) {
-    let pretires = []; try { pretires = originauxPretires(); } catch (e) {}
-    if (pretires.length && !pretires.includes(a)) return "Ce héros n'est pas proposé.";
-  }
-  const pris = aLui ? null : prisPar(a, user);
+  let pretires = []; try { pretires = originauxPretires(); } catch (e) {}
+  if (!aLui && actif("choixHeros") && pretires.length && !pretires.includes(a)) return "Ce héros n'est pas proposé.";
+  // « déjà pris » seulement pour un pré-tiré : deux joueurs peuvent avoir chacun une copie du même archétype
+  const pris = (aLui || !pretires.includes(a)) ? null : prisPar(a, user);
   if (pris) return `${a.name} est déjà pris par ${pris.name}. Choisis un autre héros.`;
   return "";
 }
