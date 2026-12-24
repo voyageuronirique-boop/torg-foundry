@@ -2136,10 +2136,28 @@ function demanderAuMJ(type, actorId, extra = {}) {
   ui.notifications.info("Demande envoyée au MJ…");
   minuteurAttente = setTimeout(() => {
     attenteAttribution = null; ui.actors?.render();
+    Hooks.callAll("torgEtatsAttribution", { ok: false });   // la fenêtre « Choisis ton héros » se débloque
     ui.notifications.error("Le MJ n'a pas répondu. Le MJ doit relancer le monde (retour à l'écran d'accueil puis Lancer le monde) après la mise à jour du module.");
   }, 8000);
 }
 const enCours = new Set();
+const herosEnCoursMJ = new Set();   // un acteur demandé par un joueur : un second joueur ne peut pas le prendre en même temps
+// Côté MJ : ce joueur a-t-il le droit de prendre cet acteur ? Renvoie le texte du refus, ou "" si c'est permis.
+function refusPrendre(user, a) {
+  if (!a || a.type !== "stormknight") return "Ce personnage ne peut pas être pris.";
+  const ancien = a.getFlag(MOD, "ancienPJ");
+  if (ancien && ancien.joueur !== user.id) return "Ce personnage ne peut pas être pris.";
+  const c = a.getFlag(MOD, "copiePerso");
+  const aLui = !!ancien || (estCopie(a) && (c?.joueur === user.id || (!!c && a.testUserPermission(user, "OWNER"))));
+  if (estCopie(a) && !aLui) return "Ce personnage est déjà celui d'un autre joueur.";
+  if (!aLui && actif("choixHeros")) {
+    let pretires = []; try { pretires = originauxPretires(); } catch (e) {}
+    if (pretires.length && !pretires.includes(a)) return "Ce héros n'est pas proposé.";
+  }
+  const pris = aLui ? null : prisPar(a, user);
+  if (pris) return `${a.name} est déjà pris par ${pris.name}. Choisis un autre héros.`;
+  return "";
+}
 Hooks.once("ready", () => {
   game.socket.on(CANAL, async (msg) => {
     if (msg?.type === "reponse") {
@@ -2166,10 +2184,16 @@ Hooks.once("ready", () => {
     let ok = true, texte = "";
     try {
       if (msg.type === "prendre") {
-        const pris = msg.heros && a ? prisPar(a, user) : null;   // deux joueurs sur le même pré-tiré au même moment
-        if (persoActuel(user)) { ok = false; texte = `Tu as déjà un personnage : ${user.character.name}.`; }
-        else if (pris) { ok = false; texte = `${a.name} vient d'être pris par ${pris.name}. Choisis un autre héros.`; }
-        else { await executerPrendre(user, a); texte = user.character ? `Tu as reçu ta propre copie : ${user.character.name} (l'original n'est pas modifié). Ouvre ta fiche avec les touches Maj+F.` : "Le MJ n'a pas pu t'attribuer ce personnage."; ok = !!user.character; }
+        // même contrôle que la demande vienne de « Choisis ton héros » ou du « + » de l'onglet Acteurs
+        const refus = persoActuel(user) ? `Tu as déjà un personnage : ${user.character.name}.`
+          : a && herosEnCoursMJ.has(a.id) ? `${a.name} est en train d'être pris par un autre joueur. Choisis un autre héros.`
+          : refusPrendre(user, a);
+        if (refus) { ok = false; texte = refus; }
+        else {
+          herosEnCoursMJ.add(a.id);
+          try { await executerPrendre(user, a); } finally { herosEnCoursMJ.delete(a.id); }
+          texte = user.character ? `Tu as reçu ta propre copie : ${user.character.name} (l'original n'est pas modifié). Ouvre ta fiche avec les touches Maj+F.` : "Le MJ n'a pas pu t'attribuer ce personnage."; ok = !!user.character;
+        }
       } else if (msg.type === "supprimer") { await executerSupprimer(user, a); texte = "Ancien PJ supprimé."; ok = true;
       } else if (msg.type === "abandonner") { await executerAbandonner(user, a); texte = "Personnage abandonné : il est rangé dans « Anciens PJ »."; }
     } catch (e) { ok = false; texte = "Erreur chez le MJ : " + e.message; console.error(e); }
@@ -2388,7 +2412,8 @@ function demanderListeHeros() {
   return promesse;
 }
 function herosAffiches() {
-  if (game.user.isGM || !actif("choixHeros") || !_teHeros?.length) return null;
+  // seulement pour un joueur sans personnage : celui qui a déjà le sien voit l'onglet Acteurs comme avant
+  if (game.user.isGM || !actif("choixHeros") || !_teHeros?.length || persoActuel()) return null;
   return new Set(_teHeros.map(h => h.id));
 }
 function boutonHerosActeurs(racine, heros) {
