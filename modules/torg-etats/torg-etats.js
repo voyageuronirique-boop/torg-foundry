@@ -9247,3 +9247,46 @@ Hooks.on("canvasReady", () => {
   if (!estResponsable()) return;
   setTimeout(() => { for (const t of canvas.tokens?.placeables ?? []) if (t.document.actor?.type === "vehicle") descendreIntrus(t.document); }, 3000);
 });
+
+/* ===== Régler d'un coup les murs sélectionnés (24/12, demande de Jérémy) =====
+   Bouton « Régler les murs sélectionnés » dans les outils de mur (et touche Maj+W sur le calque des murs) :
+   une petite fenêtre (Déplacement, Vue, Lumière, Son, « inchangé » par défaut) appliquée à tous les murs sélectionnés.
+   Les murs réglés ainsi sont marqués « retouchés par le MJ » : le module des cartes ne les remet jamais comme avant. */
+async function reglerMursSelectionnes() {
+  const murs = canvas?.walls?.controlled ?? [];
+  if (!murs.length) return ui.notifications.warn("Sélectionne d'abord des murs (outil de sélection, cadre ou Maj+clic).");
+  const S = CONST.WALL_SENSE_TYPES, M = CONST.WALL_MOVEMENT_TYPES;
+  const opt = (liste) => `<option value="">— inchangé —</option>` + liste.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+  const sens = [[S.NORMAL, "Bloque (normal)"], [S.LIMITED, "Limitée (on voit l'objet, pas derrière)"], [S.NONE, "Ne bloque pas (aucun)"], [S.PROXIMITY, "Proximité (fenêtre)"]];
+  const content = `<p>${murs.length} mur(s) sélectionné(s). Chaque ligne dit ce que le mur <b>arrête</b>.</p>
+    <div class="form-group"><label>Déplacement</label><select name="move">${opt([[M.NORMAL, "Bloque (on ne passe pas)"], [M.NONE, "Ne bloque pas (on passe)"]])}</select></div>
+    <div class="form-group"><label>Vue</label><select name="sight">${opt(sens)}</select></div>
+    <div class="form-group"><label>Lumière</label><select name="light">${opt(sens)}</select></div>
+    <div class="form-group"><label>Son</label><select name="sound">${opt([[S.NORMAL, "Bloque"], [S.NONE, "Ne bloque pas"]])}</select></div>`;
+  const D = foundry.applications.api.DialogV2;
+  const choix = await D.wait({ window: { title: "Régler les murs sélectionnés" }, content, rejectClose: false,
+    buttons: [{ action: "ok", label: "Appliquer à tous", default: true,
+      callback: (e, b) => Object.fromEntries(["move", "sight", "light", "sound"].map(k => [k, b.form.elements[k].value])) },
+      { action: "annuler", label: "Annuler", callback: () => null }] });
+  if (!choix) return;
+  const maj = {}; for (const [k, v] of Object.entries(choix)) if (v !== "") maj[k] = Number(v);
+  if (!Object.keys(maj).length) return ui.notifications.info("Rien à changer.");
+  const ids = murs.map(w => w.document.id);
+  await canvas.scene.updateEmbeddedDocuments("Wall", ids.map(_id => ({ _id, ...maj, [`flags.${MOD}.retouche`]: true })));
+  ui.notifications.info(`${ids.length} mur(s) réglé(s). Ils sont protégés : le module des cartes ne les remettra pas comme avant.`);
+}
+globalThis.TorgMurs = { regler: reglerMursSelectionnes };
+Hooks.on("getSceneControlButtons", (controls) => {
+  try {
+    if (!game.user.isGM) return;
+    const w = controls.walls ?? controls.wall; if (!w?.tools) return;
+    w.tools.teReglerMurs = { name: "teReglerMurs", order: 98, button: true, title: "Régler les murs sélectionnés (Maj+W)",
+      icon: "fa-solid fa-sliders", onChange: () => reglerMursSelectionnes() };
+  } catch (e) { console.warn("Torg-MJ | bouton murs", e); }
+});
+Hooks.once("init", () => {
+  try {
+    game.keybindings.register(MOD, "reglerMurs", { name: "Régler les murs sélectionnés", editable: [{ key: "KeyW", modifiers: ["Shift"] }],
+      onDown: () => { if (!game.user.isGM || canvas?.activeLayer !== canvas?.walls) return false; reglerMursSelectionnes(); return true; } });
+  } catch (e) { console.warn("Torg-MJ | raccourci murs", e); }
+});

@@ -124,7 +124,7 @@ async function poserCartes(s, liste) {
       const aMoi = (doc) => doc.getFlag(MOD, "carte") === sc.carte;
       const bilan = [];
       if (nouvelle) {
-        const abime = (x) => x.getFlag?.("torg-etats", "degatsMur") || x.getFlag?.("torg-etats", "brechePts") || x.getFlag?.("torg-etats", "breche");
+        const abime = (x) => x.getFlag?.("torg-etats", "degatsMur") || x.getFlag?.("torg-etats", "brechePts") || x.getFlag?.("torg-etats", "breche") || x.getFlag?.("torg-etats", "retouche");
         const garder = new Set(scene.walls.filter(x => aMoi(x) && abime(x)).map(x => x.getFlag(MOD, "objet")).filter(Boolean));
         // Ancienne version : on retire seulement ce que le module avait posé (jamais les jetons)
         for (const [type, coll] of [["Wall", scene.walls], ["Region", scene.regions], ["Note", scene.notes]]) {
