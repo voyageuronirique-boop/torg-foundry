@@ -90,5 +90,5 @@ export function lignesRappel() {
     "Fini ? <b>✔</b> à côté de ton nom. Puis, si tu veux, pose une carte : <b>Poser</b> sous la carte dans ta main."
   ];
 }
-export const RAPPEL_COURT = "Cible → arme → <b>✔</b> → poser une carte. C'est le dernier rappel. Pour les revoir : <b>🆘 → Rappels de combat</b>.";
+export const RAPPEL_COURT = "<b>Cible</b> (Ctrl + clic) → <b>arme</b> → raté ? <b>Chat</b> → <b>Possibility</b> → <b>✔</b> → <b>Poser</b> une carte. Dernier rappel. Pour les revoir : <b>🆘 → Rappels de combat</b>.";
 export const RAPPEL_CARTES = "Cartes : ta <b>main</b> (H). En combat, on joue celles posées en <b>Réserve</b> (case <b>In Pool?</b>) avec <b>▶ Play</b>.";

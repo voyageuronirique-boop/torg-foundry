@@ -1537,12 +1537,12 @@ async function montrerOuEst(id) {
     case "mj": return parlerAuMJ();
     case "perf": return ouvrirPerf();
     case "rappels": return RT.reactiver();
-    case "info": return ui.notifications.info(ent.aide);
+    case "info": return ui.notifications.info(ent.aide, { permanent: true });
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
   if (sel) surligner(sel, "C'est ici !");
   else if (!["jeton", "livre", "fiche"].includes(ent.faire)) ui.notifications.info(`« ${ent.label} » n'est pas à l'écran pour l'instant.`);
-  if (ent.aide) ui.notifications.info(ent.aide);
+  if (ent.aide) ui.notifications.info(ent.aide, { permanent: true });
 }
 
 /* --- Fenêtre « 🆘 Où est… ? » --- */
@@ -1743,6 +1743,8 @@ let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
+  // la « Qualité graphique » n'a pas encore été proposée (elle attend la fenêtre écran) : le tuto attend aussi
+  try { if (!game.settings.get(MOD, "perfDemande") && !game.settings.get(MOD, "perfProfil")) { setTimeout(essayerTutoAuto, 2500); return; } } catch (e) {}
   // d'abord régler l'écran et la « Qualité graphique » de la 1re connexion : le tuto attend que ces fenêtres soient fermées
   try {
     if (_tePerfEnCours || FENETRES_AVANT_TUTO.some(id => foundry.applications.instances?.get(id)?.rendered)) { setTimeout(essayerTutoAuto, 2500); return; }
@@ -4441,7 +4443,7 @@ const FONCTIONS_TORG = [
     ["remonteeErreurs", "Messages d'erreur des joueurs copiés au MJ (chuchotement, une fois par message)"],
     ["verifEcran", "Vérifier la taille de la fenêtre des joueurs à la connexion (conseils + MJ prévenu)"],
     ["tuto", "Tuto de la première heure des joueurs (🎓 Tuto) et bouton « 🆘 Où est… ? »"],
-    ["modeSimple", "Mode simple des joueurs : barre de droite réduite à Chat, Combat, Acteurs, Journal, Paramètres ; outils de gauche réduits à Jetons et mesure (chaque joueur peut le décocher pour lui)"],
+    ["modeSimple", "Mode simple des joueurs : barre de droite réduite à Chat, Combat, Acteurs, Journal, Paramètres (la barre de Macros reste visible) ; outils de gauche réduits à Jetons et mesure (chaque joueur peut le décocher pour lui)"],
     ["rappelsTour", "Rappels « C'est à toi » pendant les 2 premiers rounds de combat de chaque joueur, puis un dernier rappel court (réactivables par 🆘)"],
     ["sceneEssai", "Bouton « Remettre la scène d'essai » dans les outils Jetons (MJ) + macro"],
     ["ecranEtat", "Écran qui réagit à l'état du héros (bord rouge chez le joueur blessé, bref flash quand un PJ prend une Blessure)"],
