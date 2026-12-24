@@ -166,12 +166,12 @@ body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene, body 
 body .te-bandeau-scene.te-bandeau-scene.te-bandeau-scene.te-bandeau-scene { background: #1c2236 !important; text-shadow: none !important; }
 
 /* ===== Pied de page des journaux : boutons lisibles (pas de fond gris, texte et cadre jaunes) ===== */
-:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button {
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button:not([data-action="previousPage"]):not([data-action="nextPage"]) {
   background: transparent !important; color: #ffd76a !important;
   border: 1px solid #d4a937 !important; box-shadow: none !important; opacity: 1 !important;
   font-weight: bold; text-shadow: 0 0 3px #000;
 }
-:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button:hover:not(:disabled) {
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button:not([data-action="previousPage"]):not([data-action="nextPage"]):hover:not(:disabled) {
   background: rgba(212,169,55,.18) !important; color: #fff1b8 !important;
 }
 :is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons button:disabled { opacity: .35 !important; }
@@ -242,10 +242,11 @@ li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #
 .te-prompteur.tp-fond-clair .tp-secret::before { color: #b04a00; }
 .te-prompteur.tp-fond-clair .tp-para.passe { opacity: .2; }
 
-/* ===== 1.35.0 — Boutons de page et défilement toujours visibles (pas seulement au survol) =====
+/* ===== 1.35.0 / 1.36.0 — Boutons de page et défilement toujours visibles (pas seulement au survol) =====
    Boutons « page précédente / suivante » du journal Foundry ET pied de Monk's Enhanced Journal :
    fond doré plein, texte foncé, plus grands ; le survol éclaircit au lieu de la lueur rouge de Foundry. */
 :is(.journal-sheet, .journal-entry, .monks-enhanced-journal) :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]),
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]),
 .monks-enhanced-journal .enhanced-journal-footer :is(a, button):not(.te-coche-page) {
   background: linear-gradient(#ffe9a6, #d4a937) !important; color: #1a1a2a !important; -webkit-text-fill-color: #1a1a2a !important;
   border: 1px solid #1a1a2a !important; border-radius: 6px !important; box-shadow: 0 1px 4px rgba(0,0,0,.6) !important;
@@ -253,17 +254,17 @@ li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer;
 }
 :is(.journal-sheet, .journal-entry, .monks-enhanced-journal) :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]):hover:not(:disabled),
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]):hover:not(:disabled),
 .monks-enhanced-journal .enhanced-journal-footer :is(a, button):not(.te-coche-page):hover {
   background: linear-gradient(#fff6d0, #ffd76a) !important; color: #000 !important; -webkit-text-fill-color: #000 !important;
   text-shadow: none !important; box-shadow: 0 0 8px 2px #ffd76a !important;
 }
-:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]):disabled { opacity: .35 !important; cursor: default; }
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]):disabled,
+:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) footer.action-buttons :is(button, a):is([data-action="previousPage"], [data-action="nextPage"]):disabled { opacity: .35 !important; cursor: default; }
 /* Libellé ajouté par avancement.js quand le bouton n'a qu'une icône */
-.te-nav-libelle { white-space: nowrap; }
+.te-nav-libelle { white-space: nowrap; font-family: var(--font-body, sans-serif); font-weight: bold; }
 /* Barre de défilement des journaux : large et dorée, visible en permanence */
 :is(.journal-sheet, .journal-entry, .monks-enhanced-journal) :is(.journal-entry-pages, .journal-entry-content, .journal-sidebar, .scrollable, .editor-content) {
   scrollbar-width: auto; scrollbar-color: #d4a937 rgba(0,0,0,.35);
 }
-:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) ::-webkit-scrollbar { width: 12px; height: 12px; }
-:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) ::-webkit-scrollbar-thumb { background: #d4a937; border-radius: 6px; border: 2px solid rgba(0,0,0,.35); }
-:is(.journal-sheet, .journal-entry, .monks-enhanced-journal) ::-webkit-scrollbar-track { background: rgba(0,0,0,.25); }
+/* (pas de ::-webkit-scrollbar : ignorés par Chrome/Electron dès que scrollbar-color est défini) */

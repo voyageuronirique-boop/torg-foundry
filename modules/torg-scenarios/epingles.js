@@ -5,6 +5,7 @@ import { ouvrirExtrait } from "./lecteur.js";
 const MODE = "torg-scenarios";
 // Épingles colorées façon Fantasy Grounds (24/12, demande de Jérémy) : une même épingle, teintée selon son type.
 // Couleurs réglables dans Paramètres → Torg – Scénarios (« Couleur des épingles : … »).
+// 1.36.0 : pointe de la punaise au centre de l'image (là où Foundry ancre la note).
 // 1.35.0 : vraie punaise (icones/punaise.svg, fond transparent) ; l'ancienne goutte (epingle.svg) reste dans le module.
 export const ICONE_EPINGLE = `modules/${MODE}/icones/punaise.svg`;
 export const TYPES_EPINGLE = {
@@ -30,7 +31,8 @@ export function typeDeNote(n) {
 export function styleEpingle(type, scene) {
   const g = scene?.grid?.size || 100;
   // Petite punaise (28 à 40 px selon la grille) : sans le carré noir de Foundry (voir plus bas), elle reste très lisible.
-  return { texture: { src: ICONE_EPINGLE, tint: couleur(type) }, iconSize: Math.max(28, Math.min(40, Math.round(g * 0.4))), fontSize: 18 };
+  // 1.36.0 : la pointe est au centre de l'image (ancre de la note) et la punaise n'occupe que la moitié haute : taille doublée.
+  return { texture: { src: ICONE_EPINGLE, tint: couleur(type) }, iconSize: Math.max(56, Math.min(80, Math.round(g * 0.8))), fontSize: 18 };
 }
 // Restyle (et répare le lien) de toutes les notes du module, sur toutes les scènes
 export async function rafraichirEpingles() {
@@ -178,6 +180,13 @@ function sansCarre(note) {
   const ci = note.controlIcon; if (!ci) return;
   for (const g of [ci.bg, ci.border]) { if (!g) continue; g.visible = false; g.alpha = 0; }
 }
+// 1.36.0 : Foundry peut redessiner l'icône (texture chargée, survol) après notre passage : on recache au dessin
+// et à l'image suivante du survol. On ne touche qu'au fond et au cadre : le nom (tooltip) s'affiche toujours.
+Hooks.on("drawNote", (note) => { if (typeDeNote(note.document)) { try { sansCarre(note); } catch (e) { /* rien */ } } });
+Hooks.on("hoverNote", (note) => {
+  if (!typeDeNote(note.document)) return;
+  requestAnimationFrame(() => { try { if (!note.destroyed) sansCarre(note); } catch (e) { /* rien */ } });
+});
 Hooks.on("refreshNote", (note) => {
   const type = typeDeNote(note.document); if (!type) return;
   if (!game.user.isGM) { note.renderable = false; note.visible = false; return; }
@@ -194,15 +203,17 @@ Hooks.on("refreshNote", (note) => {
 // Double-clic façon Fantasy Grounds : une épingle Menace ouvre la fiche ; une épingle Musique fait
 // lecture → pause → reprise (là où on s'était arrêté) ; Maj + double-clic arrête le son (retour au début).
 // Les autres ouvrent leur page du journal (comportement normal de Foundry).
+// 1.36.0 : si le même son est dans plusieurs playlists, on prend d'abord celui qui joue, puis celui en pause, puis le premier.
 function trouverSon(nom) {
-  const cle = String(nom).toLowerCase();
+  const cle = String(nom).toLowerCase(), trouves = [];
   for (const pl of game.playlists) for (const so of pl.sounds) {
     let chemin = String(so.path ?? ""); try { chemin = decodeURIComponent(chemin); } catch { /* nom avec % */ }
     const f = chemin.split("/").pop().replace(/\.[a-z0-9]+$/i, "").toLowerCase();
-    if (f === cle || so.name?.toLowerCase() === cle) return { pl, so };
+    if (f === cle || so.name?.toLowerCase() === cle) trouves.push({ pl, so });
   }
-  return null;
+  return trouves.find(t => t.so.playing) ?? trouves.find(t => Number(t.so.pausedTime) > 0) ?? trouves[0] ?? null;
 }
+const misEnPause = new Set();   // uuid des sons mis en pause par une épingle (pour savoir si la reprise a perdu sa position)
 // "lecture", "pause" ou "arret"
 export function etatSon(nom) {
   const t = trouverSon(nom); if (!t) return "arret";
@@ -216,6 +227,7 @@ async function jouerSon(nom, { arreter = false } = {}) {
   try {
     if (arreter) {
       if (!so.playing && !(Number(so.pausedTime) > 0)) return ui.notifications.info(`🔇 ${so.name} est déjà arrêté.`);
+      misEnPause.delete(so.uuid);
       await pl.stopSound(so);
       if (Number(so.pausedTime) > 0) await so.update({ pausedTime: null });   // retour au début
       return ui.notifications.info(`⏹ ${so.name} arrêté (la prochaine lecture repart du début).`);
@@ -223,9 +235,11 @@ async function jouerSon(nom, { arreter = false } = {}) {
     if (so.playing) {   // pause : même méthode que le bouton pause des playlists de Foundry
       const pos = Number(so.sound?.currentTime);
       await so.update({ playing: false, pausedTime: Number.isFinite(pos) && pos > 0 ? pos : 0.01 });
+      misEnPause.add(so.uuid);
       return ui.notifications.info(`⏸ ${so.name} en pause. Double-clic : reprendre · Maj + double-clic : arrêter.`);
     }
     const reprise = Number(so.pausedTime) > 0;
+    if (misEnPause.delete(so.uuid) && !reprise) ui.notifications.warn(`Position de « ${so.name} » perdue (arrêté ailleurs ou monde rechargé) : il repart du début.`);
     if (/ambiance/i.test(pl.name)) for (const autre of pl.sounds) if (autre.playing && autre.id !== so.id) await pl.stopSound(autre);   // une ambiance à la fois
     await pl.playSound(so);
     ui.notifications.info(`${reprise ? "▶ Reprise" : "🎵"} ${so.name}. Double-clic : pause · Maj + double-clic : arrêter.`);

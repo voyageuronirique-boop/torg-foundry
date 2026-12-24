@@ -9340,6 +9340,7 @@ const PE = {
   creerBouton(app, classes) {
     const b = document.createElement("button");
     b.type = "button"; b.className = `${classes} te-plein-ecran fa-solid fa-expand`;
+    b.dataset.tooltip = "Plein écran (par-dessus la barre de macros)"; b.setAttribute("aria-label", b.dataset.tooltip);   // info-bulle dès la création
     for (const ev of ["pointerdown", "mousedown", "dblclick"]) b.addEventListener(ev, (e) => e.stopPropagation());   // ni glisser, ni réduire
     b.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); PE.basculer(app); });
     return b;
@@ -9360,6 +9361,8 @@ Hooks.on("getApplicationHeaderButtons", (app, boutons) => {
   if (!peActif() || app.options?.resizable === false || boutons.some(x => x.class === "te-plein-ecran-v1")) return;
   boutons.unshift({ label: "", class: "te-plein-ecran-v1", icon: "fa-solid fa-expand", onclick: () => PE.basculer(app) });
 });
+/* V1 : l'icône (⤢ / ⤡) et l'info-bulle suivent l'état à chaque rendu (le bouton est recréé par Foundry) */
+Hooks.on("renderApplication", (app) => { if (peActif()) try { PE.majBouton(app); } catch (e) { console.warn("Torg-MJ | plein écran (V1)", e); } });
 const peFerme = (app) => PE.avant.delete(app);
 Hooks.on("closeApplicationV2", peFerme);
 Hooks.on("closeApplication", peFerme);
