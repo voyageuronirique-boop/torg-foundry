@@ -317,6 +317,32 @@ li.card .te-poser:hover i { color: #000; }
 .te-mini .skills .skillAttr, .te-mini .skills .skillAdd, .te-mini .skills .skillMod, .te-mini .skills .skillFav { display: none; }
 .te-mini-bouton { margin-left: auto; }
 
+/* §37b Fiche de PJ sur petit écran (24/12, v1.180.0)
+   Le système Torg Eternity passe la fiche en « compact » dès qu'elle fait moins de 510 px de large OU moins de 650 px
+   de haut (ResizeObserver de torgeternityActorSheet.js). Sa règle compacte « .sheet-header div:last-child { display:none } »
+   cache alors tout l'en-tête (nom, cosm, axiomes, Blessures, Choc, Possibilités), et aussi le portrait, la Défense et l'XP.
+   Ici : on garde la mise en page compacte du système, mais ces informations ne sont plus jamais cachées ;
+   et si la fiche est assez large (cas « écran pas assez haut »), on remet la grille normale du système. */
+.sheet.actor.torgeternity.stormknight.compact .tab.stats .tabbody .sheet-header div:last-child { display: flex !important; }
+.sheet.actor.torgeternity.stormknight.compact .tab.stats .tabbody .sheet-header .sksheet.header.totalbox {
+  display: grid !important; white-space: normal; gap: 4px 6px; padding-left: 2px;
+}
+.sheet.actor.torgeternity.stormknight.compact .tab.stats .tabbody .sheet-header p { display: block !important; }
+.sheet.actor.torgeternity.stormknight.compact .tab.stats .tabbody > .defense { display: block !important; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image,
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .xp { display: flex !important; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image { max-height: 110px; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .sheet-header { order: 1; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .char_image { order: 2; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > .defense { order: 3; }
+.sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > * { order: 4; }
+/* La largeur de l'onglet décide de la mise en page, pas la hauteur de l'écran */
+.sheet.actor.torgeternity.stormknight .window-content > .tab.stats { container: te-fiche-pj / inline-size; }
+@container te-fiche-pj (min-width: 480px) {
+  .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats.active .tabbody { display: grid !important; }
+  .sheet.actor.torgeternity.stormknight.compact:not(.te-mini) .tab.stats .tabbody > * { order: 0 !important; }
+}
+
 /* §38 Journal de combat */
 #te-journal-combat .window-content { padding: 0; display: flex; flex-direction: column; background: #f6efdd; color: #1f1a14; font-size: 13px; }
 #te-journal-combat .te-jc-liste { flex: 1; overflow-y: auto; padding: 4px 6px; }
