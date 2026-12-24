@@ -359,6 +359,30 @@ globalThis.TorgScenarios = { ...(globalThis.TorgScenarios ?? {}), async annulerP
   ui.notifications.info("Anciens portraits remis.");
 } };
 
+// Une scène du scénario oubliée dans l'arborescence (illustration ajoutée après coup…) est rangée toute seule dans le bon acte :
+// l'acte est celui du chapitre du journal (« 1 – … », « 2 – … ») où la scène est citée pour la première fois, et elle se place
+// après la dernière scène de cet acte citée avant elle. L'ordre des actes de l'arborescence suit celui des chapitres.
+function completerArbo(json) {
+  const arbo = foundry.utils.deepClone(json.arbo ?? []);
+  const ranges = new Set(); const parcourir = (l) => l.forEach(d => { (d.scenes ?? []).forEach(id => ranges.add(id)); parcourir(d.sous ?? []); }); parcourir(arbo);
+  const ordre = new Map(), acteDe = new Map(); let acte = 0, rang = 0;
+  for (const p of json.pages ?? []) {
+    const m = /^(\d+)\s*[–-]/.exec(p.name ?? ""); if (m) acte = Number(m[1]);
+    for (const id of String(p.html ?? "").match(/Scene\.([A-Za-z0-9]{16})/g) ?? []) {
+      const sid = id.slice(6); if (ordre.has(sid)) continue;
+      ordre.set(sid, rang++); acteDe.set(sid, acte);
+    }
+  }
+  for (const sc of json.scenes ?? []) {
+    if (ranges.has(sc.id) || !acteDe.has(sc.id)) continue;
+    const d = arbo[acteDe.get(sc.id) - 1]; if (!d || !Array.isArray(d.scenes)) continue;
+    const o = ordre.get(sc.id);
+    let pos = 0; d.scenes.forEach((id, i) => { if ((ordre.get(id) ?? -1) < o) pos = i + 1; });
+    d.scenes.splice(pos, 0, sc.id); ranges.add(sc.id);
+  }
+  return arbo;
+}
+
 // Arborescence des scènes ({ arbo: [{ dossier, scenes: [ids dans l'ordre] }] }) : sous-dossiers en tri manuel
 // sous le dossier du scénario, scènes rangées dans l'ordre du récit. Fait une fois par version (réglage
 // « arboScenes ») ; une scène créée plus tard (image arrivée après coup) est rangée au chargement suivant.
@@ -564,7 +588,7 @@ async function installer(s) {
   if (!html) { console.warn(`${MOD} | ${s.fichier} introuvable (dossier torg-donnees)`); return; }
   const json = s.fichier.endsWith(".json") ? JSON.parse(html) : null;
   if (json?.scenes) await creerScenes(s, json.scenes);
-  if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1, json.arboRetirer);
+  if (json?.arbo) await rangerScenes(s, completerArbo(json), Number(json.arboVersion) || 1, json.arboRetirer);
   if (json?.importer) await importerActeurs(json.importer);
   if (json?.pnj) await creerPnj(s, json.pnj);
   if (json?.scenes) await reglerCosms(json.scenes);
