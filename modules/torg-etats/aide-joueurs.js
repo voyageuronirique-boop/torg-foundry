@@ -229,7 +229,7 @@ export const PAGES_AIDE = [
            fig("18-carte-menace", "Une carte de menace montrée par le MJ : petite, déplaçable, ✕ pour la fermer.")],
     html: `
 <ul>
-  <li><b>En français</b> : barre de droite → onglet <i class="fa-solid fa-gears"></i> <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> : Français → Enregistrer (Foundry se recharge). Si ta fiche est encore en anglais, accepte la question « Foundry en français ? » (ou bouton 🆘 → « 🇫🇷 Passer en français »), ou demande au MJ.</li>
+  <li><b>En français</b> : barre de droite → onglet <i class="fa-solid fa-gears"></i> <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> : Français → Enregistrer (Foundry se recharge). Si ta fiche est encore en anglais, accepte la question « Passer en français ? » (ou 🆘 → 🇫🇷 Passer en français), ou demande au MJ.</li>
   <li><b>Les dés 3D</b> : Paramètres → Dice So Nice → couleurs, taille, vitesse, ou les couper.</li>
   <li><b>Barre de droite</b> : la flèche en haut la replie ; tire son bord gauche pour l'élargir ou la rétrécir.</li>
   <li><b>Barre de raccourcis</b> : Paramètres → Torg – États lisibles → taille de la barre (60 à 100 %).</li>

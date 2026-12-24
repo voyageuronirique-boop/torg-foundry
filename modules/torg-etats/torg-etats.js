@@ -10457,7 +10457,7 @@ globalThis.TorgEcranEtat = { maj: () => EE.maj(), flash: () => EE.flash(), nivea
 Hooks.once("init", () => {
   game.settings.register(MOD, "modeSimplePerso", {
     name: "Mode simple pour moi (joueurs)",
-    hint: "Cache les onglets et outils inutiles pour jouer (Cartes, Objets, Tables, Compendiums…). L'onglet Playlists reste : c'est là que le joueur règle son volume.. Décoche si tu connais Foundry et veux tout voir. Sans effet pour le MJ.",
+    hint: "Cache les onglets et outils inutiles pour jouer (Cartes, Objets, Tables, Compendiums…). L'onglet Playlists reste : c'est là que le joueur règle son volume. Décoche si tu connais Foundry et veux tout voir. Sans effet pour le MJ.",
     scope: "client", config: true, type: Boolean, default: true, onChange: () => appliquerModeSimple(true)
   });
   game.settings.register(MOD, "rappelsTourPerso", {
