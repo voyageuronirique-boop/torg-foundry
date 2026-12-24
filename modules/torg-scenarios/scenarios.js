@@ -102,6 +102,8 @@ function reglagesMur(type) {
     "porte": { ...passe, door: CONST.WALL_DOOR_TYPES.DOOR, ds: CONST.WALL_DOOR_STATES.CLOSED }
   })[type] ?? null;
 }
+const REGLAGES_MURS = 2;
+const OBJETS_VUS = new Set(["statue", "vehicule", "tente", "rocher", "mat", "munitions"]);
 async function poserCartes(s, liste) {
   if (!globalThis.Scene) return;
   for (const sc of liste ?? []) {
@@ -112,7 +114,8 @@ async function poserCartes(s, liste) {
       if (!texte) { console.warn(`${MOD} | carte ${sc.carte} introuvable (dossier torg-donnees)`); continue; }
       const c = JSON.parse(texte), version = Number(c.version) || 1;
       const deja = scene.getFlag(MOD, "carte") ?? {};
-      const nouvelle = !(deja.fichier === sc.carte && (deja.version ?? 0) >= version);
+      // REGLAGES_MURS : quand la façon de poser les murs change dans le module, les murs du module sont refaits (jetons jamais touchés)
+      const nouvelle = !(deja.fichier === sc.carte && (deja.version ?? 0) >= version && (deja.reglages ?? 0) >= REGLAGES_MURS);
       const [iw, ih] = c.image_px ?? [scene.width, scene.height];
       const d = scene.dimensions, ox = d?.sceneX ?? 0, oy = d?.sceneY ?? 0;
       const kx = scene.width / iw, ky = scene.height / ih;
@@ -121,15 +124,22 @@ async function poserCartes(s, liste) {
       const aMoi = (doc) => doc.getFlag(MOD, "carte") === sc.carte;
       const bilan = [];
       if (nouvelle) {
+        const abime = (x) => x.getFlag?.("torg-etats", "degatsMur") || x.getFlag?.("torg-etats", "brechePts") || x.getFlag?.("torg-etats", "breche");
+        const garder = new Set(scene.walls.filter(x => aMoi(x) && abime(x)).map(x => x.getFlag(MOD, "objet")).filter(Boolean));
         // Ancienne version : on retire seulement ce que le module avait posé (jamais les jetons)
         for (const [type, coll] of [["Wall", scene.walls], ["Region", scene.regions], ["Note", scene.notes]]) {
-          const ids = coll?.filter(aMoi).map(x => x.id) ?? [];
+          // objet dont un mur a été percuté ou ouvert en brèche (torg-etats) : tous ses murs sont gardés tels quels
+          // et il n'est pas reposé, pour ne pas reboucher un trou fait en jeu
+          const ids = coll?.filter(x => aMoi(x) && !(type === "Wall" && garder.has(x.getFlag(MOD, "objet")))).map(x => x.id) ?? [];
           if (ids.length) await scene.deleteEmbeddedDocuments(type, ids);
         }
         // Murs : un segment par paire de points
         const murs = [];
         for (const m of [...(c.murs ?? []), ...(c.objets ?? []), ...(c.raccords ?? []).map(r => ({ ...r, type: "raccord" }))]) {
-          const r = reglagesMur(m.type); if (!r || !(m.pts?.length >= 2)) continue;
+          let r = reglagesMur(m.type); if (!r || !(m.pts?.length >= 2) || garder.has(m.id ?? null)) continue;
+          // Objet posé sur la carte (statue, colonne, véhicule, tente, rocher) : vue « limitée ». On voit l'objet lui-même
+          // (on traverse un seul de ses bords), mais pas ce qu'il cache derrière (le second bord arrête la vue).
+          if (OBJETS_VUS.has(m.type) && (c.objets ?? []).includes(m)) r = { ...r, sight: CONST.WALL_SENSE_TYPES.LIMITED, light: CONST.WALL_SENSE_TYPES.LIMITED };
           for (let i = 0; i < m.pts.length - 1; i++) {
             const [a, b] = [P(m.pts[i]), P(m.pts[i + 1])];
             if (a[0] === b[0] && a[1] === b[1]) continue;
@@ -228,7 +238,7 @@ async function poserCartes(s, liste) {
         bilan.push(`${faits?.length ?? 0} jeton(s)`);
       }
       if (manquants.length) ui.notifications.warn(`Carte « ${sc.nom} » : fiche(s) absente(s) du monde (${[...new Set(manquants)].join(", ")}) ; leurs jetons seront posés dès qu'elles existeront.`);
-      await scene.setFlag(MOD, "carte", { fichier: sc.carte, version, jetonsPoses: [...poses].filter(Boolean) });
+      await scene.setFlag(MOD, "carte", { fichier: sc.carte, version, reglages: REGLAGES_MURS, jetonsPoses: [...poses].filter(Boolean) });
       if (bilan.length) ui.notifications.info(`Carte « ${sc.nom} » : ${bilan.join(", ")}.`, { permanent: true });
     } catch (e) { console.error(`${MOD} | carte de la scène ${sc.nom}`, e); ui.notifications.error(`Carte de « ${sc.nom} » : pose impossible (voir la console F12).`); }
   }
