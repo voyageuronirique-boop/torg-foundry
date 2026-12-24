@@ -30,7 +30,7 @@ export const ETAPES_TUTO = [
     texte: "Souris : <b>molette</b> = zoom, <b>clic droit maintenu</b> = déplacer la vue. Pavé tactile : <b>pincer ou glisser à deux doigts</b> = zoom, <b>flèches du clavier</b> = déplacer la vue." },
   { id: "jeton", chap: "reperes", si: (c) => c.aJeton, prep: "jeton",
     cibles: [(c) => c.pastille, "#scene-navigation"], titre: "Ton jeton",
-    texte: "Ton personnage sur la carte (la carte vient de se centrer dessus). <b>Glisse-le</b> pour te déplacer. Perdu ? <b>Maj+T</b> ou clic sur <b>ta pastille</b>, ici, pour le retrouver." },
+    texte: "Ton personnage sur la carte (la carte vient de se centrer dessus). <b>Glisse-le</b> pour te déplacer (au pavé tactile : clique sur ton jeton, garde appuyé et glisse). Perdu ? <b>Maj+T</b> ou clic sur <b>ta pastille</b>, ici, pour le retrouver." },
   { id: "outils", chap: "reperes", requis: true, si: (c) => c.aScene, cibles: ["#scene-controls"], titre: "Les outils de gauche",
     texte: "La <b>flèche</b> (Jetons) sert à bouger et à cibler. La <b>règle</b> mesure une distance." },
   { id: "joueurs", chap: "reperes", requis: true, cibles: ["#players"], titre: "Les joueurs connectés",
@@ -42,7 +42,7 @@ export const ETAPES_TUTO = [
   { id: "ma-fiche", chap: "fiche", requis: true, cibles: ["#te-boutons-joueur .te-ma-fiche"], titre: "Ouvrir ma fiche",
     texte: "Ce bouton (ou <b>Maj+F</b>) ouvre ta fiche de personnage. Je l'ouvre pour toi à l'étape suivante." },
   { id: "fiche", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true, cibles: [(c) => c.fiche], titre: "Ta fiche",
-    texte: "La voici. Coupée ou trop petite ? <b>Tire le coin en bas à droite</b> pour l'agrandir, et remets le zoom du navigateur à 100 % (<b>Ctrl+0</b>). La fiche est <b>en anglais, c'est normal</b> : le jeu est installé en VO." },
+    texte: "La voici. Coupée ou trop petite ? Appuie sur <b>F11</b> (plein écran), puis <b>Ctrl et −</b> une ou deux fois ; <b>tire le coin en bas à droite</b> pour l'agrandir. <b>Ctrl+0</b> seulement si tu avais trop zoomé. La fiche est <b>en anglais, c'est normal</b> : le jeu est installé en VO." },
   { id: "attributs", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".attributes.block"), F(".attribut-list")], titre: "Tes attributs",
     texte: "Charisme, Agilité, Dextérité, Esprit, Force. Clic sur un attribut = un jet de cet attribut." },
@@ -54,7 +54,7 @@ export const ETAPES_TUTO = [
     texte: "Une fenêtre s'ouvre : <b>ne change rien</b>, clique <b>Roll</b> en bas. Le d20 roule et le <b>chat dit si c'est réussi</b>. Un 10 ou un 20 se relance tout seul. Lance quand le MJ te demande un test." },
   /* ---------- Attaquer et mon tour ---------- */
   { id: "cibler", chap: "combat", si: (c) => c.aScene, cibles: ["#board"], titre: "Cibler un ennemi",
-    texte: "Avant d'attaquer, choisis ta cible : <b>Ctrl + clic</b> sur son jeton (ou passe la souris dessus et appuie sur <b>T</b>). Une cible a des petites flèches autour. Ctrl + clic à nouveau = l'enlever." },
+    texte: "Avant d'attaquer, choisis ta cible : garde <b>Ctrl</b> enfoncé et clique sur le jeton de l'ennemi ; des <b>petites flèches</b> l'entourent : c'est ta cible. (Ou passe la souris dessus et appuie sur <b>T</b>.) Ctrl + clic à nouveau = l'enlever." },
   { id: "attaquer", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
     cibles: [F(".weapons-list.block"), F(".item-attackRoll"), "#hotbar"], titre: "Attaquer",
     texte: "Le plus simple : <b>glisse ton arme</b> (ici, ou depuis ta barre) <b>sur l'ennemi</b> : il est ciblé et le jet part. Sinon : cible l'ennemi, clic sur le <b>d20</b> à côté de l'arme, puis <b>Roll</b>. Le chat montre touché ou raté, et les dommages." },
@@ -77,7 +77,7 @@ export const ETAPES_TUTO = [
     texte: "Le Choc, c'est être sonné : s'il dépasse ton maximum (ton <b>Esprit</b>), tu es <b>KO</b>. Il part tout seul après le combat." },
   { id: "blessures", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".woundsbox"), F('[name="system.wounds.value"]')], titre: "Les Blessures",
-    texte: "Les vraies blessures : <b>−1 à tous tes jets par Blessure</b> (−3 au plus). Au-delà de ton maximum, tu es hors de combat. Elles se comptent toutes seules." },
+    texte: "<b>−1 à tous tes jets par Blessure</b> (−3 au plus). Touché ? Dans le <b>Chat</b>, sous l'attaque : <b>Damage</b> = tu prends les dégâts ; <b>Soak</b> = tu essaies de les réduire avec 1 Possibilité : lance le dé (<b>Roll</b>), clique <b>Apply Soak</b>, puis <b>Damage</b> s'il en reste." },
   { id: "etats", chap: "survie", si: (c) => c.aScene, titre: "Les états (Déstabilisé, Vulnérable…)",
     texte: "Un état, c'est un petit malus passager. <b>Clic sur ton jeton</b> : un bandeau dit lequel et ce qu'il fait. Il part tout seul." },
 
@@ -86,7 +86,7 @@ export const ETAPES_TUTO = [
     cibles: [F('[data-action="openHand"]'), F(".open-hand")], titre: "Ta main de cartes",
     texte: "Cette icône (ou <b>H</b>) ouvre ta main : 4 cartes <b>Destin</b> (bonus, relances, coups de théâtre) et ta carte <b>Cosm</b>. Hors combat, joue une carte quand tu veux : bouton <b>▶ Play</b> sous la carte. Tes cartes sont <b>toujours là</b>, pas dans un onglet de droite." },
   { id: "reserve", chap: "cartes", titre: "La Réserve en combat",
-    texte: "En combat, on ne joue plus depuis la main : à la fin de ton tour, ta main s'ouvre, clique <b>Poser</b> sous <b>une</b> carte pour la mettre en <b>Réserve</b> (case <b>In Pool?</b>). Les cartes en Réserve se jouent ensuite à tout moment." },
+    texte: "En combat : à la <b>fin de ton tour</b>, ta main s'ouvre ; clique <b>Poser</b> sous <b>une</b> carte pour la mettre en <b>Réserve</b> (la case <b>In Pool?</b> se coche). Pour la jouer ensuite : ouvre ta main (<b>H</b>) et clique <b>▶ Play</b> sur la carte cochée." },
 
   /* ---------- Chat, barre et boutons ---------- */
   { id: "chat", chap: "table", prep: "chat", requis: true,
@@ -119,7 +119,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jet", "attaquer", "possibilites", "main", "reserve", "combat", "blessures", "onglets-droite", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [
@@ -144,12 +144,16 @@ export const OU_EST = [
     aide: "Camp contre camp. Ton camp joue ? Vas-y quand le MJ l'annonce, puis clique le ✔ à côté de ton nom (ou Done)." },
   { id: "rattraper", label: "🎲 Rattraper un jet raté (Possibilité)", icone: "fa-star", faire: "chat", cibles: [(c) => c.dernierePoss, '#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'],
     aide: "Sous ton résultat dans le chat : bouton Possibility. Un second dé s'ajoute (moins de 10 compte pour 10)." },
+  { id: "touche", label: "💥 Je suis touché", icone: "fa-burst", faire: "chat", cibles: [(c) => c.dernierSoak, '#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'],
+    aide: "Sous l'attaque, dans le Chat : Damage = tu prends les dégâts ; Soak = tu les réduis avec 1 Possibilité : lance le dé (Roll), clique Apply Soak, puis Damage s'il en reste." },
   { id: "chat", label: "Le chat (résultats des jets)", icone: "fa-comments", faire: "chat", cibles: ['#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'] },
   { id: "barre", label: "Ma barre de raccourcis", icone: "fa-table-cells", cibles: ["#hotbar"] },
   { id: "adjust", label: "La case Adjust (bonus du MJ)", icone: "fa-plus-minus", cibles: ["#te-ajust"] },
   { id: "livre", label: "Le livre d'aide", icone: "fa-book-open", faire: "livre", cibles: ["#te-boutons-joueur .te-aide-btn"] },
   { id: "mj", label: "Parler au MJ", icone: "fa-hand", faire: "mj", cibles: [] },
   { id: "ecran", label: "🖥️ Mon écran est trop petit", icone: "fa-display", faire: "ecran", cibles: [] },
+  { id: "onglet", label: "🗂️ Il me manque un onglet", icone: "fa-folder-open", faire: "info", cibles: [],
+    aide: "C'est le mode simple. Pour tout voir : Paramètres → Configurer les paramètres → Torg – États lisibles → décoche « Mode simple pour moi »." },
   { id: "rappels", label: "⚔️ Rappels de combat (« C'est à toi »)", icone: "fa-bell", faire: "rappels", cibles: [] },
   { id: "perf", label: "Mon ordinateur rame", icone: "fa-gauge-simple", faire: "perf", cibles: [] },
   { id: "tuto", label: "Relancer le tuto", icone: "fa-graduation-cap", faire: "tuto", cibles: [] }

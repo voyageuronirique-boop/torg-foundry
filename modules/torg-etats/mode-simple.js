@@ -6,7 +6,7 @@
    (ordre du suivi) qui n'a pas encore joué (system.turnTaken) et n'attend pas (statut « waiting »). */
 
 // Onglets de la barre latérale (noms Foundry v13/v14 : Sidebar.TABS)
-export const ONGLETS_GARDES = ["chat", "combat", "actors", "journal", "settings"];
+export const ONGLETS_GARDES = ["chat", "combat", "actors", "journal", "macros", "settings"];
 export const ONGLETS_MASQUES = ["cards", "items", "tables", "playlists", "compendium", "scenes"];
 // Seuls les onglets connus et inutiles sont masqués : un onglet ajouté par un module reste visible.
 export function ongletsAMasquer(presents) {
@@ -14,7 +14,8 @@ export function ongletsAMasquer(presents) {
 }
 
 // Contrôles de scène gardés (v13/v14 : « tokens » contient sélection, cible et règle ; v12 : « token », « measure »)
-export const CONTROLES_GARDES = ["tokens", "token", "measure"];
+// « regions » et « templates » : gabarits de zone (grenade, souffle…) ; en v14 ils passent par l'outil Régions
+export const CONTROLES_GARDES = ["tokens", "token", "measure", "templates", "regions"];
 // controls : objet { nom: SceneControl } (v13+) ou tableau [{ name }] (v12). Renvoie les noms masqués.
 export function filtrerControles(controls) {
   const masques = [];
@@ -43,25 +44,35 @@ export function aMoiDeJouer(turns) {
   return (turns ?? []).find(t => t && t.mien && !t.turnTaken && !t.isWaiting && t.disposition === camp) ?? null;
 }
 
+// Est-ce mon personnage ? Le mien (game.user.character) ou un acteur dont je suis propriétaire nommément
+// (niveau 3 = OWNER, ce que pose « jouer pour un absent ») ; le droit « par défaut » ne compte pas.
+export function estMonActeur(actor, userId, characterId) {
+  if (!actor) return false;
+  if (characterId && actor.id === characterId) return true;
+  return Number(actor.ownership?.[userId]) === 3;
+}
+
 // Compteur par utilisateur : { rounds: ["combatId:round", …], fini }. Compte les rounds où le rappel a été montré.
+// 2 rounds avec l'encart complet, puis 1 round avec un encart court (« dernier rappel »), puis plus rien.
 export function etatVide() { return { rounds: [], fini: false }; }
 export function normaliser(etat) {
   const r = Array.isArray(etat?.rounds) ? etat.rounds.filter(x => typeof x === "string") : [];
   return { rounds: r, fini: !!etat?.fini };
 }
-// Le rappel peut-il s'afficher pour ce round ? Renvoie { montrer, etat, change }.
-// Le même round peut se remontrer (rechargement, 2e personnage) sans être recompté.
+// Le rappel peut-il s'afficher pour ce round ? Renvoie { montrer, mode: "complet" | "court" | null, etat, change }.
+// Le même round peut se remontrer (rechargement, 2e personnage) sans être recompté ; l'encart court ne sert qu'une fois.
 export function decider(etat, combatId, round, max = ROUNDS_RAPPEL) {
   const e = normaliser(etat);
-  if (!combatId || !(Number(round) >= 1)) return { montrer: false, etat: e, change: false };
+  const rep = (mode, change) => ({ montrer: !!mode, mode, etat: e, change });
+  if (!combatId || !(Number(round) >= 1)) return rep(null, false);
   const cle = `${combatId}:${Number(round)}`;
-  if (e.rounds.includes(cle)) return { montrer: !e.fini, etat: e, change: false };
-  if (e.fini || e.rounds.length >= max) {
-    const change = !e.fini; e.fini = true;
-    return { montrer: false, etat: e, change };
-  }
+  const idx = e.rounds.indexOf(cle);
+  if (idx >= 0) return rep(!e.fini && idx < max ? "complet" : null, false);
+  if (e.fini) return rep(null, false);
   e.rounds.push(cle);
-  return { montrer: true, etat: e, change: true };
+  if (e.rounds.length <= max) return rep("complet", true);
+  e.fini = true;
+  return rep("court", true);
 }
 
 // Conditions générales d'affichage (hors « à moi de jouer »)
@@ -72,10 +83,12 @@ export function rappelPermis({ estMJ, fonctionMJ, perso, demarre, round }) {
 // Contenu de l'encart (texte court, HTML sûr : aucune donnée extérieure sauf le nom échappé par l'appelant)
 export function lignesRappel() {
   return [
-    "<b>Cible</b> l'ennemi : <b>Ctrl + clic</b> sur son jeton (ou survole-le et appuie sur <b>T</b>).",
+    "<b>Bouge</b> : glisse ton jeton (si tu veux).",
+    "<b>Cible</b> l'ennemi : garde <b>Ctrl</b> enfoncé et clique sur son jeton (ou survole-le et appuie sur <b>T</b>).",
     "<b>Glisse ton arme</b> sur lui. Ou : le <b>d20</b> à côté de l'arme, puis <b>Roll</b>.",
-    "Raté ? Bouton <b>Possibility</b> sous ton jet, dans le chat.",
-    "Fini ? Coche le <b>✔</b> à côté de ton nom (suivi de combat) ou <b>Done</b>."
+    "Raté ? Ouvre l'onglet <b>Chat</b> (la bulle, à droite), puis <b>Possibility</b> sous ton jet.",
+    "Fini ? <b>✔</b> à côté de ton nom. Puis, si tu veux, pose une carte : <b>Poser</b> sous la carte dans ta main."
   ];
 }
-export const RAPPEL_CARTES = "Cartes : hors combat, depuis ta <b>main</b> (H) ; en combat, celles de ta <b>Réserve</b>.";
+export const RAPPEL_COURT = "Cible → arme → <b>✔</b> → poser une carte. C'est le dernier rappel. Pour les revoir : <b>🆘 → Rappels de combat</b>.";
+export const RAPPEL_CARTES = "Cartes : ta <b>main</b> (H). En combat, on joue celles posées en <b>Réserve</b> (case <b>In Pool?</b>) avec <b>▶ Play</b>.";

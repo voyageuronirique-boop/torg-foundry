@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 10;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 11;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -56,20 +56,20 @@ export const PAGES_AIDE = [
            fig("04-jet-chat", "Le résultat dans le chat : total, niveau de succès, et les boutons pour l'améliorer.")],
     html: `
 <ol>
-  <li>Clique sur une compétence (fiche ou barre de raccourcis). La fenêtre s'ouvre : vérifie le <b>ND</b> et les modificateurs, puis <b>Lancer</b>.</li>
+  <li>Clique sur une compétence (fiche ou barre de raccourcis). La fenêtre s'ouvre : vérifie le <b>ND</b> et les modificateurs, puis clique <b>Roll</b> en bas.</li>
   <li>Le d20 est lancé. Sur <b>10 ou 20</b>, il est relancé et s'additionne. Le total du dé donne un <b>bonus</b>, ajouté à ta compétence : la ligne <b>🎲 Dé → bonus</b> sous chaque jet le montre, et le bouton <i class="fa-solid fa-dice-d20"></i> en bas à gauche (ou <kbd>Maj</kbd>+<kbd>B</kbd>) affiche la table en permanence.</li>
   <li>Le chat affiche le résultat : <b>Échec</b>, <b>Simple</b> (atteint le ND), <b>Supérieur</b> (+5), <b>Spectaculaire</b> (+10).</li>
 </ol>
-<p><b>Pas satisfait ?</b> Sous le résultat, tu peux encore cliquer <b>Possibilité</b>, jouer une carte <b>Héros</b> ou <b>Drame</b>, ou ajouter un bonus : le total est recalculé.</p>
+<p><b>Pas satisfait ?</b> Sous le résultat, tu peux encore cliquer <b>Possibility</b> (dépenser une Possibilité), jouer une carte <b>Héros</b> ou <b>Drame</b>, ou ajouter un bonus : le total est recalculé.</p>
 <p class="te-tuto-regle">Règles p.108-109 (tests, ND, niveaux de succès). Un <b>1</b> au premier dé = échec critique.</p>` },
 
   { n: 4, titre: "Les Possibilités", icone: "fa-star",
-    figs: [fig("05-possibilites", "Tes Possibilités en haut de la fiche, et le bouton « Possibilité » sous un jet.")],
+    figs: [fig("05-possibilites", "Tes Possibilités en haut de la fiche, et le bouton « Possibility » sous un jet.")],
     html: `
 <ul>
   <li>Tu commences chaque <b>Acte</b> avec <b>3 Possibilités</b>.</li>
-  <li><b>Relancer</b> : après un jet, clique <b>Possibilité</b> sous le résultat. Un second dé s'ajoute ; s'il fait moins de 10, il compte pour <b>10</b>. Une seule Possibilité par action.</li>
-  <li><b>Annuler des dommages</b> : quand tu es touché, dépense une Possibilité et fais un test de <b>Réalité</b> (ND 10), même KO. Simple : 1 Blessure + tout le Choc. Supérieur : 2 Blessures. Spectaculaire : tout. Le bouton est sur le message des dommages.</li>
+  <li><b>Relancer</b> : après un jet, clique <b>Possibility</b> sous le résultat, dans le Chat. Un second dé s'ajoute ; s'il fait moins de 10, il compte pour <b>10</b>. Une seule Possibilité par action.</li>
+  <li><b>Annuler des dommages</b> : quand tu es touché, dépense une Possibilité et fais un test de <b>Réalité</b> (ND 10), même KO. Simple : 1 Blessure + tout le Choc. Supérieur : 2 Blessures. Spectaculaire : tout. Le bouton s'appelle <b>Soak</b>, sous l'attaque dans le Chat (voir la page Dommages).</li>
   <li>Un personnage <b>Déconnecté</b> ne peut plus dépenser de Possibilités (voir la page Réalité).</li>
 </ul>
 <p class="te-tuto-regle">Règles p.110 (Possibilités) et p.117 (annulation des dommages).</p>` },
@@ -128,6 +128,7 @@ export const PAGES_AIDE = [
 <ul>
   <li><b>Choc</b> : la fatigue et les coups légers. Au-delà de ton maximum (en général ton Esprit) : <b>KO</b>.</li>
   <li><b>Blessures</b> : les vrais coups. Chacune donne <b>−1</b> à tous tes tests (−3 au maximum). Au-delà de 3 : test de <b>Défaite</b> (Force ou Esprit, le plus faible).</li>
+  <li><b>Touché ?</b> Dans le <b>Chat</b>, sous l'attaque : <b>Damage</b> = tu prends les dégâts ; <b>Soak</b> = tu essaies de les réduire avec 1 Possibilité : lance le dé (<b>Roll</b>), clique <b>Apply Soak</b>, puis <b>Damage</b> s'il en reste. Rien ne se compte tout seul : c'est toi qui cliques. Bouton <b>🆘</b> → « 💥 Je suis touché ».</li>
   <li><b>KO</b> : plus aucune action, ni Possibilité, ni carte, pendant 30 minutes ou jusqu'à la fin de la Scène.</li>
   <li><b>Souffler</b> : en combat, renoncer à tout ton tour = récupérer 2 points de Choc (pas au contact d'un ennemi).</li>
 </ul>
@@ -253,9 +254,9 @@ export const PAGES_AIDE = [
 <p><i>Mots-clés : écran trop petit, fenêtre trop petite, fiche coupée, fiche à moitié, je ne vois pas mes cartes, je ne vois pas la barre, zoom, message rouge 1024 × 768, résolution, tout est trop gros, rien ne rentre.</i></p>
 <p>Foundry a besoin d'une fenêtre d'au moins <b>1024 × 768</b>. En dessous, la fiche se tasse (le haut avec tes Blessures, ton Choc et tes Possibilités disparaît), les cartes ou la barre du bas sortent de l'écran, et un <b>message rouge</b> peut s'afficher.</p>
 <ol>
-  <li><kbd>Ctrl</kbd>+<kbd>0</kbd> : remet le zoom du navigateur à 100 %.</li>
   <li><kbd>F11</kbd> : plein écran du navigateur (les onglets et la barre des tâches disparaissent, on gagne de la hauteur). <kbd>F11</kbd> de nouveau pour revenir.</li>
   <li><kbd>Ctrl</kbd>+<kbd>−</kbd> une ou deux fois : tout devient un peu plus petit, mais tout rentre (90 %, 80 %).</li>
+  <li><kbd>Ctrl</kbd>+<kbd>0</kbd> seulement si tu avais trop zoomé : remet le zoom du navigateur à 100 %.</li>
   <li>Windows : clic droit sur le bureau → <b>Paramètres d'affichage</b> → <b>Échelle</b> à 100 % ou 125 % ; <b>Résolution</b> : celle marquée « recommandée ».</li>
   <li>La fiche est encore coupée ? Tire son coin en bas à droite pour l'agrandir.</li>
 </ol>

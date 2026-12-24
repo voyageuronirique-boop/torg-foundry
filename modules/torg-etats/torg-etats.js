@@ -77,7 +77,7 @@ function sansFlou(o) {
 
 import { EXPLICATIONS } from "./explications.js";
 import { niveauEtat, blessureInfligee, modeAnimation } from "./ecran-etat.js";
-import { ONGLETS_MASQUES, ongletsAMasquer, filtrerControles, CONTROLES_GARDES, aMoiDeJouer, decider, etatVide, rappelPermis, lignesRappel, RAPPEL_CARTES } from "./mode-simple.js";
+import { ONGLETS_MASQUES, ongletsAMasquer, filtrerControles, CONTROLES_GARDES, aMoiDeJouer, estMonActeur, decider, etatVide, rappelPermis, lignesRappel, RAPPEL_CARTES, RAPPEL_COURT } from "./mode-simple.js";
 import "./aide-joueurs.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
@@ -1331,6 +1331,15 @@ function marquerDernierePoss() {
   b.setAttribute("data-te-poss", "1");
   return "[data-te-poss]";
 }
+// Le dernier bouton « Soak » visible dans le chat (sous l'attaque qui m'a touché)
+function marquerDernierSoak() {
+  document.querySelectorAll("[data-te-soak]").forEach(e => e.removeAttribute("data-te-soak"));
+  const b = [...document.querySelectorAll('#chat [data-action="soakDam"], .chat-log [data-action="soakDam"]')]
+    .filter(x => x.getClientRects().length && !x.classList.contains("hidden")).at(-1);
+  if (!b) return null;
+  b.setAttribute("data-te-soak", "1");
+  return "[data-te-soak]";
+}
 function ctxTuto() {
   const sc = canvas?.ready ? canvas.scene : null;
   let aJeton = false;
@@ -1339,7 +1348,7 @@ function ctxTuto() {
   return {
     aPerso: !!game.user.character, aScene: !!sc, aJeton, modeSimple: modeSimpleActif(),
     fiche: s ? `#${CSS.escape(s.id)}` : null,
-    pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss()
+    pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss(), dernierSoak: marquerDernierSoak()
   };
 }
 // L'élément est-il vraiment à l'écran ? (présent et affiché)
@@ -1528,6 +1537,7 @@ async function montrerOuEst(id) {
     case "mj": return parlerAuMJ();
     case "perf": return ouvrirPerf();
     case "rappels": return RT.reactiver();
+    case "info": return ui.notifications.info(ent.aide);
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
   if (sel) surligner(sel, "C'est ici !");
@@ -1830,9 +1840,9 @@ class FenetreEcran extends foundry.applications.api.ApplicationV2 {
     return `<div class="te-ecran">${verdict}
       <p>Essaie, dans l'ordre (puis <b>Revérifier</b>) :</p>
       <ol>
-        <li><kbd>Ctrl</kbd>+<kbd>0</kbd> : remet le zoom du navigateur à 100 % (zoom actuel ≈ ${e.zoom} %, échelle de Windows comprise).</li>
         <li><kbd>F11</kbd> : plein écran (F11 à nouveau pour en sortir).</li>
-        <li><kbd>Ctrl</kbd>+<kbd>−</kbd> : dézoomer (90 %, 80 %…) si c'est encore trop juste.</li>
+        <li><kbd>Ctrl</kbd>+<kbd>−</kbd> une ou deux fois : dézoomer (90 %, 80 %) si c'est encore trop juste.</li>
+        <li><kbd>Ctrl</kbd>+<kbd>0</kbd> seulement si tu avais trop zoomé : remet le zoom à 100 % (zoom actuel ≈ ${e.zoom} %, échelle de Windows comprise).</li>
         <li>Windows : <b>clic droit sur le bureau → Paramètres d'affichage → Échelle</b> : 100 % ou 125 %.</li>
       </ol>
       <div class="te-fct-boutons">
@@ -4432,7 +4442,7 @@ const FONCTIONS_TORG = [
     ["verifEcran", "Vérifier la taille de la fenêtre des joueurs à la connexion (conseils + MJ prévenu)"],
     ["tuto", "Tuto de la première heure des joueurs (🎓 Tuto) et bouton « 🆘 Où est… ? »"],
     ["modeSimple", "Mode simple des joueurs : barre de droite réduite à Chat, Combat, Acteurs, Journal, Paramètres ; outils de gauche réduits à Jetons et mesure (chaque joueur peut le décocher pour lui)"],
-    ["rappelsTour", "Rappels « C'est à toi » pendant les 2 premiers rounds de combat de chaque joueur (réactivables par 🆘)"],
+    ["rappelsTour", "Rappels « C'est à toi » pendant les 2 premiers rounds de combat de chaque joueur, puis un dernier rappel court (réactivables par 🆘)"],
     ["sceneEssai", "Bouton « Remettre la scène d'essai » dans les outils Jetons (MJ) + macro"],
     ["ecranEtat", "Écran qui réagit à l'état du héros (bord rouge chez le joueur blessé, bref flash quand un PJ prend une Blessure)"],
     ["pleinEcran", "Bouton « Plein écran » dans l'en-tête des fenêtres (MJ) : toute la fenêtre du navigateur, par-dessus la barre de macros"]]]
@@ -10071,20 +10081,23 @@ class FenetrePerf extends foundry.applications.api.ApplicationV2 {
   async _renderHTML() {
     let choisi = ""; try { choisi = game.settings.get(MOD, "perfProfil"); } catch (e) {}
     const inf = infosPoste();
-    const premiere = this.options.premiere ? `<p class="te-perf-intro"><b>Première connexion :</b> choisis selon ton ordinateur. Tu pourras changer quand tu veux (bouton <i class="fa-solid fa-gauge-simple"></i> en bas à gauche, 🆘 → « Mon ordinateur rame », ou <b>/pc</b> dans le chat).</p>` : "";
+    const premiere = this.options.premiere ? `<p class="te-perf-intro"><b>Choisis une des trois cases.</b> Tu ne sais pas ? Prends celle marquée « conseillé ». Tu pourras changer quand tu veux (bouton <i class="fa-solid fa-gauge-simple"></i> en bas à gauche, 🆘 → « Mon ordinateur rame », ou <b>/pc</b> dans le chat).</p>` : "";
     const cartes = Object.entries(PERF_TEXTES).map(([k, t]) => `
       <button type="button" class="te-perf-carte ${choisi === k ? "choisi" : ""}" data-profil="${k}">
         <span class="te-perf-titre"><i class="fa-solid ${t.icone}"></i> ${t.titre}
           ${choisi === k ? '<span class="te-perf-badge">✔ ton choix</span>' : ""}${inf.conseil === k ? '<span class="te-perf-badge conseil">conseillé</span>' : ""}</span>
         <span class="te-perf-resume">${t.resume}</span>
-        <ul>${t.coupe.map(c => `<li>${c}</li>`).join("")}</ul>
       </button>`).join("");
+    // le détail de ce que coupe chaque case : replié (on choisit sans tout lire)
+    const details = `<details class="te-perf-details"><summary>Ce que change chaque case (détails)</summary>${Object.values(PERF_TEXTES).map(t =>
+      `<p><b>${t.titre}</b></p><ul>${t.coupe.map(c => `<li>${c}</li>`).join("")}</ul>`).join("")}</details>`;
     const poste = [inf.memoire ? `${inf.memoire} Go de mémoire${inf.memoire >= 8 ? " ou plus" : ""}` : null, inf.coeurs ? `${inf.coeurs} cœurs` : null,
       inf.gpu ? `graphisme : ${echapperPerf(inf.gpu)}${inf.logiciel ? " (sans carte graphique)" : ""}` : null].filter(Boolean).join(" · ");
     return `<div class="te-perf">
       ${premiere}
       <p class="te-note">Ça ne change <b>que sur cet ordinateur</b> : les autres joueurs et le MJ gardent tout. ${choisi ? "" : "Pas encore choisi : tout est affiché."}</p>
       <div class="te-perf-cartes">${cartes}</div>
+      ${details}
       <fieldset class="te-perf-mesure"><legend>Mesurer</legend>
         <p class="te-note">${poste || "Le navigateur ne dit rien de l'ordinateur."}</p>
         <button type="button" data-mesurer><i class="fa-solid fa-stopwatch"></i> Mesurer maintenant (2 secondes)</button>
@@ -10134,9 +10147,12 @@ Hooks.once("ready", () => {
   if (game.user.isGM) return;
   let deja = true; try { deja = game.settings.get(MOD, "perfDemande") || !!game.settings.get(MOD, "perfProfil"); } catch (e) {}
   if (deja) return;
-  setTimeout(() => {
+  // d'abord la fenêtre « écran trop petit » (ouverte à 2,5 s si besoin) : on attend qu'elle soit fermée
+  const tenter = (n = 0) => {
+    try { if (n < 400 && foundry.applications.instances?.get("te-ecran")?.rendered) return setTimeout(() => tenter(n + 1), 1500); } catch (e) {}
     try { ouvrirPerf({ premiere: true }); game.settings.set(MOD, "perfDemande", true); } catch (e) { console.warn("Torg-MJ | qualité graphique", e); }
-  }, 2500);
+  };
+  setTimeout(tenter, 3500);
 });
 Hooks.on("chatMessage", (_log, message) => {
   const m = String(message ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim().toLowerCase();
@@ -10386,7 +10402,7 @@ Hooks.once("init", () => {
   });
   game.settings.register(MOD, "rappelsTourPerso", {
     name: "Rappels « C'est à toi » en combat (pour moi)",
-    hint: "Pendant tes 2 premiers rounds de combat, un petit encart rappelle quoi faire quand ton camp joue. Décoche pour ne pas l'avoir.",
+    hint: "Pendant tes 2 premiers rounds de combat (puis un dernier rappel court), un petit encart rappelle quoi faire quand ton camp joue. Décoche pour ne pas l'avoir.",
     scope: "client", config: true, type: Boolean, default: true, onChange: () => RT.evaluer()
   });
 });
@@ -10433,7 +10449,7 @@ Hooks.on("renderSidebar", () => setTimeout(appliquerOngletsSimples, 0));
 Hooks.once("ready", () => { appliquerModeSimple(true); setTimeout(appliquerOngletsSimples, 1500); });
 
 const RT = {
-  _cle: null,
+  _cle: null, _court: null,
   permis() {
     const c = game.combat;
     let perso = true; try { perso = game.settings.get(MOD, "rappelsTourPerso"); } catch (e) {}
@@ -10444,23 +10460,25 @@ const RT = {
     const turns = (c.turns ?? []).map(t => ({
       id: t.id, nom: t.name, disposition: t.token?.disposition ?? null,
       turnTaken: !!t.turnTaken, isWaiting: !!t.isWaiting,
-      mien: !!(t.isOwner && t.actor?.hasPlayerOwner)
+      mien: estMonActeur(t.actor, game.user.id, game.user.character?.id)
     }));
     return aMoiDeJouer(turns);
   },
   fermer() { document.getElementById("te-rappel-tour")?.remove(); },
   _ferme: null,
   _cleTour(moi) { return `${game.combat?.id}:${game.combat?.round}:${moi?.id}`; },
-  montrer(moi) {
+  montrer(moi, mode = "complet") {
     if (RT._ferme === RT._cleTour(moi)) return;   // fermé à la main pour ce tour : on ne le remontre pas
     let el = document.getElementById("te-rappel-tour");
-    if (el && el.dataset.combattant === moi.id) return;
+    if (el && el.dataset.combattant === moi.id && el.dataset.mode === mode) return;
     el?.remove();
     el = document.createElement("div");
-    el.id = "te-rappel-tour"; el.dataset.combattant = moi.id;
+    el.id = "te-rappel-tour"; el.dataset.combattant = moi.id; el.dataset.mode = mode;
     el.setAttribute("role", "status");
     if (perfNiv() > 0) el.classList.add("te-anim");
-    el.innerHTML = `<button type="button" class="te-rt-fermer" data-tooltip="Fermer"><i class="fa-solid fa-xmark"></i></button>
+    const fermer = `<button type="button" class="te-rt-fermer" data-tooltip="Fermer"><i class="fa-solid fa-xmark"></i></button>`;
+    if (mode === "court") el.innerHTML = `${fermer}<div class="te-rt-titre">⚔️ À toi, ${echapper(moi.nom ?? "")} !</div><div>${RAPPEL_COURT}</div>`;
+    else el.innerHTML = `${fermer}
       <div class="te-rt-titre">⚔️ C'est à toi, ${echapper(moi.nom ?? "")} !</div>
       <ol>${lignesRappel().map(l => `<li>${l}</li>`).join("")}</ol>
       <div class="te-rt-cartes">${RAPPEL_CARTES}</div>`;
@@ -10475,17 +10493,20 @@ const RT = {
       if (!moi) return RT.fermer();
       const c = game.combat, cle = `${c.id}:${c.round}`;
       const d = decider(game.user.getFlag(MOD, "rappelsTour") ?? etatVide(), c.id, c.round);
-      if (d.change && RT._cle !== cle + (d.montrer ? "" : ":fin")) {
-        RT._cle = cle + (d.montrer ? "" : ":fin");
+      // le court reste affiché pendant son round, même après l'écriture du flag « fini »
+      if (RT._court === cle) return RT.montrer(moi, "court");
+      if (d.change && RT._cle !== cle) {
+        RT._cle = cle;
+        if (d.mode === "court") RT._court = cle;
         await game.user.setFlag(MOD, "rappelsTour", d.etat);
       }
-      if (d.montrer) RT.montrer(moi); else RT.fermer();
+      if (d.montrer) RT.montrer(moi, d.mode); else RT.fermer();
     } catch (e) { console.warn("Torg-MJ | rappels de tour", e); }
   },
   async reactiver() {
     try {
       await game.user.setFlag(MOD, "rappelsTour", etatVide());
-      RT._cle = null; RT._ferme = null;
+      RT._cle = null; RT._ferme = null; RT._court = null;
       if (game.settings.get(MOD, "rappelsTourPerso") === false) await game.settings.set(MOD, "rappelsTourPerso", true);
       if (!actif("rappelsTour")) return ui.notifications.info("Les rappels de combat sont coupés par le MJ (Fonctions Torg-MJ).");
       ui.notifications.info("Rappels de combat réactivés : ils s'afficheront pendant tes 2 prochains rounds de combat.");
