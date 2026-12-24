@@ -44,6 +44,7 @@ const PERF_SEUILS = {
   contradiction: 1,   // écran noir et blanc qui tremble
   traces: 1,          // traces de combat (sang, impacts…) affichées chez moi (les flammes restent visibles)
   sonsExtra: 1,       // 2e son d'un coup (coup lourd, éboulement)
+  balayage: 1,       // projecteur qui balaie (sinon : fixe ; la lumière reste)
   animExtra: 2        // détails des animations : balles 4 et suivantes d'une rafale, souffle et onde du corps à corps
 };
 const perf = (k) => perfNiv() >= (PERF_SEUILS[k] ?? 0);
@@ -78,6 +79,7 @@ function sansFlou(o) {
 import { EXPLICATIONS } from "./explications.js";
 import { niveauEtat, blessureInfligee, modeAnimation } from "./ecran-etat.js";
 import "./aide-joueurs.js";
+import { capVehicule, rotationLumiere, decalageBalayage, cadenceBalayage, reglagesLumiere, boutonsPour } from "./phares-calc.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
 
@@ -2913,7 +2915,8 @@ async function controlesStabilite(ok, at, ko) {
   if (!actifM("Rideable")) at("Rideable désactivé", "montures, passagers et attelages ne marcheront pas");
   // torg-etats : outils attendus
   const attendus = { "Table des bonus": globalThis.TorgTableBonus?.basculer, "Table des dommages": globalThis.TorgTableDommages?.basculer, "Aide des joueurs": globalThis.TorgAideJoueurs?.ouvrir,
-    "Orientation des véhicules": globalThis.TorgOrienter, "Trajet planifié": globalThis.TorgPlanifierTrajet, "Carte de menace": globalThis.TorgCarteMenace };
+    "Orientation des véhicules": globalThis.TorgOrienter, "Trajet planifié": globalThis.TorgPlanifierTrajet, "Carte de menace": globalThis.TorgCarteMenace,
+    "Phares des véhicules": globalThis.TorgPhares?.allumer };
   const manq = Object.entries(attendus).filter(([, f]) => typeof f !== "function").map(([k]) => k);
   manq.length ? ko("torg-etats : outil(s) absent(s)", manq.join(", ")) : ok("torg-etats : outils présents", Object.keys(attendus).join(", "));
   const boutons = [".te-tb-barre", ".te-td-barre"].filter(sel => !document.querySelector(sel));
@@ -4420,7 +4423,8 @@ const FONCTIONS_TORG = [
     ["percussion", "Véhicules : enfoncer un mur (bouton et passage à travers un mur)"],
     ["ombreVol", "Ombre au sol sous les jetons en altitude"],
     ["ailesVol", "Petites ailes animées au-dessus de l'altitude d'un jeton qui vole"],
-    ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"]]],
+    ["survol", "Anneau tournant et icône « survolé » sous un jeton qui vole au-dessus"],
+    ["phares", "Phares des véhicules et projecteurs des chars / zeppelins (clic droit sur le jeton ; lumière seulement, la vision ne change pas)"]]],
   ["Interface", [
     ["selection", "Vignettes des jetons sélectionnés (clic : garder celui-là ; Ctrl + clic : le retirer)"],
     ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"],
@@ -9918,12 +9922,14 @@ const PERF_TEXTES = {
       "Anneau « survolé » : fixe au lieu de tourner",
       "Écran noir et blanc qui tremble (déconnexion) : coupé",
       "Sons d'attaque : un seul à la fois, pas de deuxième son",
+      "Projecteurs des chars et zeppelins : fixes, sans balayage (phares et projecteurs restent allumés)",
       "Foundry : qualité de rendu « basse », 30 images par seconde au plus, lumières et vision sans animation"] },
   moyen: { titre: "Ordinateur moyen", icone: "fa-scale-balanced", resume: "Portable correct, carte graphique intégrée.",
     coupe: [
       "Rafales : 3 balles par cible au lieu de 18 ; pas de souffle ni d'onde de choc au corps à corps",
       "Auras et ombre de vol : sans flou (le flou est ce qui coûte le plus)",
       "Sons d'attaque : deux à la fois au plus",
+      "Projecteur qui balaie : mouvement plus saccadé (4 images par seconde au lieu de 10)",
       "Foundry : qualité de rendu « moyenne » au plus"] },
   bon: { titre: "Bon ordinateur", icone: "fa-rocket", resume: "Ordinateur de jeu ou récent.",
     coupe: ["Rien : tout est affiché.", "Les réglages de Foundry baissés par un autre profil reviennent comme avant."] }
@@ -10367,3 +10373,199 @@ Hooks.on("createActiveEffect", eeEffet);
 Hooks.on("deleteActiveEffect", eeEffet);
 Hooks.on("updateActiveEffect", eeEffet);
 globalThis.TorgEcranEtat = { maj: () => EE.maj(), flash: () => EE.flash(), niveau: niveauEtat };
+
+/* ===== 86. Phares des véhicules et projecteurs (chars Khepera, zeppelins) =====
+   Lumière NATIVE du jeton (TokenDocument.light) : rien d'autre à dessiner, Foundry la gère comme toute lumière.
+   - « Phares » : un seul cône chaud de 70° vers l'avant. Deux phares = UNE source un peu plus large, pas deux
+     (chaque source de lumière coûte un calcul de murs et d'ombres : une seule, c'est deux fois moins cher).
+   - « Projecteur » : cône blanc étroit (25°) et long ; option « balayage » (va-et-vient de ±35°).
+   - Le cône suit l'avant du véhicule : torg-etats tourne l'IMAGE (8 directions) et laisse la rotation du jeton à 0 ;
+     Foundry, lui, oriente le cône d'après la rotation du jeton (0 = vers le bas). On donne donc à la source de lumière
+     le cap réel du véhicule (+180°) en surchargeant _getLightSourceData, méthode « protégée » de Foundry prévue pour
+     être redéfinie dans une sous-classe de CONFIG.Token.objectClass (pas de bricolage interne).
+   - Balayage : calculé sur CHAQUE poste, sans écrire dans le monde (rien ne transite par le serveur) ; coupé en profil
+     faible, plus lent en moyen. La vision des jetons n'est jamais touchée : seulement la lumière émise.
+   - État gardé dans flags.torg-etats.phares = { type, balayage, applique, avant: <lumière d'origine> } ; éteindre remet
+     la lumière d'origine. Un jeton posé avec ce flag sans « applique » (fichier de scénario, jeton prototype) s'allume tout seul.
+   API (IA, scénarios, macros) : TorgPhares.allumer(jetonOuUuid, { type: "phares" | "projecteur", balayage }),
+   TorgPhares.eteindre(jeton), TorgPhares.basculer(jeton, options), TorgPhares.etat(jeton). */
+const PH = { decalage: new Map(), balayeurs: new Set(), ticker: null, dernier: 0, patch: null, prevenu: false };
+const pharesDe = (td) => { try { return td?.getFlag?.(MOD, "phares") ?? null; } catch (e) { return null; } };
+const capDe = (td) => capVehicule({ orientAngle: td?.getFlag?.(MOD, "orient")?.angle ?? 0, avant: avantDe(td), rotation: td?.rotation ?? 0 });
+const peutEclairer = (td) => estVehicule(td) && !estMonture(td) && !RX_SANS_MOTEUR.test(nomsVeh(td));
+
+/* Sous-classe du jeton : seule la direction de la lumière émise change, et seulement si les phares sont allumés */
+function patcherJetonsPhares() {
+  if (!actif("phares")) return false;
+  const C = CONFIG.Token?.objectClass;
+  if (!C) return false;
+  if (C.prototype._tePhares) return true;
+  if (typeof C.prototype._getLightSourceData !== "function") {
+    if (PH.patch !== false) console.warn("Torg-MJ | phares : Token#_getLightSourceData absent dans cette version de Foundry ; le cône suivra la rotation du jeton (pas l'avant du véhicule).");
+    PH.patch = false; return false;
+  }
+  class TokenPharesTorg extends C {
+    _getLightSourceData() {
+      const d = super._getLightSourceData();
+      try {
+        if (d && pharesDe(this.document)) d.rotation = rotationLumiere(capDe(this.document), PH.decalage.get(this.document.id) ?? 0);
+      } catch (e) { console.warn("Torg-MJ | phares : direction", e); }
+      return d;
+    }
+  }
+  Object.defineProperty(TokenPharesTorg.prototype, "_tePhares", { value: true });
+  CONFIG.Token.objectClass = TokenPharesTorg;
+  PH.patch = true;
+  return true;
+}
+Hooks.once("setup", patcherJetonsPhares);
+// un autre module a pu remplacer la classe après nous : on se remet par-dessus avant de dessiner la scène
+Hooks.on("canvasInit", patcherJetonsPhares);
+
+function rafraichirLumiere(td, vision = true) {
+  const t = td?.object; if (!t || typeof t.initializeLightSource !== "function") return;
+  try { t.initializeLightSource(); if (vision) canvas.perception?.update?.({ refreshLighting: true, refreshVision: true }); } catch (e) { console.warn("Torg-MJ | phares : rafraîchir", e); }
+}
+
+async function resoudreJetonPhares(x) {
+  if (!x) return canvas?.tokens?.controlled?.[0]?.document ?? null;
+  if (x.documentName === "Token") return x;
+  if (x.document?.documentName === "Token") return x.document;
+  if (typeof x === "string") {
+    if (x.includes(".")) { try { const d = await fromUuid(x); return d?.documentName === "Token" ? d : (d?.getActiveTokens?.()[0]?.document ?? null); } catch (e) { return null; } }
+    const sc = canvas?.scene; if (!sc) return null;
+    return sc.tokens.get(x) ?? sc.tokens.find(t => t.name === x) ?? sc.tokens.find(t => t.actor?.name === x) ?? null;
+  }
+  return null;
+}
+
+// Un joueur propriétaire fait lui-même la mise à jour ; si Foundry la refuse, le MJ la fait (même contrôle de propriété)
+async function majPhares(td, maj) {
+  try { await td.update(maj); return true; }
+  catch (e) {
+    if (game.user.isGM) { console.warn("Torg-MJ | phares", e); return false; }
+    game.socket.emit(CANAL, { type: "phares", uuid: td.uuid, maj, userId: game.user.id });
+    return true;
+  }
+}
+Hooks.once("ready", () => game.socket.on(CANAL, async (msg) => {
+  if (msg?.type !== "phares" || !estResponsable()) return;
+  try {
+    const td = await fromUuid(msg.uuid), u = game.users.get(msg.userId);
+    if (!td || !u || !td.testUserPermission(u, "OWNER")) return;
+    // seuls la lumière et l'état des phares passent par ce chemin
+    const maj = {}; if (msg.maj?.light) maj.light = msg.maj.light;
+    const k = `flags.${MOD}.phares`; if (k in (msg.maj ?? {})) maj[k] = msg.maj[k];
+    if (Object.keys(maj).length) await td.update(maj);
+  } catch (e) { console.warn("Torg-MJ | phares (MJ)", e); }
+}));
+
+async function allumerPhares(cible, { type = "phares", balayage = false } = {}) {
+  const td = await resoudreJetonPhares(cible);
+  if (!td) { ui.notifications.warn("Phares : jeton introuvable (sélectionne le véhicule, ou donne son nom / son uuid)."); return false; }
+  if (!td.isOwner) { ui.notifications.warn(`${td.name} : seuls le MJ et les propriétaires du véhicule allument ses phares.`); return false; }
+  type = type === "projecteur" ? "projecteur" : "phares";
+  if (PH.patch === false && !PH.prevenu) { PH.prevenu = true; ui.notifications.warn("Phares : cette version de Foundry ne permet pas d'orienter le cône sur l'avant du véhicule ; il suit la rotation du jeton. Voir la console F12."); }
+  const deja = pharesDe(td);
+  const avant = deja?.avant ?? td.toObject().light ?? {};
+  const taille = Math.max(Number(td.width) || 1, Number(td.height) || 1);
+  const light = reglagesLumiere(type, taille, td.parent?.grid?.distance ?? 1);
+  return majPhares(td, { light, [`flags.${MOD}.phares`]: { type, balayage: type === "projecteur" && !!balayage, applique: true, avant } });
+}
+async function eteindrePhares(cible) {
+  const td = await resoudreJetonPhares(cible);
+  if (!td) return false;
+  const p = pharesDe(td); if (!p) return true;
+  const light = p.avant && Object.keys(p.avant).length ? p.avant : { dim: 0, bright: 0, angle: 360 };
+  PH.decalage.delete(td.id);
+  return majPhares(td, { light, [`flags.${MOD}.phares`]: null });
+}
+async function basculerPhares(cible, opts = {}) {
+  const td = await resoudreJetonPhares(cible); if (!td) return false;
+  const p = pharesDe(td), type = opts.type === "projecteur" ? "projecteur" : "phares";
+  if (p?.applique && p.type === type && opts.balayage === undefined) return eteindrePhares(td);
+  return allumerPhares(td, { type, balayage: opts.balayage ?? p?.balayage ?? false });
+}
+function etatPhares(td) {
+  td = td?.document ?? td; const p = pharesDe(td);
+  return p ? { type: p.type, balayage: !!p.balayage, cap: capDe(td) } : null;
+}
+
+/* Jeton posé avec le flag sans lumière appliquée (fichier de scénario, jeton prototype) : allumé une fois par le MJ */
+Hooks.on("createToken", (td) => {
+  const p = pharesDe(td);
+  if (!actif("phares") || !p || p.applique || !estMJActif()) return;
+  setTimeout(() => allumerPhares(td, { type: p.type, balayage: p.balayage }).catch(e => console.warn("Torg-MJ | phares (pose)", e)), 300);
+});
+
+/* Le véhicule tourne (image tournée, avant redéfini, rotation) : le cône suit */
+Hooks.on("updateToken", (td, ch) => {
+  if (!actif("phares")) return;
+  const fl = ch?.flags?.[MOD] ?? {};
+  if ("phares" in fl || fl[`-=phares`] !== undefined) { PH.decalage.delete(td.id); majBalayeurs(); }
+  if (!pharesDe(td)) return;
+  if ("orient" in fl || "avant" in fl || "rotation" in ch || "phares" in fl) setTimeout(() => rafraichirLumiere(td), 0);
+});
+Hooks.on("deleteToken", (td) => { PH.decalage.delete(td.id); majBalayeurs(); });
+Hooks.on("createToken", () => setTimeout(majBalayeurs, 400));
+Hooks.on("canvasReady", () => { PH.decalage.clear(); majBalayeurs(); });
+
+/* Balayage (sur ce poste seulement) : ticker unique, arrêté quand aucun projecteur ne balaie */
+function majBalayeurs() {
+  PH.balayeurs = new Set((canvas?.tokens?.placeables ?? []).filter(t => pharesDe(t.document)?.balayage).map(t => t.document.id));
+  const veut = actif("phares") && PH.balayeurs.size > 0;
+  const app = canvas?.app;
+  if (veut && !PH.ticker && app?.ticker) { PH.ticker = tickBalayage; app.ticker.add(PH.ticker); }
+  if (!veut && PH.ticker) { try { app?.ticker?.remove(PH.ticker); } catch (e) {} PH.ticker = null; }
+}
+function tickBalayage() {
+  const ips = cadenceBalayage(perf("balayage") ? perfNiv() : 0);
+  const now = performance.now();
+  if (!ips) {   // profil faible : projecteur fixe vers l'avant
+    if (PH.decalage.size) { const ids = [...PH.decalage.keys()]; PH.decalage.clear(); for (const id of ids) rafraichirLumiere(canvas.scene?.tokens.get(id), false); canvas.perception?.update?.({ refreshLighting: true, refreshVision: true }); }
+    return;
+  }
+  if (now - PH.dernier < 1000 / ips) return;
+  PH.dernier = now;
+  let n = 0;
+  for (const id of PH.balayeurs) {
+    const td = canvas.scene?.tokens.get(id); if (!td?.object) continue;
+    PH.decalage.set(id, decalageBalayage(now / 1000));
+    rafraichirLumiere(td, false); n++;
+  }
+  if (n) canvas.perception?.update?.({ refreshLighting: true, refreshVision: true });
+}
+
+/* Boutons du menu du jeton (clic droit) : MJ et propriétaires du véhicule */
+Hooks.on("renderTokenHUD", (hud, html) => {
+  if (!actif("phares")) return;
+  const td = hud.object?.document;
+  const p = pharesDe(td);
+  if (!td?.isOwner || !(peutEclairer(td) || p)) return;
+  const el = html instanceof HTMLElement ? html : html?.[0];
+  const col = el?.querySelector(".col.left") ?? el?.querySelector(".col.right");
+  if (!col || col.querySelector(".te-phares")) return;
+  const quoi = boutonsPour(nomsVeh(td));
+  if (p?.type === "phares") quoi.phares = true;
+  if (p?.type === "projecteur") quoi.projecteur = true;
+  const bouton = (type, icone, titre) => {
+    const on = p?.type === type;
+    const b = document.createElement("button"); b.type = "button"; b.className = `control-icon te-phares${on ? " active" : ""}`;
+    b.dataset.action = `te-${type}`; b.dataset.tooltip = titre(on); b.innerHTML = `<i class="fa-solid ${icone}"></i>`;
+    b.addEventListener("click", async (ev) => { ev.preventDefault(); ev.stopPropagation(); await basculerPhares(td, { type }); hud.render?.({ force: true }); });
+    if (type === "projecteur") b.addEventListener("contextmenu", async (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      const bal = !(pharesDe(td)?.type === "projecteur" && pharesDe(td)?.balayage);
+      await allumerPhares(td, { type: "projecteur", balayage: bal });
+      if (bal && !perf("balayage")) ui.notifications.info("Balayage enregistré ; sur ton ordinateur (profil faible) le projecteur reste fixe.");
+      hud.render?.({ force: true });
+    });
+    col.appendChild(b);
+  };
+  if (quoi.phares) bouton("phares", "fa-lightbulb", (on) => on ? "Phares allumés (clic : éteindre)" : "Phares (clic : allumer, deux phares vers l'avant)");
+  if (quoi.projecteur) bouton("projecteur", "fa-sun", (on) => (on ? `Projecteur allumé${p?.balayage ? ", qui balaie" : ""} (clic : éteindre)` : "Projecteur (clic : allumer)")
+    + "<br><small>clic droit : balayage oui / non</small>");
+});
+
+globalThis.TorgPhares = { allumer: allumerPhares, eteindre: eteindrePhares, basculer: basculerPhares, etat: etatPhares,
+  reglages: reglagesLumiere, cap: capDe };
