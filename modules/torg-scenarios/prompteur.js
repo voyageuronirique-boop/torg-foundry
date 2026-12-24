@@ -3,6 +3,8 @@
 //  • Trois vues : texte seul, mots-clés en gras (pour paraphraser), mots-clés seuls.
 //    Du gras mis à la main dans le journal remplace les mots-clés automatiques du paragraphe.
 //  • Il avance à la main (espace, molette, clic, flèches, télécommande) ou tout seul (A), et s'arrête à la fin de chaque encart.
+//  • Entre les paragraphes, à leur place dans la page : les encadrés « pour toi » du journal (⚡ 👀 🎲…, réglage C)
+//    et les illustrations, avec un bouton « Montrer aux joueurs » (M). Rien n'est montré sans ce clic.
 // MJ seul, fenêtre locale : rien n'est montré aux joueurs, le journal n'est jamais modifié.
 import { pageDepuis } from "./epingles.js";
 const MODP = "torg-scenarios";
@@ -10,9 +12,31 @@ const LONG = 420; // au-delà, un paragraphe est coupé en fin de phrase
 
 /* ---------- 1. Du journal aux paragraphes (fonctions pures) ---------- */
 const BLOCS = /^(P|DIV|LI|UL|OL|H[1-6]|BLOCKQUOTE|SECTION|ARTICLE|HEADER|FOOTER|TABLE|THEAD|TBODY|TR|DL|DT|DD|PRE|HR|DETAILS|SUMMARY|FIGURE)$/;
-const IGNORES = "script,style,img,video,audio,figure,button,nav,.te-bandeau-scene,.te-illus,.te-illus-legende";
-// Paragraphe = { t: texte, gras: [[début, fin]], ital: [[début, fin]], titre }
-export function paragraphes(racine) {
+const IGNORES = "script,style,video,audio,button,nav,iframe,object,embed,.te-illus-legende";
+const CONSIGNE = ".te-bandeau-scene";                 // encadré pour le MJ, jamais à lire
+const ILLUS = ".te-illus, figure";                    // illustration(s) à montrer
+const ITEMS = `${CONSIGNE}, ${ILLUS}, img`;
+// Encadré MJ → { type: "mj", html, t } ; le HTML est celui que Foundry affiche déjà, sans script ni attribut on…
+export function consigne(c, entier = false) {
+  const t = c.textContent.replace(/\s+/g, " ").trim(); if (!t) return null;
+  const k = c.cloneNode(true);
+  for (const x of k.querySelectorAll("script,style,iframe,object,embed")) x.remove();
+  for (const x of [k, ...k.querySelectorAll("*")]) for (const a of [...x.attributes]) if (/^on/i.test(a.name) || (/^(href|src)$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) x.removeAttribute(a.name);
+  k.removeAttribute?.("style"); return { type: "mj", html: (entier ? k.outerHTML : k.innerHTML).trim(), t };
+}
+// Illustration(s) → { type: "img", images: [{ src, titre }], legende }
+export function illustration(c) {
+  const imgs = c.tagName === "IMG" ? [c] : [...c.querySelectorAll("img")];
+  const fichier = (src) => decodeURIComponent(src.split(/[?#]/)[0].split("/").pop() || "").replace(/\.[a-z0-9]+$/i, "").replace(/[-_]+/g, " ");
+  const images = imgs.map(i => ({ src: (i.getAttribute("src") ?? "").trim(), titre: (i.getAttribute("alt") || i.getAttribute("title") || "").trim() }))
+    .filter(i => i.src && !/^\s*javascript:/i.test(i.src)).map(i => ({ ...i, titre: i.titre || fichier(i.src) }));
+  if (!images.length) return null;
+  const legende = c.tagName === "IMG" ? "" : (c.querySelector("figcaption")?.textContent ?? c.textContent).replace(/\s+/g, " ").trim();
+  return { type: "img", images, legende };
+}
+// Paragraphe = { t: texte, gras: [[début, fin]], ital: [[début, fin]], titre } ; ou un encadré MJ / une illustration (type)
+// options.mj = false : les encadrés MJ sont laissés de côté
+export function paragraphes(racine, options = {}) {
   const out = []; let cur = null;
   const neuf = () => { cur = { t: "", gras: [], ital: [], titre: false, secret: false }; };
   const finir = () => { const t = cur.t.replace(/[\s·]+$/, ""); if (t) { cur.t = t; out.push(...couper(borner(cur))); } neuf(); };
@@ -25,6 +49,11 @@ export function paragraphes(racine) {
     for (const c of n.childNodes) {
       if (c.nodeType === 3) { ajouter(c.data, st); continue; }
       if (c.nodeType !== 1 || c.matches(IGNORES)) continue;
+      if (c.matches(ITEMS)) {
+        const x = c.matches(CONSIGNE) ? (options.mj === false ? null : consigne(c)) : illustration(c);
+        if (x) { finir(); out.push(x); }
+        continue;
+      }
       const T = c.tagName;
       if (T === "BR") { if (cur.t.trim()) cur.t = cur.t.replace(/\s+$/, "") + "\n"; continue; }
       const s = { g: st.g || /^(STRONG|B)$/.test(T), i: st.i || /^(EM|I)$/.test(T), h: st.h || /^H[1-6]$/.test(T), x: st.x || c.classList.contains("secret") };
@@ -48,18 +77,40 @@ function couper(p) {
     return borner({ t: p.t.slice(a, fin).trimEnd(), gras: dec(p.gras), ital: dec(p.ital), titre: p.titre, secret: p.secret });
   });
 }
-// Encarts d'une page : [{ titre, paras }] — « titre » = le dernier intertitre avant l'encart
-export function encarts(racine, pageEntiere = false) {
+// Encarts d'une page : [{ titre, paras }] — « titre » = le dernier intertitre avant l'encart.
+// Encadrés MJ, notes MJ (texte hors citation) et illustrations hors encart : ceux d'avant le premier encart ouvrent le premier ;
+// les suivants ferment l'encart qui les précède (on les voit juste après l'avoir lu, avant le suivant).
+export const estTexte = (p) => !p?.type;
+export function encarts(racine, pageEntiere = false, options = {}) {
   if (!pageEntiere) {
-    const out = []; let titre = "";
-    for (const n of racine.querySelectorAll("h1,h2,h3,h4,blockquote")) {
-      if (n.tagName !== "BLOCKQUOTE") { if (!n.closest("blockquote")) titre = n.textContent.trim(); continue; }
-      if (n.parentElement?.closest("blockquote")) continue;
-      out.push({ titre, paras: paragraphes(n) });   // un encart vide garde sa place : l'ordre reste celui du journal
-    }
-    if (out.some(e => e.paras.length)) return { entiere: false, liste: out };
+    const out = [], mj = options.mj !== false; let titre = "", attente = [];
+    const poser = (x) => {
+      if (!x) return;
+      const l = out.length ? out.at(-1).paras : attente, der = l.at(-1);
+      if (x.note && der?.note) { der.html += x.html; der.t += " " + x.t; return; }   // notes MJ qui se suivent : un seul bloc
+      l.push(x);
+    };
+    const parcourir = (n) => {
+      for (const c of n.children) {
+        if (c.matches(IGNORES) || c.tagName === "HR" || c.tagName === "BR") continue;
+        if (/^H\d$/.test(c.tagName)) { titre = c.textContent.trim(); continue; }
+        if (c.tagName === "BLOCKQUOTE") { out.push({ titre, paras: [...attente, ...paragraphes(c, options)] }); attente = []; continue; }   // un encart vide garde sa place
+        if (c.matches(CONSIGNE)) { if (mj) poser(consigne(c)); continue; }
+        if (c.matches(ILLUS) || c.tagName === "IMG") { poser(illustration(c)); continue; }
+        // Bloc de rangement (div, section…) qui contient d'autres blocs : on regarde dedans
+        if (c.querySelector("blockquote") || (!/^(P|UL|OL|LI|TABLE|DL|PRE|DETAILS)$/.test(c.tagName) && c.querySelector(`h1,h2,h3,h4,${ITEMS},p,ul,ol,table`))) { parcourir(c); continue; }
+        // Texte hors citation (notes du MJ, stats, 🎲, dilemmes…) : pour toi, pas à lire.
+        // Ses images en sortent, juste après, avec leur bouton « Montrer » (même quand C cache les notes).
+        const k = c.cloneNode(true), illus = [...k.querySelectorAll(`${ILLUS}, img`)].filter(x => !x.parentElement?.closest(ILLUS));
+        for (const x of illus) x.remove();
+        if (mj) { const x = consigne(k, true); if (x) poser({ ...x, note: true }); }
+        for (const x of illus) poser(illustration(x));
+      }
+    };
+    parcourir(racine);
+    if (out.some(e => e.paras.some(estTexte))) return { entiere: false, liste: out };
   }
-  const paras = paragraphes(racine);
+  const paras = paragraphes(racine, options);
   return { entiere: true, liste: paras.length ? [{ titre: "Page entière", paras }] : [] };
 }
 
@@ -133,13 +184,13 @@ async function extraire(page, source, entiere) {
     r = document.createElement("div");
     if (page.type === "text") r.innerHTML = await TEP().enrichHTML(page.text?.content ?? "", { secrets: true, relativeTo: page });
   }
-  const x = encarts(r, entiere);
+  const x = encarts(r, entiere, { mj: lire("prompteurMJ") !== false });
   return { entiere: x.entiere, liste: x.liste, sansEncart: x.entiere && !entiere };
 }
 
 class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = { id: "te-prompteur", classes: ["te-prompteur"], window: { title: "Prompteur", resizable: true, icon: "fa-solid fa-scroll" }, position: { width: 980, height: 480 } };
-  page = null; source = null; nom = ""; entiere = false; liste = []; e = 0; i = 0; fin = false; auto = null; molette = 0; jeton = 0;
+  page = null; source = null; nom = ""; entiere = false; liste = []; e = 0; i = 0; fin = false; auto = null; molette = 0; jeton = 0; montrees = new Set();
 
   // page : JournalEntryPage ; ou source : un élément affiché (extrait sans page)
   async ouvrir({ page = null, element = null, nom = "", encart = 0, entiere = false } = {}) {
@@ -148,6 +199,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     const x = await extraire(page, source, entiere);
     if (jeton !== this.jeton) return;                       // une autre ouverture est passée devant
     if (!x.liste.length) return ui.notifications.info("Rien à lire sur cette page.");
+    if (page?.id !== this.page?.id || !page) this.montrees = new Set();
     Object.assign(this, { page, source, nom: page?.name ?? nom, i: 0, fin: false }, x);
     this.e = Math.min(Math.max(encart, 0), x.liste.length - 1);
     if (!x.liste[this.e].paras.length) this.e = x.liste.findIndex(y => y.paras.length);
@@ -165,8 +217,12 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     if (jeton !== this.jeton || !x.liste.length) return;
     if (this.page) this.nom = this.page.name;
     if (!garder) this.arreter();
+    const avant = this.courant, cle = avant && (avant.t ?? avant.images?.[0]?.src);
     Object.assign(this, x);
     if (!garder || !x.liste[this.e]?.paras.length) { this.e = x.liste.findIndex(y => y.paras.length); this.i = 0; this.fin = false; }
+    else if (cle && !this.fin) {   // rester sur le même paragraphe, même si des encadrés sont apparus ou partis avant lui
+      const k = this.liste[this.e].paras.findIndex(p => (p.t ?? p.images?.[0]?.src) === cle); if (k >= 0) this.i = k;
+    }
     this.i = Math.min(this.i, this.liste[this.e].paras.length - 1);
     this.dessiner();
   }
@@ -176,6 +232,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     return k < 0 ? null : l.slice(k + 1).find(p => p.type === "text" && p.text?.content?.trim()) ?? null;
   }
   get racine() { return this.element?.querySelector(".tp-racine"); }
+  get courant() { return this.liste[this.e]?.paras[this.i] ?? null; }
 
   async _renderHTML() {
     const d = document.createElement("div");
@@ -193,6 +250,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
         ${b("vue", "", "Changer de vue (K) : texte, mots-clés en gras, mots-clés seuls")}
         ${b("fond", "", "Fond du prompteur (F) : noir, transparent (on voit la carte derrière), ou clair (lettres noires sur blanc)")}
         ${b("source", "", "Lire seulement les encarts, ou toute la page")}
+        ${b("consignes", "", "Afficher ou cacher les encadrés « pour toi » du journal (C) — ⚡ instants, 👀 montre-les, 🎲 règles…")}
         <span class="tp-sep"></span>${b("petit", "A−", "Texte plus petit (−)")}${b("grand", "A+", "Texte plus grand (+)")}
       </footer>`;
     return d;
@@ -200,8 +258,10 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
   _replaceHTML(result, content) {
     content.replaceChildren(result);
     result.addEventListener("click", (ev) => {
-      const a = ev.target.closest("[data-a]")?.dataset.a;
-      if (a) this.agir(a); else if (ev.target.closest(".tp-ecran")) this.agir("plus");
+      const d = ev.target.closest("[data-a]"), a = d?.dataset.a;
+      if (ev.target.closest("a[href], a.content-link, .tp-mj-corps [data-uuid], .tp-mj-corps [data-livre]") && !d) return;   // lien d'un encadré MJ : Foundry s'en charge
+      if (a === "montrer" || a === "voir") { ev.preventDefault(); this.arreter(); this[a](d.dataset.src, d.dataset.titre); }
+      else if (a) this.agir(a); else if (ev.target.closest(".tp-ecran")) this.agir("plus");
       result.focus({ preventScroll: true });
     });
     result.querySelector('[data-a="vitesse"]').addEventListener("contextmenu", (ev) => {   // clic droit : plus lent
@@ -234,7 +294,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
       if (ev.shiftKey && ev.key.length === 1 && /\p{L}/u.test(ev.key)) return;   // Maj+lettre : raccourci de Foundry ou d'un module (ex. Maj+F = ma fiche)
       const surBouton = ev.target.closest("button") && (ev.key === " " || ev.key === "Enter");
       const a = { " ": "plus", Enter: "plus", ArrowDown: "plus", PageDown: "plus", ArrowUp: "moins", PageUp: "moins", Backspace: "moins",
-        ArrowRight: "encart+", ArrowLeft: "encart-", "+": "grand", "=": "grand", "-": "petit", a: "auto", k: "vue", f: "fond", Escape: "fermer" }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
+        ArrowRight: "encart+", ArrowLeft: "encart-", "+": "grand", "=": "grand", "-": "petit", a: "auto", k: "vue", f: "fond", m: "montrer", c: "consignes", Escape: "fermer" }[ev.key.length === 1 ? ev.key.toLowerCase() : ev.key];
       if (!a) return;
       ev.stopPropagation(); if (surBouton) return;
       ev.preventDefault(); if (ev.repeat && a !== "grand" && a !== "petit") return;
@@ -252,7 +312,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     r.querySelector(".tp-tete").textContent = this.entiere ? `${this.nom} — page entière${this.sansEncart ? " (pas d'encart ici)" : ""}`
       : `${this.nom} — encart ${this.e + 1} / ${this.liste.length}${enc.titre && enc.titre !== this.nom ? ` · ${enc.titre}` : ""}`;
     const ruban = r.querySelector(".tp-ruban");
-    ruban.innerHTML = enc.paras.map(p => `<p class="tp-para${p.titre ? " tp-titre" : ""}${p.secret ? " tp-secret" : ""}">${enHTML(p, vue)}</p>`).join("")
+    ruban.innerHTML = enc.paras.map(p => this.bloc(p, vue)).join("")
       + `<div class="tp-para tp-fin"><b>${suite === null ? "Fin de la page" : "À toi de jouer"}</b>`
       + (suite !== null ? `<span>Ensuite : encart ${suite + 1}${this.liste[suite].titre ? ` · ${echapper(this.liste[suite].titre)}` : ""}</span>` : "")
       + (suite === null && suivante ? `<button type="button" data-a="page+">Page suivante : ${echapper(suivante.name)}</button>` : "") + `</div>`;
@@ -260,7 +320,52 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     r.querySelector('[data-a="fond"]').textContent = FONDS.find(f => f[0] === fond)?.[1] ?? "Fond noir";
     r.querySelector('[data-a="vitesse"]').textContent = `${lire("prompteurVitesse")} mots/min`;
     const s = r.querySelector('[data-a="source"]'); s.textContent = this.entiere ? "Page entière" : "Encarts"; s.disabled = !!this.sansEncart;
+    const c = r.querySelector('[data-a="consignes"]'), mj = lire("prompteurMJ") !== false;
+    c.textContent = mj ? "Consignes MJ : affichées" : "Consignes MJ : cachées"; c.classList.toggle("actif", mj);
+    for (const img of ruban.querySelectorAll("img")) if (!img.complete) img.addEventListener("load", () => this.cadrer(), { once: true });
     this.situer(false);
+  }
+  // Un bloc du ruban : paragraphe à lire, encadré pour le MJ, ou illustration(s) à montrer
+  bloc(p, vue) {
+    if (p.type === "mj") return `<div class="tp-para tp-mj"><span class="tp-mj-tag">Pour toi — ne pas lire</span><div class="tp-mj-corps">${p.html}</div></div>`;
+    if (p.type === "img") return `<div class="tp-para tp-img"><div class="tp-vignettes">${p.images.map(({ src, titre }) => {
+      const s = echapper(src), t = echapper(p.images.length === 1 && p.legende ? p.legende : titre), vu = this.montrees.has(src);
+      return `<figure class="tp-vignette${vu ? " montree" : ""}"><img src="${s}" alt="${t}" data-a="voir" data-src="${s}" data-titre="${t}" data-tooltip="Clic : l'agrandir pour toi seul" draggable="false">`
+        + `<button type="button" class="tp-montrer" data-a="montrer" data-src="${s}" data-titre="${t}">${vu ? "✓ Montrée — remontrer" : "👁 Montrer aux joueurs"} <kbd>M</kbd></button></figure>`;
+    }).join("")}</div>${p.legende ? `<div class="tp-legende">${echapper(p.legende)}</div>` : ""}</div>`;
+    return `<p class="tp-para${p.titre ? " tp-titre" : ""}${p.secret ? " tp-secret" : ""}">${enHTML(p, vue)}</p>`;
+  }
+  // M : l'illustration du bloc courant (sinon la dernière passée dans l'encart) ; plusieurs images : la suivante pas encore montrée
+  montrerCourante() {
+    const l = this.liste[this.e]?.paras ?? [], de = this.fin ? l.length - 1 : this.i;
+    let p = null; for (let k = de; k >= 0 && !p; k--) if (l[k]?.type === "img") p = l[k];
+    for (let k = de + 1; k < l.length && !p; k++) if (l[k]?.type === "img") p = l[k];   // rien derrière : la prochaine
+    if (!p) return ui.notifications.info("Pas d'illustration à montrer à cet endroit.");
+    const im = p.images.find(x => !this.montrees.has(x.src)) ?? p.images[0];
+    this.montrer(im.src, p.images.length === 1 && p.legende ? p.legende : im.titre);
+  }
+  classeImage() {
+    const IP = foundry.applications?.apps?.ImagePopout;
+    if (!IP) ui.notifications.error("Torg-MJ | Prompteur : la fenêtre d'image de Foundry (ImagePopout) est introuvable dans cette version.");
+    return IP;
+  }
+  // Montrer aux joueurs : la fonction native de Foundry (comme le bouton « Montrer aux joueurs » d'une image)
+  montrer(src, titre = "") {
+    const IP = this.classeImage(); if (!IP || !src) return;
+    try {
+      const uuid = this.page?.uuid;   // les joueurs ne voient le titre que s'ils ont le droit de voir la page
+      new IP({ src, uuid, window: { title: titre || "Illustration" } }).shareImage({ image: src, title: titre || "Illustration", uuid });
+      this.montrees.add(src);
+      for (const f of this.racine?.querySelectorAll(".tp-vignette") ?? []) {
+        if (f.querySelector("img")?.getAttribute("src") !== src) continue;
+        f.classList.add("montree"); const b = f.querySelector(".tp-montrer"); if (b) b.innerHTML = "✓ Montrée — remontrer <kbd>M</kbd>";
+      }
+    } catch (e) { console.error("Torg-MJ | Prompteur : image non montrée", e); ui.notifications.error("Impossible de montrer l'image aux joueurs (détail dans la console F12)."); }
+  }
+  voir(src, titre = "") {
+    const IP = this.classeImage(); if (!IP || !src) return;
+    try { new IP({ src, uuid: this.page?.uuid, window: { title: titre || "Illustration" } }).render({ force: true }); }
+    catch (e) { console.error("Torg-MJ | Prompteur : image non ouverte", e); }
   }
   voisin(sens) { for (let k = this.e + sens; k >= 0 && k < this.liste.length; k += sens) if (this.liste[k].paras.length) return k; return null; }
   situer(doux = true) {
@@ -294,7 +399,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
     this.situer();
   }
   agir(a) {
-    if (!["auto", "vue", "petit", "grand", "vitesse", "fond"].includes(a)) this.arreter();
+    if (!["auto", "vue", "petit", "grand", "vitesse", "fond", "consignes"].includes(a)) this.arreter();
     switch (a) {
       case "plus": this.avancer(); break;
       case "moins": this.reculer(); break;
@@ -305,22 +410,27 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
       case "petit": case "grand": ecrire("prompteurTaille", Math.min(TMAX, Math.max(TMIN, lire("prompteurTaille") + (a === "grand" ? 6 : -6)))).then(() => this.dessiner()); break;
       case "source": this.recharger(!this.entiere, false); break;
       case "vitesse": { const v = lire("prompteurVitesse"); ecrire("prompteurVitesse", VITESSES.find(x => x > v) ?? VITESSES[0]).then(() => this.dessiner()); break; }
+      case "montrer": this.montrerCourante(); break;
+      case "consignes": ecrire("prompteurMJ", lire("prompteurMJ") === false).then(() => this.recharger(this.entiere && !this.sansEncart, true)); break;
       case "page+": { const p = this.suivante; if (p) this.ouvrir({ page: p }); break; }
       case "fermer": this.close(); break;
     }
   }
   // Défilement automatique : le temps de lire chaque paragraphe ; s'arrête à la fin de l'encart et au moindre geste
   lancer() {
-    if (this.fin) { if (!this.avancer()) return; }
+    // A posé sur un encadré ou une image : tu les as vus, on va au texte suivant puis on défile (en route, on s'arrête devant eux)
+    for (let n = 0; (this.fin || !estTexte(this.courant)) && n < 200; n++) { if (!this.avancer()) return; if (this.reste > this.glisse + 1) break; }
+    if (this.fin || !estTexte(this.courant)) return;
     const b = this.racine?.querySelector('[data-a="auto"]'); if (!b) return;
     b.textContent = "⏸ Pause"; b.classList.add("actif");
     const pas = () => {
       const h = this.racine?.querySelector(".tp-ecran").clientHeight ?? 0;
       if (h < 40 || this.minimized) return this.arreter();   // fenêtre fermée ou réduite : pause
       const etapes = 1 + Math.ceil(this.reste / (h * .7));
-      const ms = dureeLecture(this.liste[this.e].paras[this.i], lire("prompteurVitesse")) / etapes;   // jamais nul : dureeLecture ≥ 2,5 s
+      const ms = dureeLecture(this.courant, lire("prompteurVitesse")) / etapes;   // jamais nul : dureeLecture ≥ 2,5 s
       this.jauge(ms);
-      this.auto = setTimeout(() => { this.avancer(); this.fin ? this.arreter() : pas(); }, ms);
+      // pause en fin d'encart, et devant un encadré MJ ou une image : c'est au MJ d'agir
+      this.auto = setTimeout(() => { this.avancer(); (this.fin || !estTexte(this.courant)) ? this.arreter() : pas(); }, ms);
     };
     pas();
   }
@@ -412,6 +522,7 @@ Hooks.once("init", () => {
   game.settings.register(MODP, "prompteurPos", { scope: "client", config: false, type: Object, default: {} });
   game.settings.register(MODP, "prompteurFond", { scope: "client", config: false, type: String, default: "noir" });
   game.settings.register(MODP, "prompteurVue", { scope: "client", config: false, type: String, default: "gras" });
+  game.settings.register(MODP, "prompteurMJ", { scope: "client", config: false, type: Boolean, default: true });   // encadrés « pour toi » affichés
   game.keybindings.register(MODP, "prompteur", {
     name: "Ouvrir / fermer le prompteur", hint: "Lit la page de journal affichée.", editable: [{ key: "KeyP", modifiers: ["Shift"] }], restricted: true,
     onDown: () => {

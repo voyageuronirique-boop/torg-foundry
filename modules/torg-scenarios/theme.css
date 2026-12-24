@@ -224,6 +224,32 @@ li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #
 .te-prompteur .tp-racine button.actif { background: #ffd76a; color: #1a1a2a; }
 .te-prompteur .tp-racine button:disabled { opacity: .45; cursor: default; }
 @media (prefers-reduced-motion: reduce) { .te-prompteur .tp-ruban, .te-prompteur .tp-para { transition: none; } }
+/* Prompteur : encadrés « pour toi » et illustrations, intercalés à leur place */
+.te-prompteur .tp-ecran { container-type: size; }
+.te-prompteur .tp-mj { font: 400 max(15px, calc(var(--tp-taille, 48px) * .42))/1.4 system-ui, "Segoe UI", sans-serif; white-space: normal; color: #d8f3ff; background: #12324a; border: 2px dashed #5fc6ff; border-left: 8px solid #5fc6ff; border-radius: 8px; padding: .5em .8em; margin-left: 4%; margin-right: 4%; user-select: text; cursor: default; }
+.te-prompteur .tp-mj-tag { display: block; font: 700 13px/1.6 system-ui, sans-serif; letter-spacing: .06em; text-transform: uppercase; color: #5fc6ff; }
+.te-prompteur .tp-mj-tag::before { content: "🧭 "; }
+.te-prompteur .tp-mj b, .te-prompteur .tp-mj strong { color: #ffe08a; }
+.te-prompteur .tp-mj a { color: #9fe0ff; text-decoration: underline; }
+.te-prompteur .tp-mj-corps > * { margin: .2em 0; } .te-prompteur .tp-mj-corps ul, .te-prompteur .tp-mj-corps ol { padding-left: 1.2em; } .te-prompteur .tp-mj-corps table { border-collapse: collapse; font-size: .85em; } .te-prompteur .tp-mj-corps td, .te-prompteur .tp-mj-corps th { border: 1px solid #5fc6ff66; padding: 2px 6px; }
+.te-prompteur .tp-mj.passe, .te-prompteur .tp-img.passe { opacity: .2; }
+.te-prompteur .tp-mj:not(.actif):not(.passe), .te-prompteur .tp-img:not(.actif):not(.passe) { opacity: .45; }
+.te-prompteur .tp-img { text-align: center; white-space: normal; font: 400 15px/1.4 system-ui, sans-serif; }
+.te-prompteur .tp-vignettes { display: flex; flex-wrap: wrap; gap: 12px; justify-content: center; }
+.te-prompteur .tp-vignette { margin: 0; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.te-prompteur .tp-vignette img { height: 180px; height: 46cqh; max-width: 100%; object-fit: contain; border: 2px solid #c9a24a; border-radius: 6px; cursor: zoom-in; background: #000; }
+.te-prompteur .tp-vignette.montree img { border-color: #6fd38a; }
+.te-prompteur .tp-racine .tp-montrer { font-size: 18px; font-weight: 700; padding: 6px 18px; background: #6a1f1f; border: 2px solid #ffb27a; color: #fff3e0; }
+.te-prompteur .tp-racine .tp-vignette.montree .tp-montrer { background: #1f5a33; border-color: #6fd38a; font-weight: 400; font-size: 15px; }
+.te-prompteur .tp-montrer kbd { font: 700 12px/1 system-ui, sans-serif; padding: 2px 5px; margin-left: 4px; border: 1px solid currentColor; border-radius: 3px; }
+.te-prompteur .tp-legende { margin-top: 4px; color: #ffd76a; font-style: italic; }
+.te-prompteur.tp-fond-transparent .tp-mj, .te-prompteur.tp-fond-transparent .tp-img { text-shadow: none; }
+.te-prompteur.tp-fond-transparent .tp-mj.passe, .te-prompteur.tp-fond-transparent .tp-img.passe { opacity: 0; }
+.te-prompteur.tp-fond-clair .tp-mj { color: #0b2a40; background: #e3f4ff; border-color: #1f7fbf; }
+.te-prompteur.tp-fond-clair .tp-mj-tag { color: #1f7fbf; }
+.te-prompteur.tp-fond-clair .tp-mj b, .te-prompteur.tp-fond-clair .tp-mj strong { color: #7a3d00; background: none; }
+.te-prompteur.tp-fond-clair .tp-mj a { color: #0b5f99; }
+.te-prompteur.tp-fond-clair .tp-legende { color: #8a5a00; }
 
 /* Prompteur : fond transparent (la carte se voit derrière) ou clair (lettres noires sur blanc, mots-clés surlignés en jaune) */
 .te-prompteur.tp-fond-transparent { background: transparent !important; box-shadow: none; backdrop-filter: none !important; }
