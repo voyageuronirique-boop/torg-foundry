@@ -63,7 +63,7 @@ export const ETAPES_TUTO = [
     texte: "Camp contre camp : tous les héros jouent, puis l'adversaire (la carte de Conflit dit qui commence). Dans ton camp, <b>dans l'ordre que vous voulez</b> : le MJ annonce. Fini ? Clique le <b>✔</b> à côté de ton nom, ici, ou le bouton <b>⟦done⟧</b> en bas." },
   { id: "onglets", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F("nav.tabs"), F("nav.sheet-tabs"), F('[data-group="primary"][data-action="tab"]')], titre: "Les onglets de la fiche",
-    texte: "<b>Stats</b> (attributs, compétences), <b>Perks</b> (atouts), <b>Gear</b> (équipement, armes), <b>Powers</b> (sorts, miracles, psi), <b>Effects</b> (effets actifs), <b>Notes</b>." },
+    texte: "<b>⟦stats⟧</b> (attributs, compétences), <b>⟦perks⟧</b> (atouts), <b>⟦gear⟧</b> (équipement, armes), <b>⟦powers⟧</b> (sorts, miracles, psi), <b>⟦effects⟧</b> (effets actifs), <b>⟦notes⟧</b>." },
   { id: "aide-fiche", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".te-bouton-aide")], titre: "L'aide de jeu de la fiche",
     texte: "Ce <b>?</b> doré dans le titre de ta fiche résume les règles utiles, avec les pages du livre." },

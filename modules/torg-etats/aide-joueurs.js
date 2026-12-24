@@ -1,4 +1,4 @@
-import { libelles } from "./libelles.js";
+import { libelles, i18nFrancais } from "./libelles.js";
 // Torg-MJ | Journal « Aide des joueurs » : sommaire + une page par sujet, avec copies d'écran.
 // Créé et tenu à jour tout seul par le MJ (au chargement du monde). Visible par tous les joueurs.
 // Les copies d'écran sont lues dans torg-donnees/tuto/<nom>.webp (dossier privé, sur le PC du MJ) :
@@ -6,7 +6,7 @@ import { libelles } from "./libelles.js";
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 12;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 13;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -261,7 +261,7 @@ export const PAGES_AIDE = [
   <li>Windows : clic droit sur le bureau → <b>Paramètres d'affichage</b> → <b>Échelle</b> à 100 % ou 125 % ; <b>Résolution</b> : celle marquée « recommandée ».</li>
   <li>La fiche est encore coupée ? Tire son coin en bas à droite pour l'agrandir.</li>
 </ol>
-<p><b>Tout est en anglais ?</b> Bouton <b>🆘</b> → « 🇫🇷 Passer en français » (Foundry se recharge). Ou à la main : <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> → <b>Français</b>, puis enregistrer.</p>
+<p><b>Tout est en anglais ?</b> Bouton <b>🆘</b> → « 🇫🇷 Passer en français » (Foundry se recharge). Ou à la main : <b>Paramètres</b> (<i>Settings</i>, roue dentée à droite) → <b>Configurer les paramètres</b> (<i>Configure Settings</i>) → <b>Langue</b> (<i>Language</i>) → <b>Français</b>, puis enregistrer (<i>Save</i>).</p>
 <p><b>Un message rouge ou orange ?</b> Lis-le et dis-le au MJ, même s'il a l'air sans importance. Bouton <b>🆘</b> (<kbd>Maj</kbd>+<kbd>O</kbd>) → « Mon écran est trop petit ».</p>` },
 
   { n: 12, titre: "Véhicules, montures et percussion", icone: "fa-car-side",
@@ -318,10 +318,11 @@ export async function majJournalAide({ forcer = false } = {}) {
     flags: { [MOD]: { aideJoueurs: true } } });
 
   const maintenant = Date.now();
+  const i18nFr = await i18nFrancais();   // toujours « Ann. Dom. (Soak) », même si le MJ joue en anglais
   const pages = [
     { _id: id(0), name: "Sommaire", type: "text", sort: 0, title: { show: false }, text: { format: 1, content: htmlSommaire(j.id) } },
     ...PAGES_AIDE.map(p => ({ _id: id(p.n), name: p.titre, type: "text", sort: p.n * 100, title: { show: false },
-      text: { format: 1, content: libelles(htmlPage(p, imgs, ext), game.i18n, { bilingue: true }) } }))
+      text: { format: 1, content: libelles(htmlPage(p, imgs, ext), i18nFr, { bilingue: true }) } }))
   ].map(p => ({ ...p, flags: { [MOD]: { pageAide: true, ecritLe: maintenant } } }));
   // On ne touche qu'aux pages du module (identifiants fixes) : les pages ajoutées par le MJ restent telles quelles.
   // Une page du module retouchée par le MJ depuis sa dernière écriture est d'abord copiée (« … (version MJ) »).

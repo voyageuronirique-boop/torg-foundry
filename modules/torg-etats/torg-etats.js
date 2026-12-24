@@ -1889,8 +1889,8 @@ function verifierEcran({ toujours = false } = {}) {
 }
 globalThis.TorgEcran = { verifier: () => verifierEcran({ toujours: true }), etat: etatEcran };
 Hooks.once("ready", () => {
-  const tenter = (n = 0) => { if (_teLangueEnCours && n < 400) return setTimeout(() => tenter(n + 1), 1500); verifierEcran(); };
-  setTimeout(tenter, 2500);
+  // après la question de langue (ou tout de suite s'il n'y en a pas) : l'écran d'abord, la qualité graphique 1 s après
+  LANGUE_REGLEE.then(() => setTimeout(() => verifierEcran(), 1500));
 });
 
 /* ===== 21 ter. « Ton Foundry est-il en français ? » (une seule fois par ordinateur)
@@ -1898,14 +1898,21 @@ Hooks.once("ready", () => {
    en français (un clic, Foundry se recharge). Réponse « Non » : on ne redemande plus ; le réglage reste dans
    🆘 → « 🇫🇷 Passer en français » et dans l'aide (page « Problème d'affichage »). Déjà en français : aucune question. */
 let _teLangueEnCours = false;
+let _teLangueFin = () => {};
+const LANGUE_REGLEE = new Promise(r => { _teLangueFin = r; });
 Hooks.once("init", () => {
   game.settings.register(MOD, "langueDemandee", { scope: "client", config: false, type: Boolean, default: false });
 });
 async function passerEnFrancais() {
-  try { await game.settings.set("core", "language", "fr"); foundry.utils.debounce(() => window.location.reload(), 300)(); return true; }
+  const dispo = CONFIG.supportedLanguages ?? {};
+  if (Object.keys(dispo).length && !("fr" in dispo)) {
+    ui.notifications.warn("Le français n'est pas installé dans ce Foundry : préviens le MJ.", { permanent: true });
+    return false;
+  }
+  try { await game.settings.set("core", "language", "fr"); setTimeout(() => window.location.reload(), 300); return true; }
   catch (e) {
     console.warn("Torg-MJ | langue", e);
-    ui.notifications.warn("Je n'ai pas pu changer la langue. À la main : Paramètres → Configurer les paramètres → Langue → Français, puis enregistrer.", { permanent: true });
+    ui.notifications.warn("Je n'ai pas pu changer la langue. À la main : Paramètres (Settings) → Configurer les paramètres (Configure Settings) → Langue (Language) → Français, puis enregistrer (Save).", { permanent: true });
     return false;
   }
 }
@@ -1926,13 +1933,13 @@ async function proposerFrancais({ manuel = false } = {}) {
   } catch (e) { console.warn("Torg-MJ | langue", e); }
   try { await game.settings.set(MOD, "langueDemandee", true); } catch (e) {}
   if (oui && await passerEnFrancais()) return;   // rechargement : le drapeau reste levé
-  _teLangueEnCours = false;
+  _teLangueEnCours = false; _teLangueFin();
   if (!oui) ui.notifications.info("D'accord. Pour changer plus tard : bouton 🆘 → « 🇫🇷 Passer en français ».", { permanent: true });
 }
 Hooks.once("ready", () => {
-  if (game.user.isGM) return;
+  if (game.user.isGM) return _teLangueFin();
   let deja = true; try { deja = game.settings.get(MOD, "langueDemandee"); } catch (e) {}
-  if (deja || String(game.i18n?.lang ?? "").toLowerCase().startsWith("fr")) return;
+  if (deja || String(game.i18n?.lang ?? "").toLowerCase().startsWith("fr")) return _teLangueFin();
   _teLangueEnCours = true;   // posé tout de suite : l'écran, la qualité graphique et le tuto attendent
   setTimeout(() => proposerFrancais(), 1500);
 });
@@ -10201,10 +10208,10 @@ Hooks.once("ready", () => {
   if (deja) return;
   // d'abord la fenêtre « écran trop petit » (ouverte à 2,5 s si besoin) : on attend qu'elle soit fermée
   const tenter = (n = 0) => {
-    try { if (n < 400 && (_teLangueEnCours || foundry.applications.instances?.get("te-ecran")?.rendered)) return setTimeout(() => tenter(n + 1), 1500); } catch (e) {}
+    try { if (n < 400 && foundry.applications.instances?.get("te-ecran")?.rendered) return setTimeout(() => tenter(n + 1), 1500); } catch (e) {}
     try { ouvrirPerf({ premiere: true }); game.settings.set(MOD, "perfDemande", true); } catch (e) { console.warn("Torg-MJ | qualité graphique", e); }
   };
-  setTimeout(tenter, 3500);
+  LANGUE_REGLEE.then(() => setTimeout(tenter, 2500));   // 1 s après la vérification d'écran
 });
 Hooks.on("chatMessage", (_log, message) => {
   const m = String(message ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim().toLowerCase();
