@@ -6,8 +6,8 @@
    (ordre du suivi) qui n'a pas encore joué (system.turnTaken) et n'attend pas (statut « waiting »). */
 
 // Onglets de la barre latérale (noms Foundry v13/v14 : Sidebar.TABS)
-export const ONGLETS_GARDES = ["chat", "combat", "actors", "journal", "macros", "settings"];
-export const ONGLETS_MASQUES = ["cards", "items", "tables", "playlists", "compendium", "scenes"];
+export const ONGLETS_GARDES = ["chat", "combat", "actors", "journal", "playlists", "macros", "settings"];   // playlists : le curseur de volume du joueur
+export const ONGLETS_MASQUES = ["cards", "items", "tables", "compendium", "scenes"];
 // Seuls les onglets connus et inutiles sont masqués : un onglet ajouté par un module reste visible.
 export function ongletsAMasquer(presents) {
   return (presents ?? []).filter(t => ONGLETS_MASQUES.includes(t));

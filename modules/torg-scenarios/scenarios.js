@@ -16,19 +16,52 @@ function pagesJSON(d) {
   return (d.pages ?? []).map((p, i) => ({ name: p.name, type: "text", sort: (i + 1) * 100000,
     title: { show: true, level: p.level ?? 1 }, text: { content: p.html, format: 1 }, flags: p.pj ? { [MOD]: { pj: p.pj } } : {} }));
 }
-// Journal des joueurs : chaque page « Ton accroche – X » n'est visible que par le(s) joueur(s) du pré-tiré X, s'il est attribué
-function droitsPages(donnees) {
+// Journal des joueurs : chaque page « Ton accroche – X » n'est visible que par le MJ et le(s) joueur(s) du pré-tiré X.
+// Personne n'a encore le personnage : la page reste cachée (avant, elle héritait du « tous observateurs » du journal).
+function cleNom(t) { return String(t ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase(); }
+function droitsPage(pj) {
   const N = CONST.DOCUMENT_OWNERSHIP_LEVELS;
-  for (const p of donnees) {
-    const pj = p.flags?.[MOD]?.pj; if (!pj) continue;
-    const cle = pj.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/^le /, "");
-    const alias = { lion: "kamil" }[cle] ?? cle;
-    const a = game.actors.find(x => x.type === "stormknight" && x.name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().includes(alias));
-    const joueurs = a ? game.users.filter(u => !u.isGM && a.testUserPermission(u, "OWNER")) : [];
-    if (joueurs.length) p.ownership = { default: N.NONE, ...Object.fromEntries(joueurs.map(u => [u.id, N.OBSERVER])) };
+  const cle = cleNom(pj).replace(/^le /, "");
+  const alias = { lion: "kamil" }[cle] ?? cle;
+  // tous les acteurs du pré-tiré (l'original et les copies données aux joueurs)
+  const acteurs = game.actors.filter(x => x.type === "stormknight" && cleNom(x.name).includes(alias));
+  const droits = { default: N.NONE };
+  for (const u of game.users) {
+    if (u.isGM) continue;
+    const a = acteurs.some(x => x.testUserPermission(u, "OWNER") || u.character?.id === x.id);
+    droits[u.id] = a ? N.OBSERVER : N.NONE;   // NONE écrit en clair : retire aussi un ancien joueur
   }
+  return droits;
+}
+function droitsPages(donnees) {
+  for (const p of donnees) { const pj = p.flags?.[MOD]?.pj; if (pj) p.ownership = droitsPage(pj); }
   return donnees;
 }
+// Remet à jour les droits des pages du module (flag « pj ») quand l'attribution des personnages change.
+// Pages ajoutées à la main par le MJ (sans ce flag) : jamais touchées. Rien n'est écrit si rien ne change.
+async function majDroitsAccroches() {
+  if (!game.users.activeGM?.isSelf) return;
+  for (const s of SCENARIOS.filter(x => x.joueurs)) {
+    const j = game.journal.find(x => x.getFlag(MOD, "cle") === s.cle); if (!j) continue;
+    const maj = [];
+    for (const p of j.pages) {
+      const pj = p.getFlag(MOD, "pj"); if (!pj) continue;
+      const voulu = droitsPage(pj);
+      if (Object.entries(voulu).some(([k, v]) => (p.ownership?.[k] ?? -1) !== v)) maj.push({ _id: p.id, ownership: voulu });
+    }
+    if (maj.length) {
+      try { await j.updateEmbeddedDocuments("JournalEntryPage", maj); console.log(`${MOD} | droits de ${maj.length} page(s) de « ${j.name} » mis à jour`); }
+      catch (e) { console.warn(`${MOD} | droits des pages d'accroche`, e); }
+    }
+  }
+}
+let _droitsMinuteur = null;
+function planifierDroitsAccroches() { clearTimeout(_droitsMinuteur); _droitsMinuteur = setTimeout(majDroitsAccroches, 500); }
+Hooks.on("updateActor", (a, chg) => { if (a.type === "stormknight" && ("ownership" in chg || "name" in chg)) planifierDroitsAccroches(); });
+Hooks.on("createActor", (a) => { if (a.type === "stormknight") planifierDroitsAccroches(); });
+Hooks.on("deleteActor", (a) => { if (a.type === "stormknight") planifierDroitsAccroches(); });
+Hooks.on("updateUser", (u, chg) => { if ("character" in chg || "role" in chg) planifierDroitsAccroches(); });
+Hooks.on("createUser", planifierDroitsAccroches);
 async function archiver(s) {
   if (!s.archiver?.length) return;
   let f = game.folders.find(x => x.type === "JournalEntry" && x.name === s.dossierArchives);
@@ -672,6 +705,7 @@ Hooks.once("ready", async () => {
   const gms = game.users.filter(u => u.isGM && u.active).sort((a, b) => a.id.localeCompare(b.id));
   if (gms[0]?.id !== game.user.id) return;
   for (const s of SCENARIOS) { try { await installer(s); if (game.journal.find(j => j.getFlag(MOD, "cle") === s.cle && (j.getFlag(MOD, "version") ?? 0) >= s.version)) await archiver(s); } catch (e) { console.error(`${MOD} | ${s.nom}`, e); } }
+  await majDroitsAccroches();   // journaux déjà installés : droits des pages remis à jour
 });
 
 // Réglages : thème des journaux, épingles depuis le texte

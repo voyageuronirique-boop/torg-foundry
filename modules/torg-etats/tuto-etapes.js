@@ -42,7 +42,7 @@ export const ETAPES_TUTO = [
   { id: "ma-fiche", chap: "fiche", requis: true, cibles: ["#te-boutons-joueur .te-ma-fiche"], titre: "Ouvrir ma fiche",
     texte: "Ce bouton (ou <b>Maj+F</b>) ouvre ta fiche de personnage. Je l'ouvre pour toi à l'étape suivante." },
   { id: "fiche", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true, cibles: [(c) => c.fiche], titre: "Ta fiche",
-    texte: "La voici. Coupée ou trop petite ? Appuie sur <b>F11</b> (plein écran), puis <b>Ctrl et −</b> une ou deux fois ; <b>tire le coin en bas à droite</b> pour l'agrandir. <b>Ctrl+0</b> seulement si tu avais trop zoomé. La fiche est <b>en anglais, c'est normal</b> : le jeu est installé en VO." },
+    texte: "La voici. Coupée ou trop petite ? Appuie sur <b>F11</b> (plein écran), puis <b>Ctrl et −</b> une ou deux fois ; <b>tire le coin en bas à droite</b> pour l'agrandir. <b>Ctrl+0</b> seulement si tu avais trop zoomé. Si ta fiche est <b>en anglais</b>, accepte la question « Foundry en français ? » (ou bouton 🆘 → « 🇫🇷 Passer en français »), ou demande au MJ." },
   { id: "attributs", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".attributes.block"), F(".attribut-list")], titre: "Tes attributs",
     texte: "Charisme, Agilité, Dextérité, Esprit, Force. Clic sur un attribut = un jet de cet attribut." },
@@ -71,7 +71,7 @@ export const ETAPES_TUTO = [
   /* ---------- Possibilités, Choc, Blessures ---------- */
   { id: "possibilites", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".possyheadline"), F('[name="system.other.possibilities.value"]')], titre: "Tes Possibilités",
-    texte: "Tu en as <b>3</b> au début de chaque Acte. Jet raté ? Dans le chat, sous ton résultat, clique <b>⟦poss⟧</b> : un second dé s'ajoute (moins de 10 compte pour 10). Une seule par jet. Elles annulent aussi des dommages." },
+    texte: "Tu en reçois (en général <b>3 par Acte</b>) : ton MJ te dit quand. Jet raté ? Dans le chat, sous ton résultat, clique <b>⟦poss⟧</b> : un second dé s'ajoute (moins de 10 compte pour 10). Une seule par jet. Elles annulent aussi des dommages." },
   { id: "choc", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".shockbox"), F('[name="system.shock.value"]')], titre: "Le Choc",
     texte: "Le Choc, c'est être sonné : s'il dépasse ton maximum (ton <b>Esprit</b>), tu es <b>KO</b>. Il part tout seul après le combat." },
@@ -84,7 +84,7 @@ export const ETAPES_TUTO = [
   /* ---------- Mes cartes ---------- */
   { id: "main", chap: "cartes", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F('[data-action="openHand"]'), F(".open-hand")], titre: "Ta main de cartes",
-    texte: "Cette icône (ou <b>H</b>) ouvre ta main : 4 cartes <b>Destin</b> (bonus, relances, coups de théâtre) et ta carte <b>Cosm</b>. Hors combat, joue une carte quand tu veux : bouton <b>▶ ⟦play⟧</b> sous la carte. Tes cartes sont <b>toujours là</b>, pas dans un onglet de droite." },
+    texte: "Cette icône (ou <b>H</b>) ouvre ta main : 4 cartes <b>Destin</b> (bonus, relances, coups de théâtre) et, quand ton MJ t'en donne une, ta carte <b>Cosm</b>. Hors combat, joue une carte quand tu veux : bouton <b>▶ ⟦play⟧</b> sous la carte. Tes cartes sont <b>toujours là</b>, pas dans un onglet de droite." },
   { id: "reserve", chap: "cartes", titre: "La Réserve en combat",
     texte: "En combat : à la <b>fin de ton tour</b>, ta main s'ouvre ; clique <b>Poser</b> sous <b>une</b> carte pour la mettre en <b>Réserve</b> (la case <b>⟦pool⟧</b> se coche). Pour la jouer ensuite : ouvre ta main (<b>H</b>) et clique <b>▶ ⟦play⟧</b> sur la carte cochée." },
 
@@ -93,7 +93,7 @@ export const ETAPES_TUTO = [
     cibles: ['#sidebar-tabs [data-tab="chat"]', '#sidebar [data-tab="chat"]', '[data-tab="chat"]'], titre: "Le chat et les résultats",
     texte: "Tous les jets arrivent ici : niveau de succès, dommages, et le bouton <b>⟦poss⟧</b> sous ton résultat." },
   { id: "onglets-droite", chap: "table", si: (c) => c.modeSimple, requis: true, cibles: ["#sidebar-tabs", "#sidebar nav"], titre: "Les onglets de droite",
-    texte: "Seulement ce qui sert : <b>Chat</b> (les jets), <b>Combat</b> (le tour), <b>Acteurs</b> (les personnages), <b>Journal</b> (les notes du MJ), <b>Paramètres</b>. Le reste est rangé : tu n'en as pas besoin pour jouer." },
+    texte: "Seulement ce qui sert : <b>Chat</b> (les jets), <b>Combat</b> (le tour), <b>Acteurs</b> (les personnages), <b>Journal</b> (les notes du MJ), <b>Musique</b> (ton curseur de volume), <b>Paramètres</b>. Le reste est rangé : tu n'en as pas besoin pour jouer." },
   { id: "barre", chap: "table", requis: true, cibles: ["#hotbar"], titre: "La barre de raccourcis",
     texte: "Tes armes, attaques et compétences favorites, rangées toutes seules. Un clic = le même jet que sur la fiche." },
   { id: "adjust", chap: "table", requis: true, cibles: ["#te-ajust"], titre: "La case Adjust",

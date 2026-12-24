@@ -68,7 +68,7 @@ export const PAGES_AIDE = [
     figs: [fig("05-possibilites", "Tes Possibilités en haut de la fiche, et le bouton « ⟦poss⟧ » sous un jet.")],
     html: `
 <ul>
-  <li>Tu commences chaque <b>Acte</b> avec <b>3 Possibilités</b>.</li>
+  <li>Tu reçois des <b>Possibilités</b> (en général <b>3 par Acte</b>) : ton MJ te dit quand.</li>
   <li><b>Relancer</b> : après un jet, clique <b>⟦poss⟧</b> sous le résultat, dans le Chat. Un second dé s'ajoute ; s'il fait moins de 10, il compte pour <b>10</b>. Une seule Possibilité par action.</li>
   <li><b>Annuler des dommages</b> : quand tu es touché, dépense une Possibilité et fais un test de <b>Réalité</b> (ND 10), même KO. Simple : 1 Blessure + tout le Choc. Supérieur : 2 Blessures. Spectaculaire : tout. Le bouton s'appelle <b>⟦soak⟧</b>, sous l'attaque dans le Chat (voir la page Dommages).</li>
   <li>Un personnage <b>Déconnecté</b> ne peut plus dépenser de Possibilités (voir la page Réalité).</li>
@@ -86,7 +86,7 @@ export const PAGES_AIDE = [
   <li><b>Échanger</b> : une carte contre une carte (bouton <i class="fa-solid fa-share-from-square"></i>). En combat, depuis la Réserve.</li>
   <li><b>Action approuvée</b> : si tu réussis l'action indiquée en bas de la carte d'Action du round, tu pioches une carte du Destin.</li>
   <li><b>Moment critique</b> (une fois par Acte) : toute ta main passe d'un coup dans ta Réserve.</li>
-  <li><b>Carte de Cosm</b> : une par Acte, ne compte pas dans ta main, se joue selon son texte.</li>
+  <li><b>Carte de Cosm</b> : quand ton MJ t'en donne une (en général une par Acte), elle ne compte pas dans ta main et se joue selon son texte.</li>
 </ul>
 <p class="te-tuto-regle">Règles p.111 (Actions approuvées), p.112-113 (Destin, Réserve, échanges, Moment critique, Cosm).</p>` },
 
@@ -229,7 +229,7 @@ export const PAGES_AIDE = [
            fig("18-carte-menace", "Une carte de menace montrée par le MJ : petite, déplaçable, ✕ pour la fermer.")],
     html: `
 <ul>
-  <li><b>En français</b> : barre de droite → onglet <i class="fa-solid fa-gears"></i> <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> : Français → Enregistrer (Foundry se recharge). Les fiches Torg restent en anglais.</li>
+  <li><b>En français</b> : barre de droite → onglet <i class="fa-solid fa-gears"></i> <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> : Français → Enregistrer (Foundry se recharge). Si ta fiche est encore en anglais, accepte la question « Foundry en français ? » (ou bouton 🆘 → « 🇫🇷 Passer en français »), ou demande au MJ.</li>
   <li><b>Les dés 3D</b> : Paramètres → Dice So Nice → couleurs, taille, vitesse, ou les couper.</li>
   <li><b>Barre de droite</b> : la flèche en haut la replie ; tire son bord gauche pour l'élargir ou la rétrécir.</li>
   <li><b>Barre de raccourcis</b> : Paramètres → Torg – États lisibles → taille de la barre (60 à 100 %).</li>
