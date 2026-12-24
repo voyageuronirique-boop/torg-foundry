@@ -1,0 +1,169 @@
+// Torg – Tuto de la première heure : les étapes (données) et la logique pure (testable hors Foundry).
+// Règle : le tuto explique le JEU et l'INTERFACE. Il ne parle jamais du scénario, ne révèle rien,
+// ne contredit pas le MJ. Le MJ peut le couper pour tous, chaque joueur pour lui.
+//
+// Une étape : { id, chap, titre, texte, cibles?, prep?, requis?, si? }
+//  - cibles : liste de sélecteurs CSS (ou fonctions ctx => sélecteur) ; le premier présent à l'écran est surligné
+//  - prep   : "fiche" (ouvre ma fiche, onglet Stats), "jeton" (centre la carte sur mon jeton), ou un onglet de la barre latérale
+//  - requis : sans cible trouvée, l'étape est sautée (sinon elle s'affiche au centre de l'écran)
+//  - si     : condition (ctx => booléen) ; fausse = étape sautée
+
+export const CHAPITRES = [
+  { id: "reperes", titre: "Les repères", icone: "fa-compass" },
+  { id: "fiche", titre: "Ma fiche et mes jets", icone: "fa-id-card" },
+  { id: "survie", titre: "Possibilités, Choc, Blessures", icone: "fa-heart-pulse" },
+  { id: "cartes", titre: "Mes cartes", icone: "fa-layer-group" },
+  { id: "table", titre: "Chat, barre et boutons", icone: "fa-comments" },
+  { id: "mj", titre: "Parler au MJ", icone: "fa-hand" }
+];
+
+const F = (sel) => (c) => (c.fiche ? `${c.fiche} ${sel}` : null);   // un élément DANS ma fiche ouverte
+
+export const ETAPES_TUTO = [
+  /* ---------- Les repères ---------- */
+  { id: "bienvenue", chap: "reperes", titre: "Bienvenue ! Le tuto de la première heure",
+    texte: "Je te montre <b>où est chaque chose</b>, un écran à la fois. Rien sur l'histoire : ça, c'est le MJ. <b>Suivant</b> pour avancer, la <b>croix</b> pour fermer." },
+  { id: "boutons-tuto", chap: "reperes", requis: true, cibles: ["#te-tuto-boutons", "#te-boutons-joueur"], titre: "N'oublie pas : ces deux boutons",
+    texte: "<b>🎓 Tuto</b> rouvre ce guide (ou tape <b>/tuto</b> dans le chat). <b>🆘 Où est… ?</b> te montre un bouton en un clic (ou <b>Maj+H</b>). Ils restent là toute la partie." },
+  { id: "carte", chap: "reperes", si: (c) => c.aScene, cibles: ["#board"], titre: "La carte",
+    texte: "<b>Molette</b> = zoom. <b>Clic droit maintenu</b> = faire glisser la vue." },
+  { id: "jeton", chap: "reperes", si: (c) => c.aJeton, prep: "jeton",
+    cibles: [(c) => c.pastille, "#scene-navigation"], titre: "Ton jeton",
+    texte: "Ton personnage sur la carte (la carte vient de se centrer dessus). <b>Glisse-le</b> pour te déplacer. Perdu ? <b>Maj+T</b> ou clic sur <b>ta pastille</b>, ici, pour le retrouver." },
+  { id: "outils", chap: "reperes", requis: true, si: (c) => c.aScene, cibles: ["#scene-controls"], titre: "Les outils de gauche",
+    texte: "La <b>flèche</b> (Jetons) sert à bouger et à cibler. <b>Ctrl + clic</b> sur un ennemi = le cibler avant d'attaquer. La <b>règle</b> mesure une distance." },
+  { id: "joueurs", chap: "reperes", requis: true, cibles: ["#players"], titre: "Les joueurs connectés",
+    texte: "Ton nom et celui de ton personnage. Le point de couleur = connecté. Les boutons dorés au-dessus sont les tiens." },
+
+  /* ---------- Ma fiche et mes jets ---------- */
+  { id: "ma-fiche", chap: "fiche", requis: true, cibles: ["#te-boutons-joueur .te-ma-fiche"], titre: "Ouvrir ma fiche",
+    texte: "Ce bouton (ou <b>Maj+F</b>) ouvre ta fiche de personnage. Je l'ouvre pour toi à l'étape suivante." },
+  { id: "fiche", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true, cibles: [(c) => c.fiche], titre: "Ta fiche",
+    texte: "La voici. Coupée ou trop petite ? <b>Tire le coin en bas à droite</b> pour l'agrandir, et remets le zoom du navigateur à 100 % (<b>Ctrl+0</b>). Les fiches sont en anglais : le système est en VO." },
+  { id: "attributs", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".attributes.block"), F(".attribut-list")], titre: "Tes attributs",
+    texte: "Charisme, Agilité, Dextérité, Esprit, Force. Clic sur un attribut = un jet de cet attribut." },
+  { id: "competences", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".skills.block"), F(".skill-list")], titre: "Tes compétences",
+    texte: "Clic sur le <b>nom</b> d'une compétence = un jet. L'étoile la range dans ta barre de raccourcis." },
+  { id: "jet", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".skills.block .skill-roll"), F(".skill-list .skill-roll"), F(".skill-roll")], titre: "Lancer un jet",
+    texte: "Une fenêtre s'ouvre : tu valides, le d20 roule, le résultat arrive dans le <b>chat</b>. Un 10 ou un 20 se relance tout seul. Lance quand le MJ te demande un test." },
+  { id: "onglets", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F("nav.tabs"), F("nav.sheet-tabs"), F('[data-group="primary"][data-action="tab"]')], titre: "Les onglets de la fiche",
+    texte: "<b>Stats</b> (attributs, compétences), <b>Perks</b> (atouts), <b>Gear</b> (équipement, armes), <b>Powers</b> (sorts, miracles, psi), <b>Effects</b> (effets actifs), <b>Notes</b>." },
+  { id: "aide-fiche", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".te-bouton-aide")], titre: "L'aide de jeu de la fiche",
+    texte: "Ce <b>?</b> doré dans le titre de ta fiche résume les règles utiles, avec les pages du livre." },
+
+  /* ---------- Possibilités, Choc, Blessures ---------- */
+  { id: "possibilites", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".possyheadline"), F('[name="system.other.possibilities.value"]')], titre: "Tes Possibilités",
+    texte: "Tu en as <b>3</b> au début de chaque Acte. Pas satisfait d'un jet ? Clique <b>Possibilité</b> sous le résultat : un second dé s'ajoute (moins de 10 compte pour 10). Elles servent aussi à annuler des dommages." },
+  { id: "choc", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".shockbox"), F('[name="system.shock.value"]')], titre: "Le Choc",
+    texte: "La fatigue et les coups légers. Choc plein = <b>KO</b>. Il part tout seul à la fin du combat." },
+  { id: "blessures", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F(".woundsbox"), F('[name="system.wounds.value"]')], titre: "Les Blessures",
+    texte: "Les vrais dégâts : chaque Blessure donne un malus. Trop de Blessures = hors de combat. Le module les compte pour toi à chaque coup reçu." },
+  { id: "etats", chap: "survie", si: (c) => c.aScene, titre: "Les états (Déstabilisé, Vulnérable…)",
+    texte: "<b>Clic sur ton jeton</b> : un bandeau affiche tes états et ce qu'ils font. Déstabilisé et Vulnérable partent tout seuls à la fin de ton prochain tour." },
+
+  /* ---------- Mes cartes ---------- */
+  { id: "main", chap: "cartes", si: (c) => c.aPerso, prep: "fiche", requis: true,
+    cibles: [F('[data-action="openHand"]'), F(".open-hand")], titre: "Ta main de cartes",
+    texte: "Cette icône ouvre ta main : cartes <b>Destin</b> et <b>Cosm</b>. Clic sur une carte = la voir en grand, puis la jouer, la montrer, la donner ou la poser en <b>Réserve</b>." },
+  { id: "reserve", chap: "cartes", titre: "La Réserve en combat",
+    texte: "À la fin de ton tour, ta main s'ouvre toute seule : tu peux poser <b>une</b> carte dans ta Réserve. En combat, seules les cartes de la Réserve se jouent." },
+
+  /* ---------- Chat, barre et boutons ---------- */
+  { id: "chat", chap: "table", prep: "chat", requis: true,
+    cibles: ['#sidebar-tabs [data-tab="chat"]', '#sidebar [data-tab="chat"]', '[data-tab="chat"]'], titre: "Le chat et les résultats",
+    texte: "Tous les jets arrivent ici : niveau de succès, dommages, et les boutons <b>Possibilité</b> sous ton résultat." },
+  { id: "combat", chap: "table", prep: "combat", requis: true,
+    cibles: ['#sidebar-tabs [data-tab="combat"]', '#sidebar [data-tab="combat"]', '[data-tab="combat"]'], titre: "L'ordre du combat",
+    texte: "Camp contre camp, selon la carte de Conflit. Ton tour fini ? Coche <b>tour joué</b> ici." },
+  { id: "barre", chap: "table", requis: true, cibles: ["#hotbar"], titre: "La barre de raccourcis",
+    texte: "Tes armes, attaques et compétences favorites, rangées toutes seules. Un clic = le même jet que sur la fiche." },
+  { id: "adjust", chap: "table", requis: true, cibles: ["#te-ajust"], titre: "La case Adjust",
+    texte: "Un bonus ou malus donné par le MJ ? <b>Molette</b> pour régler, il s'ajoute à ton prochain jet. Clic droit = 0." },
+  { id: "tb-td", chap: "table", requis: true, cibles: ["#hotbar-controls-left .te-tb-barre", "#te-boutons-joueur .te-tb-btn"], titre: "TB et TD",
+    texte: "<b>TB</b> (Maj+B) : ce que vaut ton d20. <b>TD</b> (Maj+D) : ce que font les dommages. Elles restent à l'écran." },
+  { id: "journal", chap: "table", requis: true, cibles: ["#te-boutons-joueur .te-journal-btn"], titre: "Le journal de combat",
+    texte: "Ce bouton (ou <b>Maj+J</b>) : chaque jet, son résultat, les dommages et les Possibilités dépensées." },
+  { id: "livre", chap: "table", requis: true, cibles: ["#te-boutons-joueur .te-aide-btn"], titre: "Le livre d'aide",
+    texte: "Une page illustrée par sujet : jets, Possibilités, cartes, combat, dommages, réalité. Pour relire tranquillement." },
+  { id: "emprunt", chap: "table", requis: true, cibles: ["#te-boutons-joueur .te-emprunt-btn"], titre: "Jouer pour un absent",
+    texte: "Ce masque : jouer le personnage d'un absent ou un PNJ allié, si le MJ accepte. Même bouton pour le rendre." },
+  { id: "plein", chap: "table", requis: true, cibles: ["#te-boutons-joueur .te-plein-btn"], titre: "Plein écran",
+    texte: "Ce bouton (ou <b>F11</b>) : plein écran. Tes fenêtres se rouvrent à la place où tu les as laissées." },
+
+  /* ---------- Parler au MJ ---------- */
+  { id: "parler-mj", chap: "mj", prep: "chat", cibles: ["#chat-message", "#chat-form textarea", ".chat-form textarea", '[data-tab="chat"]'], titre: "Parler au MJ",
+    texte: "En privé : <b>🆘 → Parler au MJ</b> ouvre une petite fenêtre, seul le MJ lit. Ou écris <b>/w gm</b> puis ton message, ici. Une question de règle ? Demande, le MJ tranche toujours." },
+  { id: "fin", chap: "mj", titre: "C'est parti !",
+    texte: "Tu as vu l'essentiel. <b>🎓 Tuto</b> rouvre ce guide (un chapitre à la fois si tu veux), <b>🆘 Où est… ?</b> retrouve un bouton. Bonne partie !" }
+];
+
+// Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
+export const ETAPES_CHOIX_PERSO = [
+  { id: "choix-acteurs", chap: "reperes", prep: "actors", cibles: ['#sidebar-tabs [data-tab="actors"]', '#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Choisir ton personnage",
+    texte: "Pas encore de personnage : ils sont dans l'onglet <b>Acteurs</b> (il vient de s'ouvrir à droite)." },
+  { id: "choix-dossier", chap: "reperes", prep: "actors", cibles: [(c) => c.dossierPJ, "#actors .directory-list", "#actors"], titre: "Choisis ton personnage, puis reviens",
+    texte: "Le tuto s'arrête ici. <b>Ferme-le</b>, ouvre ce dossier, <b>clic droit</b> sur le personnage choisi → <b>M'attribuer ce personnage</b> (un archétype ? tu reçois ta copie). Puis <b>🎓 Tuto → Reprendre</b> pour la suite." }
+];
+
+// Liste « 🆘 Où est… ? » : chaque entrée dit quoi faire (ouvrir, centrer) et quoi surligner
+export const OU_EST = [
+  { id: "fiche", label: "Ma fiche", icone: "fa-id-card", faire: "fiche", cibles: [(c) => c.fiche] },
+  { id: "jeton", label: "Mon jeton", icone: "fa-chess-pawn", faire: "jeton", cibles: [(c) => c.pastille] },
+  { id: "cartes", label: "Mes cartes", icone: "fa-layer-group", faire: "main", cibles: [] },
+  { id: "poss", label: "Mes Possibilités", icone: "fa-star", faire: "fiche", cibles: [F(".possyheadline"), F('[name="system.other.possibilities.value"]')] },
+  { id: "de", label: "Lancer un dé", icone: "fa-dice-d20", faire: "fiche", cibles: [F(".skills.block"), F(".skill-list")],
+    aide: "Clic sur une compétence de ta fiche." },
+  { id: "choc", label: "Mon Choc et mes Blessures", icone: "fa-heart-crack", faire: "fiche", cibles: [F(".shockbox"), F(".woundsbox")] },
+  { id: "chat", label: "Le chat (résultats des jets)", icone: "fa-comments", faire: "chat", cibles: ['#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'] },
+  { id: "barre", label: "Ma barre de raccourcis", icone: "fa-table-cells", cibles: ["#hotbar"] },
+  { id: "adjust", label: "La case Adjust (bonus du MJ)", icone: "fa-plus-minus", cibles: ["#te-ajust"] },
+  { id: "livre", label: "Le livre d'aide", icone: "fa-book-open", faire: "livre", cibles: ["#te-boutons-joueur .te-aide-btn"] },
+  { id: "mj", label: "Parler au MJ", icone: "fa-hand", faire: "mj", cibles: [] },
+  { id: "tuto", label: "Relancer le tuto", icone: "fa-graduation-cap", faire: "tuto", cibles: [] }
+];
+
+/* ---------- Logique pure ---------- */
+
+// Premier sélecteur présent (existe(sel) dit s'il est à l'écran)
+export function resoudreCible(cibles, ctx, existe) {
+  for (const c of cibles ?? []) {
+    let sel = null;
+    try { sel = typeof c === "function" ? c(ctx) : c; } catch (e) { sel = null; }
+    if (sel && existe(sel)) return sel;
+  }
+  return null;
+}
+
+// L'étape peut-elle s'afficher ? (condition « si » vraie, et cible trouvée si elle est requise)
+export function etapeDisponible(etape, ctx, existe) {
+  if (!etape) return false;
+  try { if (etape.si && !etape.si(ctx)) return false; } catch (e) { return false; }
+  if (etape.requis && !resoudreCible(etape.cibles, ctx, existe)) return false;
+  return true;
+}
+
+// Liste des étapes d'un parcours : un chapitre, tout, ou « à partir de » une étape
+export function construireParcours({ chapitre = null, depuis = null, sansPerso = false } = {}) {
+  let liste = [...ETAPES_TUTO];
+  if (sansPerso && !chapitre && !depuis) {
+    // sans personnage : bienvenue, les deux boutons, puis le choix du personnage, et le parcours s'arrête là
+    return [...liste.filter(e => e.id === "bienvenue" || e.id === "boutons-tuto"), ...ETAPES_CHOIX_PERSO];
+  }
+  if (chapitre) {
+    const fin = liste.find(e => e.id === "fin");
+    liste = liste.filter(e => e.chap === chapitre && e.id !== "fin");
+    if (fin) liste.push(fin);
+  } else if (depuis) {
+    const i = liste.findIndex(e => e.id === depuis);
+    if (i > 0) liste = [liste[0], ...liste.slice(i)];
+  }
+  return liste;
+}

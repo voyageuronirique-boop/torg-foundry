@@ -25,6 +25,7 @@ const actif = (k) => { try { return game.settings.get(MOD, "fonctions")?.[k] !==
 
 import { EXPLICATIONS } from "./explications.js";
 import "./aide-joueurs.js";
+import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
 
 /* ---------------- Réglages ---------------- */
@@ -1226,103 +1227,338 @@ Hooks.on("updateUser", (u, chg) => {
   for (const m of game.cards.filter(c => c.type === "hand")) alignerMain(m);
 });
 
-/* ===== 21. Premiers pas : visite guidée pour les nouveaux joueurs =====
-   Utilise les « visites guidées » de Foundry (Tours) : chaque étape éclaire un élément de l'écran
-   avec une bulle d'explication, boutons Suivant / Précédent, croix pour fermer.
-   Un bouton « ? » doré (en bas à gauche) la relance quand on veut. Lancée seule à la 1re connexion d'un joueur. */
-const ETAPES_VISITE = [
-  { id: "bienvenue", titre: "Bienvenue dans Torg Eternity !",
-    texte: "Cette visite montre l'essentiel en une minute. <b>Suivant</b> pour avancer, la <b>croix</b> pour fermer. Le bouton <b>?</b> doré, au-dessus de la liste des joueurs, la relance quand tu veux." },
-  { id: "langue", cibles: ['#sidebar [data-tab="settings"]', '[data-tab="settings"]'], titre: "Foundry en français",
-    texte: "Onglet <b>Paramètres</b> (les engrenages) → <b>Configurer les paramètres</b> → <b>Langue</b> : Français, puis Enregistrer. Foundry se recharge. Les fiches Torg restent en anglais. Ici aussi : les dés 3D (Dice So Nice) et la taille de ta barre de raccourcis." },
-  { id: "perso", cibles: ["#te-boutons-joueur .te-ma-fiche", "#players"], titre: "Ton personnage",
-    texte: "Ce bouton (ou les touches <b>Maj+F</b>) ouvre ta fiche. Pas encore de personnage ? Le MJ t'en attribue un. Si c'est un archétype, une <b>copie à ton nom</b> est créée : l'original n'est jamais modifié." },
-  { id: "joueurs", cibles: ["#players"], titre: "Les joueurs connectés",
-    texte: "Ton nom et celui de ton personnage. Le point de couleur indique qui est connecté." },
-  { id: "acteurs", cibles: ['#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Ta fiche de personnage",
-    texte: "Onglet <b>Acteurs</b> : double-clic sur ton personnage pour ouvrir sa fiche. Tu peux aussi double-cliquer sur ton jeton sur la carte." },
-  { id: "fiche", titre: "La fiche",
-    texte: "Clique sur une <b>compétence</b> ou un <b>attribut</b> pour faire un jet. Les onglets du bord gauche mènent aux attaques, à l'équipement, aux pouvoirs. L'onglet <b>Aide de jeu</b> résume les règles utiles avec les pages du livre." },
-  { id: "barre", cibles: ["#hotbar"], titre: "La barre de raccourcis",
-    texte: "Tes armes, attaques, interactions et compétences favorites y sont rangées toutes seules. Un clic = la même fenêtre de jet que sur la fiche." },
-  { id: "cartes", titre: "Tes cartes de Destin",
-    texte: "L'icône de <b>cartes</b> en haut de ta fiche ouvre ta main. Clique une carte pour la voir en grand, puis choisis : jouer, montrer, donner, ou la poser dans ta <b>Réserve d'Action</b>. À la fin de ton tour, ta main s'ouvre pour poser une carte en Réserve." },
-  { id: "chat", cibles: ['#sidebar [data-tab="chat"]', '[data-tab="chat"]'], titre: "Le chat et les résultats",
-    texte: "Tous les jets s'affichent ici, avec le niveau de succès et les dommages. Tu peux aussi y écrire au groupe." },
-  { id: "combat", cibles: ['#sidebar [data-tab="combat"]', '[data-tab="combat"]'], titre: "Le combat",
-    texte: "L'ordre de jeu est ici (camp contre camp, selon la carte de Conflit). Quand tu as fini ton tour, coche <b>tour joué</b>." },
-  { id: "jeton", titre: "Ton jeton sur la carte",
-    texte: "Glisse-le pour te déplacer. Clic sur ton jeton : un bandeau explique tes états (Déstabilisé, Vulnérable…). <b>Ctrl + clic</b> sur des ennemis pour les cibler avant une attaque." },
-  { id: "journal", cibles: ["#te-boutons-joueur .te-journal-btn"], titre: "Le journal de combat",
-    texte: "Ce bouton (ou <b>Maj+J</b>) ouvre le journal de combat : chaque jet, son résultat, les dommages et les Possibilités dépensées." },
-  { id: "aide", cibles: ["#te-boutons-joueur .te-aide-btn"], titre: "L'aide illustrée",
-    texte: "Ce livre ouvre l'<b>Aide des joueurs</b> : un sommaire et une page illustrée par sujet (fiche, jets, Possibilités, cartes, combat, dommages, recharger, réalité, véhicules). Cinq minutes pour tout voir." },
-  { id: "bonus", cibles: ["#te-boutons-joueur .te-tb-btn"], titre: "La table des bonus",
-    texte: "Ce dé (ou <b>Maj+B</b>) affiche la <b>table des bonus</b> : ce que vaut ton d20. Elle reste à l'écran et surligne ton dernier jet. Sous chaque jet, une ligne te donne aussi le bonus." },
-  { id: "emprunt", cibles: ["#te-boutons-joueur .te-emprunt-btn"], titre: "Jouer pour un absent",
-    texte: "Ce masque permet de jouer le personnage d'un joueur absent, ou un <b>PNJ allié</b> du combat, pour la séance. Le MJ accepte, et tu le rends avec le même bouton." },
-  { id: "plein", cibles: ["#te-boutons-joueur .te-plein-btn"], titre: "Plein écran et fenêtres",
-    texte: "Ce bouton (ou <b>F11</b>) passe en plein écran. Tes fiches et journaux se rouvrent à la place et à la taille où tu les as laissés : tire le coin en bas à droite pour les agrandir." },
-  { id: "carte", cibles: ["#tsb-reduire", "#tsb-fermer"], titre: "La carte",
-    texte: "Molette = zoom, clic droit maintenu = se déplacer. <b>Masquer la carte</b> montre le décor ; <b>Carte en fenêtre</b> la met dans un cadre que tu places et redimensionnes. <b>Maj+M</b> la rappelle." },
-  { id: "fin", titre: "C'est parti !",
-    texte: "En cas de doute : le livre d'aide, l'onglet <b>Aide de jeu</b> de ta fiche, ou demande au MJ. Bonne partie !" }
-];
-
-// Ouvre un onglet de la barre latérale (et la déplie) pour que la bulle tombe au bon endroit
-async function ouvrirOnglet(onglet) {
-  try { if (ui.sidebar?.expand) ui.sidebar.expand(); else if (ui.sidebar?._collapsed) ui.sidebar.expand?.(); } catch (e) {}
-  try {
-    if (ui.sidebar?.changeTab) ui.sidebar.changeTab(onglet, "primary");
-    else ui.sidebar?.activateTab?.(onglet);
-  } catch (e) {}
-  await new Promise(r => setTimeout(r, 350));
-}
+/* ===== 21. Tuto de la première heure (joueurs) + « 🆘 Où est… ? » =====
+   Visite pas à pas (Tour natif de Foundry : surlignage + bulle, Suivant / Précédent, croix pour fermer),
+   lancée seule à la 1re connexion d'un joueur (flag sur l'utilisateur), rouvrable : bouton « 🎓 Tuto »,
+   commande /tuto, macro « Tuto (première heure) ». Une étape dont l'élément n'est pas à l'écran est sautée.
+   « 🆘 Où est… ? » (ou Maj+H, ou /sos) : un clic surligne l'élément quelques secondes, ouvre la fiche ou centre le jeton.
+   Le tuto explique le jeu et l'interface, jamais le scénario. Le MJ coupe pour tous (Fonctions Torg-MJ),
+   chaque joueur pour lui (réglage « Tuto et bouton 🆘 pour moi »). Étapes : tuto-etapes.js. */
 const RE_DOSSIER_PJ = /player.?character|personnages?.?(des )?joueurs|arch[ée]typ|pr[ée].?tir|mod[eè]le/i;
 function dossierPersonnages() {
   const f = game.folders.filter(f => f.type === "Actor" && RE_DOSSIER_PJ.test(f.name))
     .sort((x, y) => (/arch|pr[ée]|mod|player/i.test(y.name) ? 1 : 0) - (/arch|pr[ée]|mod|player/i.test(x.name) ? 1 : 0))[0];
   return f ? `[data-folder-id="${f.id}"]` : null;
 }
-// Étapes ajoutées quand le joueur n'a pas encore de personnage
-function etapesChoixPerso() {
-  return [
-    { id: "choix-acteurs", onglet: "actors", cibles: ['#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Choisir ton personnage",
-      texte: "Tous les personnages sont dans l'onglet <b>Acteurs</b> (il vient de s'ouvrir à droite)." },
-    { id: "choix-dossier", onglet: "actors", cibles: [() => dossierPersonnages(), "#actors .directory-list", "#actors"], titre: "Les personnages disponibles",
-      texte: "Ouvre ce dossier, puis <b>clic droit</b> (ou <b>⋮</b>) sur le personnage qui te plaît → <b>M'attribuer ce personnage</b>. Si c'est un archétype, tu reçois ta propre copie : l'original reste intact. Changer plus tard : clic droit sur ton personnage → <b>Abandonner ce personnage</b>." }
-  ];
+// Ouvre un onglet de la barre latérale (et la déplie) pour que la bulle tombe au bon endroit
+async function ouvrirOnglet(onglet) {
+  try { if (ui.sidebar?.expand) ui.sidebar.expand(); } catch (e) {}
+  try {
+    if (ui.sidebar?.changeTab) ui.sidebar.changeTab(onglet, "primary");
+    else ui.sidebar?.activateTab?.(onglet);
+  } catch (e) {}
+  await new Promise(r => setTimeout(r, 350));
+}
+const attendre = (ms) => new Promise(r => setTimeout(r, ms));
+const tutoActif = () => { try { return !!game.settings.get(MOD, "visiteGuidee") && actif("tuto"); } catch (e) { return true; } };
+const tutoPourMoi = () => { try { return game.settings.get(MOD, "tutoPerso") !== false; } catch (e) { return true; } };
+const tutoVisible = () => tutoActif() && tutoPourMoi();
+const CLE_REPRISE = `${MOD}.tutoReprise`;
+
+function ficheOuverte() {
+  const s = game.user.character?.sheet;
+  return s?.rendered && s.element ? s : null;
+}
+// Ma pastille en haut à gauche (Foundry ne lui donne pas d'id : on la marque pour pouvoir la viser)
+function marquerPastille() {
+  document.querySelectorAll("[data-te-moi]").forEach(e => e.removeAttribute("data-te-moi"));
+  const p = [...document.querySelectorAll("#scene-navigation .scene-player")]
+    .find(b => b.dataset.userId === game.user.id || b.getAttribute("aria-label") === game.user.name);
+  if (!p) return null;
+  p.setAttribute("data-te-moi", "1");
+  return "#scene-navigation [data-te-moi]";
+}
+function ctxTuto() {
+  const sc = canvas?.ready ? canvas.scene : null;
+  let aJeton = false;
+  try { aJeton = !!sc && jetonsDuJoueur(game.user, sc).length > 0; } catch (e) {}
+  const s = ficheOuverte();
+  return {
+    aPerso: !!game.user.character, aScene: !!sc, aJeton,
+    fiche: s ? `#${CSS.escape(s.id)}` : null,
+    pastille: marquerPastille(), dossierPJ: dossierPersonnages()
+  };
+}
+// L'élément est-il vraiment à l'écran ? (présent et affiché)
+function aLEcran(sel) {
+  try { const el = document.querySelector(sel); return !!el && el.getClientRects().length > 0; } catch (e) { return false; }
+}
+async function ouvrirMaFicheEtAttendre() {
+  const a = game.user.character; if (!a) return null;
+  let s = ficheOuverte();
+  if (!s) {
+    try { await a.sheet.render({ force: true }); } catch (e) { try { a.sheet.render(true); } catch (e2) {} }
+    for (let i = 0; i < 20 && !ficheOuverte(); i++) await attendre(100);
+    s = ficheOuverte();
+  }
+  if (!s) return null;
+  try { if (s.element.querySelector('[data-group="primary"][data-tab="stats"]')) await s.changeTab?.("stats", "primary"); } catch (e) {}
+  try { s.bringToFront?.(); } catch (e) {}
+  await attendre(150);
+  return s;
+}
+async function preparerEtape(e) {
+  const p = e?.prep; if (!p) return;
+  if (p === "fiche") await ouvrirMaFicheEtAttendre();
+  else if (p === "jeton") { if (canvas?.scene) { try { await trouverJetonDe(game.user, canvas.scene.id); } catch (er) {} } }
+  else await ouvrirOnglet(p);
 }
 
-async function lancerVisite() {
+let TUTO_EN_COURS = null;
+function classeTuto() {
   const TourCls = foundry.nue?.Tour ?? globalThis.Tour;
-  if (!TourCls) { ui.notifications.warn("Visite guidée indisponible dans cette version de Foundry."); return; }
-  let etapes = [...ETAPES_VISITE];
-  if (!game.user.isGM && !game.user.character) etapes.splice(1, 0, ...etapesChoixPerso());
-  const parId = Object.fromEntries(etapes.map(e => [e.id, e]));
-  const ONGLET = { acteurs: "actors", chat: "chat", combat: "combat" };
-  class VisiteTorg extends TourCls {
+  if (!TourCls) return null;
+  return class TutoTorg extends TourCls {
+    _teEtape(i) { return this._teParId?.[this.steps?.[i]?.id]; }
+    async _tePreparer(i) {
+      if (this._tePrepIdx === i) return;
+      this._tePrepIdx = i;
+      try { await preparerEtape(this._teEtape(i)); } catch (e) { console.warn("Torg-MJ | tuto", e); }
+    }
+    // Saute les étapes dont l'élément n'est pas à l'écran (dans le sens où l'on avance)
+    async progress(i) {
+      const n = this.steps?.length ?? 0;
+      if (!(i >= 0 && i < n)) { if (i >= n) this._teFini = true; return super.progress(i); }
+      if (this._teOccupe) return;            // clic pendant qu'une étape se prépare : ignoré
+      this._teOccupe = true;
+      try {
+        const cur = this.stepIndex ?? -1, dir = i >= cur ? 1 : -1;
+        let j = i;
+        while (j >= 0 && j < n) {
+          const e = this._teEtape(j);
+          // la condition d'abord : on ne prépare (fiche, jeton…) que les étapes qui peuvent s'afficher
+          let ok = true; try { ok = !e?.si || !!e.si(ctxTuto()); } catch (er) { ok = false; }
+          if (ok) {
+            await this._tePreparer(j);
+            if (this._teFerme) return;
+            if (etapeDisponible(e, ctxTuto(), aLEcran)) break;
+          }
+          if (this._tePrepIdx === j) this._tePrepIdx = null;
+          j += dir;
+        }
+        if (this._teFerme) return;
+        if (j >= n) { this._teFini = true; return this.complete(); }
+        if (j < 0) { if (cur >= 0) return; j = 0; }
+        return await super.progress(j);
+      } finally { this._teOccupe = false; }
+    }
     async _preStep() {
-      const e = parId[this.currentStep?.id];
-      const onglet = e?.onglet ?? ONGLET[e?.id];
-      if (onglet) await ouvrirOnglet(onglet);
-      // La cible est cherchée au moment de l'étape (l'onglet vient peut-être de s'ouvrir)
-      const sel = (e?.cibles ?? []).map(c => typeof c === "function" ? c() : c).find(c => c && document.querySelector(c));
-      if (sel) this.currentStep.selector = sel; else delete this.currentStep.selector;
+      const i = this.stepIndex, e = this._teEtape(i);
+      await this._tePreparer(i);           // déjà fait par progress() : rien n'est relancé
+      if (this._teFerme) return;
+      const sel = resoudreCible(e?.cibles, ctxTuto(), aLEcran);
+      if (this.currentStep) { if (sel) this.currentStep.selector = sel; else delete this.currentStep.selector; }
+      try {
+        const rep = e?.id?.startsWith("choix-") ? "ma-fiche" : e?.id;   // sans personnage : on reprendra à la fiche
+        if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, rep);
+      } catch (er) {}
       return super._preStep();
     }
-  }
-  const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${e.texte}</p>` }));
-  const visite = new VisiteTorg({ namespace: MOD, id: "premiers-pas", title: "Premiers pas Torg", steps, canBeResumed: false, display: true }, { id: "premiers-pas", namespace: MOD });
-  try { await visite.reset(); } catch (e) {}
-  await visite.start();
+    async complete() {
+      this._teFini = true; this._teFerme = true; TUTO_EN_COURS = null;
+      // parcours « sans personnage » : on garde « Reprendre » pour la suite, une fois le personnage choisi
+      try { if (!String(this.steps?.at(-1)?.id ?? "").startsWith("choix-")) localStorage.removeItem(CLE_REPRISE); } catch (e) {}
+      return super.complete();
+    }
+    exit() {
+      this._teFerme = true;
+      const r = super.exit();
+      if (!this._teFini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en bas à gauche, ou tape /tuto dans le chat.");
+      TUTO_EN_COURS = null;
+      return r;
+    }
+  };
 }
 
-// Boutons rapides du joueur : « Ma fiche » et « ? » (visite), rangés dans la liste des joueurs
+async function lancerTuto({ chapitre = null, depuis = null, auto = false } = {}) {
+  try {
+    const Cls = classeTuto();
+    if (!Cls) return ui.notifications.warn("Tuto indisponible dans cette version de Foundry (visites guidées absentes).");
+    try { if (TUTO_EN_COURS) { TUTO_EN_COURS._teFini = true; TUTO_EN_COURS.exit(); } } catch (e) {}
+    const etapes = construireParcours({ chapitre, depuis, sansPerso: !game.user.isGM && !game.user.character });
+    const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${e.texte}</p>` }));
+    const t = new Cls({ namespace: MOD, id: "premiere-heure", title: "Tuto de la première heure", steps, canBeResumed: false, display: true },
+      { id: "premiere-heure", namespace: MOD });
+    t._teParId = Object.fromEntries(etapes.map(e => [e.id, e]));
+    TUTO_EN_COURS = t;
+    t._teFini = true;                       // une remise à zéro n'est pas une fermeture par le joueur
+    try { await t.reset(); } catch (e) {}
+    t._teFini = false; t._teFerme = false;
+    await t.start();
+    if (auto) { try { await game.user.setFlag(MOD, "tutoPremiereHeure", Date.now()); } catch (e) {} }
+  } catch (e) {
+    console.warn("Torg-MJ | tuto", e);
+    ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en bas à gauche) reste disponible.");
+  }
+}
+
+/* --- Surligner un élément quelques secondes (« C'est ici ! ») --- */
+function surligner(sel, texte = "C'est ici !") {
+  let el = null; try { el = sel ? document.querySelector(sel) : null; } catch (e) {}
+  if (!el || !el.getClientRects().length) return false;
+  try { el.scrollIntoView({ block: "nearest", inline: "nearest" }); } catch (e) {}
+  document.querySelectorAll(".te-sos-halo").forEach(h => h.remove());
+  const r = el.getBoundingClientRect(), m = 6;
+  const h = document.createElement("div");
+  h.className = "te-sos-halo";
+  Object.assign(h.style, { left: `${r.left - m}px`, top: `${r.top - m}px`, width: `${r.width + 2 * m}px`, height: `${r.height + 2 * m}px` });
+  const l = document.createElement("span"); l.className = "te-sos-etiquette"; l.textContent = texte;
+  if (r.top < 40) l.classList.add("dessous");
+  h.append(l); document.body.append(h);
+  setTimeout(() => h.remove(), 5000);
+  return true;
+}
+async function ouvrirMaMain() {
+  const a = game.user.character; if (!a) return false;
+  try {
+    const main = a.getDefaultHand?.();
+    if (main?.sheet) { await main.sheet.render({ force: true }); return true; }
+  } catch (e) {}
+  return false;
+}
+// Message privé au MJ : petite fenêtre de saisie, puis chuchotement par l'API (pas de bricolage du champ du chat)
+const echapper = (t) => String(t).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+async function parlerAuMJ() {
+  const mjs = game.users.filter(u => u.isGM).map(u => u.id);
+  if (!mjs.length) return ui.notifications.info("Aucun MJ dans ce monde.");
+  let texte = null;
+  try {
+    texte = await foundry.applications.api.DialogV2.prompt({
+      window: { title: "✋ Message privé au MJ" },
+      content: `<p>Seul le MJ le verra.</p><textarea name="te-msg-mj" rows="4" style="width:100%" autofocus placeholder="Ta question…"></textarea>`,
+      ok: { label: "Envoyer au MJ", icon: "fa-solid fa-paper-plane",
+        callback: (ev, bouton) => bouton.form?.elements?.["te-msg-mj"]?.value ?? "" },
+      rejectClose: false
+    });
+  } catch (e) { texte = null; }
+  texte = String(texte ?? "").trim();
+  if (!texte) return;
+  try {
+    await ChatMessage.create({ content: `<p>${echapper(texte).replace(/\n/g, "<br>")}</p>`, whisper: mjs, speaker: ChatMessage.getSpeaker({ user: game.user }) });
+    ui.notifications.info("Message envoyé au MJ (en privé).");
+  } catch (e) { console.warn("Torg-MJ | message au MJ", e); ui.notifications.warn("Le message n'a pas pu partir : écris /w gm puis ton message dans le chat."); }
+}
+async function montrerOuEst(id) {
+  const ent = OU_EST.find(x => x.id === id); if (!ent) return;
+  const a = game.user.character;
+  const sansPerso = () => ui.notifications.info("Tu n'as pas encore de personnage : le MJ t'en attribue un, ou onglet Acteurs → clic droit → M'attribuer ce personnage.");
+  switch (ent.faire) {
+    case "tuto": return ouvrirMenuTuto();
+    case "livre": try { globalThis.TorgAideJoueurs?.ouvrir(); } catch (e) {} break;
+    case "fiche": if (!a) return sansPerso(); await ouvrirMaFicheEtAttendre(); break;
+    case "jeton":
+      if (!canvas?.scene) return ui.notifications.info("Aucune carte n'est affichée pour l'instant.");
+      if (!jetonsDuJoueur(game.user, canvas.scene).length) return ui.notifications.info("Ton jeton n'est pas sur cette carte : le MJ le posera.");
+      await trouverJetonDe(game.user, canvas.scene.id); break;
+    case "main":
+      if (!a) return sansPerso();
+      if (await ouvrirMaMain()) return;
+      await ouvrirMaFicheEtAttendre();
+      return surligner(resoudreCible([(c) => c.fiche && `${c.fiche} [data-action="openHand"]`], ctxTuto(), aLEcran), "Clique ici : ta main");
+    case "chat": await ouvrirOnglet("chat"); break;
+    case "mj": return parlerAuMJ();
+  }
+  const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
+  if (sel) surligner(sel, ent.aide ?? "C'est ici !");
+  else if (!["jeton", "livre", "fiche"].includes(ent.faire)) ui.notifications.info(`« ${ent.label} » n'est pas à l'écran pour l'instant.`);
+  if (ent.aide && sel) ui.notifications.info(ent.aide);
+}
+
+/* --- Fenêtre « 🆘 Où est… ? » --- */
+class FenetreOuEst extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-ou-est", window: { title: "🆘 Je ne sais pas où c'est", icon: "fa-solid fa-life-ring" },
+    position: { width: 300, height: "auto" }
+  };
+  async _renderHTML() {
+    return `<div class="te-ou-est"><p class="te-note">Clique : je te le montre à l'écran.</p>
+      ${OU_EST.map(e => `<button type="button" data-ou="${e.id}"><i class="fa-solid ${e.icone}"></i> ${e.label}</button>`).join("")}</div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelectorAll("[data-ou]").forEach(b => b.addEventListener("click", async () => {
+      const id = b.dataset.ou;
+      await this.close();
+      try { await montrerOuEst(id); } catch (e) { console.warn("Torg-MJ | où est", e); }
+    }));
+  }
+}
+function ouvrirOuEst() {
+  try { const f = foundry.applications.instances?.get("te-ou-est"); if (f) return f.close(); } catch (e) {}
+  new FenetreOuEst().render({ force: true });
+}
+
+/* --- Fenêtre « 🎓 Tuto » : tout, reprendre, ou un chapitre --- */
+class MenuTuto extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-menu-tuto", window: { title: "🎓 Tuto de la première heure", icon: "fa-solid fa-graduation-cap" },
+    position: { width: 340, height: "auto" }
+  };
+  async _renderHTML() {
+    let reprise = null; try { reprise = localStorage.getItem(CLE_REPRISE); } catch (e) {}
+    const etRep = reprise && ETAPES_TUTO.concat(ETAPES_CHOIX_PERSO).find(e => e.id === reprise);
+    const mj = game.user.isGM ? `<hr><p class="te-note">MJ : le tuto se lance seul à la 1re connexion de chaque joueur.</p>
+      <button type="button" data-mj="reproposer"><i class="fa-solid fa-rotate"></i> Le reproposer à tous les joueurs</button>` : "";
+    return `<div class="te-menu-tuto">
+      <p class="te-note">Où est chaque chose à l'écran, pas à pas. Rien sur l'histoire.</p>
+      <button type="button" data-tuto="tout" class="te-tuto-principal"><i class="fa-solid fa-play"></i> Tout le tuto (10 min)</button>
+      ${etRep ? `<button type="button" data-tuto="reprendre"><i class="fa-solid fa-forward"></i> Reprendre : ${etRep.titre}</button>` : ""}
+      <p class="te-note">Ou un seul chapitre :</p>
+      ${CHAPITRES.map(c => `<button type="button" data-chap="${c.id}"><i class="fa-solid ${c.icone}"></i> ${c.titre}</button>`).join("")}
+      <label class="te-fct"><input type="checkbox" data-perso ${tutoPourMoi() ? "checked" : ""}> Me montrer les boutons 🎓 et 🆘</label>
+      ${mj}</div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    let reprise = null; try { reprise = localStorage.getItem(CLE_REPRISE); } catch (e) {}
+    const go = async (opts) => { await this.close(); lancerTuto(opts); };
+    content.querySelector('[data-tuto="tout"]')?.addEventListener("click", () => go({}));
+    content.querySelector('[data-tuto="reprendre"]')?.addEventListener("click", () => go({ depuis: reprise }));
+    content.querySelectorAll("[data-chap]").forEach(b => b.addEventListener("click", () => go({ chapitre: b.dataset.chap })));
+    content.querySelector("[data-perso]")?.addEventListener("change", async (ev) => {
+      await game.settings.set(MOD, "tutoPerso", !!ev.target.checked);
+      if (!ev.target.checked) ui.notifications.info("Boutons 🎓 et 🆘 masqués. Pour les retrouver : tape /tuto dans le chat.");
+    });
+    content.querySelector('[data-mj="reproposer"]')?.addEventListener("click", async () => {
+      const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Reproposer le tuto ?" },
+        content: "<p>Le tuto se relancera tout seul à la prochaine connexion de chaque joueur.</p>" });
+      if (!ok) return;
+      for (const u of game.users.filter(u => !u.isGM)) { try { await u.unsetFlag(MOD, "tutoPremiereHeure"); } catch (e) {} }
+      ui.notifications.info("Le tuto sera reproposé à chaque joueur à sa prochaine connexion.");
+    });
+  }
+}
+function ouvrirMenuTuto() {
+  if (!tutoActif()) return ui.notifications.info("Le tuto est coupé par le MJ (Fonctions Torg-MJ).");
+  try { foundry.applications.instances?.get("te-menu-tuto")?.close(); } catch (e) {}
+  new MenuTuto().render({ force: true });
+}
+globalThis.TorgTuto = { ouvrir: ouvrirMenuTuto, lancer: lancerTuto, ouEst: ouvrirOuEst, montrer: montrerOuEst, parlerAuMJ };
+
+/* --- Boutons du joueur, rangés dans la liste des joueurs (en bas à gauche) --- */
 function ouvrirMaFiche() {
   const perso = game.user.character;
   if (perso) return perso.sheet.render(true);
   ui.notifications.info("Tu n'as pas encore de personnage : le MJ t'en attribue un (clic droit sur ton nom dans la liste des joueurs → Configuration de l'utilisateur).");
+}
+function boutonsTuto(barre) {
+  let z = barre.querySelector("#te-tuto-boutons");
+  if (!tutoVisible()) { z?.remove(); return; }
+  if (z) return;
+  z = document.createElement("div"); z.id = "te-tuto-boutons";
+  const t = document.createElement("button");
+  t.type = "button"; t.className = "te-tuto-pastille te-tuto-btn";
+  t.dataset.tooltip = "Tuto de la première heure : où est chaque chose (ou /tuto)";
+  t.innerHTML = "🎓 Tuto"; t.addEventListener("click", ouvrirMenuTuto);
+  z.append(t);
+  if (!game.user.isGM) {
+    const s = document.createElement("button");
+    s.type = "button"; s.className = "te-tuto-pastille te-sos-btn";
+    s.dataset.tooltip = "Je ne sais pas où c'est : je te le montre (Maj+H)";
+    s.innerHTML = "🆘 Où est… ?"; s.addEventListener("click", ouvrirOuEst);
+    z.append(s);
+  }
+  barre.prepend(z);
 }
 function boutonVisite() {
   let barre = document.getElementById("te-boutons-joueur");
@@ -1334,13 +1570,9 @@ function boutonVisite() {
     fiche.dataset.tooltip = "Ouvrir ma fiche de personnage (Maj+F)";
     fiche.innerHTML = '<i class="fa-solid fa-id-card"></i>';
     fiche.addEventListener("click", ouvrirMaFiche);
-    const aide = document.createElement("button");
-    aide.type = "button"; aide.id = "te-visite"; aide.className = "te-bouton-rond";
-    aide.dataset.tooltip = "Visite guidée : premiers pas";
-    aide.innerHTML = '<i class="fa-solid fa-question"></i>';
-    aide.addEventListener("click", () => lancerVisite());
-    barre.append(fiche, aide);
+    barre.append(fiche);
   }
+  boutonsTuto(barre);
   if (!barre.querySelector(".te-aide-btn")) {
     const a = document.createElement("button");
     a.type = "button"; a.className = "te-bouton-rond te-aide-btn";
@@ -1365,24 +1597,51 @@ function boutonVisite() {
 Hooks.on("renderPlayers", () => { if (game.settings.get(MOD, "visiteGuidee")) setTimeout(boutonVisite, 0); });
 Hooks.on("renderPlayerList", () => { if (game.settings.get(MOD, "visiteGuidee")) setTimeout(boutonVisite, 0); });
 
+// Commandes de chat /tuto et /sos (rien n'est envoyé dans le chat)
+Hooks.on("chatMessage", (_log, message) => {
+  // en v14 le message arrive en HTML (<p>/tuto</p>) : on enlève les balises
+  const m = String(message ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim().toLowerCase();
+  if (m === "/tuto") { if (tutoActif()) { ouvrirMenuTuto(); } else ui.notifications.info("Le tuto est coupé par le MJ."); return false; }
+  if (m === "/sos" || m === "/ouest") { if (tutoActif()) ouvrirOuEst(); else ui.notifications.info("Le tuto est coupé par le MJ."); return false; }
+});
+
 Hooks.once("init", () => {
   game.keybindings.register(MOD, "maFiche", {
     name: "Ouvrir ma fiche de personnage", editable: [{ key: "KeyF", modifiers: ["Shift"] }],
     onDown: () => { ouvrirMaFiche(); return true; }
   });
+  game.keybindings.register(MOD, "ouEst", {
+    name: "🆘 Je ne sais pas où c'est", hint: "Ouvre la liste « Où est… ? » : un clic montre l'élément à l'écran.",
+    editable: [{ key: "KeyH", modifiers: ["Shift"] }],
+    onDown: () => { if (!tutoActif()) return false; ouvrirOuEst(); return true; }
+  });
   game.settings.register(MOD, "visiteGuidee", {
-    name: "Visite guidée « Premiers pas »",
-    hint: "Bouton ? doré en bas à gauche qui lance une visite pas à pas de l'interface. Lancée toute seule à la première connexion de chaque joueur.",
+    name: "Tuto de la première heure (joueurs)",
+    hint: "Visite pas à pas de l'écran, lancée seule à la première connexion de chaque joueur, et boutons « 🎓 Tuto » et « 🆘 Où est… ? » en bas à gauche. Décoché : rien de tout ça, ni la rangée de boutons dorés.",
     scope: "world", config: true, type: Boolean, default: true, requiresReload: true
+  });
+  game.settings.register(MOD, "tutoPerso", {
+    name: "Tuto et bouton 🆘 pour moi",
+    hint: "Décoche pour masquer les boutons 🎓 Tuto et 🆘 et ne plus voir le tuto se lancer seul. /tuto dans le chat le rouvre toujours.",
+    scope: "client", config: true, type: Boolean, default: true,
+    onChange: () => { const b = document.getElementById("te-boutons-joueur"); if (b) boutonsTuto(b); }
   });
 });
 Hooks.once("ready", () => {
   if (!game.settings.get(MOD, "visiteGuidee")) return;
   boutonVisite();
-  if (!game.user.isGM && !game.user.getFlag(MOD, "visiteVue")) {
-    setTimeout(async () => { await lancerVisite(); await game.user.setFlag(MOD, "visiteVue", true); }, 4000);
-  }
+  setTimeout(essayerTutoAuto, 4500);
 });
+// Lancement automatique : 1re connexion d'un joueur, jamais pendant un combat (il attendra la fin du combat)
+let _teTutoAutoFait = false;
+function essayerTutoAuto() {
+  if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
+  if (game.combat?.started) return;
+  _teTutoAutoFait = true;
+  lancerTuto({ auto: true });
+}
+Hooks.on("deleteCombat", () => setTimeout(essayerTutoAuto, 1500));
+Hooks.on("updateCombat", (c, chg) => { if ("started" in chg || "round" in chg) setTimeout(essayerTutoAuto, 1500); });
 
 /* ===== 17 bis. Aide de jeu toujours accessible : bouton « ? » dans la barre de titre de la fiche =====
    Si l'onglet n'apparaît pas (la fiche du système dessine ses onglets elle-même), ce bouton ouvre la même aide
@@ -3937,6 +4196,7 @@ const FONCTIONS_TORG = [
     ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"],
     ["configScene", "Bouton ⚙ « Régler la scène » dans les outils Jetons + raccourci Maj+C"],
     ["grilleAuto", "Nouvelle scène : grille carrée en mètres réglée d'office"],
+    ["tuto", "Tuto de la première heure des joueurs (🎓 Tuto) et bouton « 🆘 Où est… ? »"],
     ["pleinEcran", "Bouton « Plein écran » dans l'en-tête des fenêtres (MJ) : toute la fenêtre du navigateur, par-dessus la barre de macros"]]]
 ];
 class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
@@ -8531,7 +8791,8 @@ Hooks.once("ready", () => setTimeout(boutonTBBarre, 500));
 const RACC = [
   { nom: "Table des bonus", cmd: "TorgTableBonus?.basculer?.()", img: "icons/svg/d20-highlight.svg", slot: 9 },
   { nom: "Aide des joueurs", cmd: "TorgAideJoueurs?.ouvrir()", img: "icons/svg/book.svg", slot: 10 },
-  { nom: "Table des dommages", cmd: "TorgTableDommages?.basculer?.()", img: "icons/svg/explosion.svg", slot: 8 }
+  { nom: "Table des dommages", cmd: "TorgTableDommages?.basculer?.()", img: "icons/svg/explosion.svg", slot: 8 },
+  { nom: "Tuto (première heure)", cmd: "TorgTuto?.ouvrir?.()", img: "icons/svg/light.svg", slot: 7 }
 ];
 Hooks.once("ready", () => setTimeout(async () => {
   try {

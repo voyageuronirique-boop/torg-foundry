@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 7;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 8;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -24,7 +24,7 @@ export const PAGES_AIDE = [
 <h3>Tes boutons (en bas à gauche, au-dessus des joueurs)</h3>
 <ul>
   <li><i class="fa-solid fa-id-card"></i> <b>Ma fiche</b> (ou <kbd>Maj</kbd>+<kbd>F</kbd>) : ouvre ton personnage.</li>
-  <li><i class="fa-solid fa-question"></i> <b>Visite guidée</b> : Foundry te montre les vrais boutons, un par un.</li>
+  <li><b>🎓 Tuto</b> : le tuto de la première heure te montre les vrais boutons, un par un (ou tape <b>/tuto</b>). <b>🆘 Où est… ?</b> (ou <kbd>Maj</kbd>+<kbd>H</kbd>) : un clic et je te montre où c'est.</li>
   <li><i class="fa-solid fa-scroll"></i> <b>Journal de combat</b> (ou <kbd>Maj</kbd>+<kbd>J</kbd>) : tout ce qui s'est passé pendant le combat.</li>
   <li><i class="fa-solid fa-book-open"></i> <b>Aide des joueurs</b> : ce tuto.</li>
   <li><i class="fa-solid fa-masks-theater"></i> <b>Prendre un personnage</b> : jouer le personnage d'un joueur absent, ou un PNJ allié du combat, pendant la séance, puis le rendre. Un personnage revient tout seul à son joueur quand il se connecte.</li>
@@ -275,7 +275,7 @@ function htmlSommaire(journalId) {
   const lien = (p) => `@UUID[JournalEntry.${journalId}.JournalEntryPage.${id(p.n)}]{${p.titre}}`;
   return `<div class="te-tuto te-tuto-sommaire">
 <h2><i class="fa-solid fa-book-open"></i> Sommaire</h2>
-<p class="te-tuto-intro">Une page par sujet, environ 30 secondes chacune. La <b>visite guidée</b> (bouton <i class="fa-solid fa-question"></i> en bas à gauche) te montre les vrais boutons à l'écran.</p>
+<p class="te-tuto-intro">Une page par sujet, environ 30 secondes chacune. Le bouton <b>🎓 Tuto</b> (en bas à gauche) te montre les vrais boutons à l'écran ; <b>🆘 Où est… ?</b> retrouve un bouton en un clic.</p>
 <ol class="te-tuto-liste">${PAGES_AIDE.map(p => `<li><i class="fa-solid ${p.icone}"></i> ${lien(p)}</li>`).join("")}</ol></div>`;
 }
 
@@ -300,13 +300,32 @@ export async function majJournalAide({ forcer = false } = {}) {
   if (!j) j = await JournalEntry.create({ name: NOM_JOURNAL, folder: dossier.id, ownership: { default: OBSERVER },
     flags: { [MOD]: { aideJoueurs: true } } });
 
+  const maintenant = Date.now();
   const pages = [
     { _id: id(0), name: "Sommaire", type: "text", sort: 0, title: { show: false }, text: { format: 1, content: htmlSommaire(j.id) } },
     ...PAGES_AIDE.map(p => ({ _id: id(p.n), name: p.titre, type: "text", sort: p.n * 100, title: { show: false },
       text: { format: 1, content: htmlPage(p, imgs, ext) } }))
-  ];
-  if (j.pages.size) await j.deleteEmbeddedDocuments("JournalEntryPage", j.pages.map(p => p.id));
-  await j.createEmbeddedDocuments("JournalEntryPage", pages, { keepId: true });
+  ].map(p => ({ ...p, flags: { [MOD]: { pageAide: true, ecritLe: maintenant } } }));
+  // On ne touche qu'aux pages du module (identifiants fixes) : les pages ajoutées par le MJ restent telles quelles.
+  // Une page du module retouchée par le MJ depuis sa dernière écriture est d'abord copiée (« … (version MJ) »).
+  const aCreer = [], aMaj = [], copies = [];
+  for (const p of pages) {
+    const ex = j.pages.get(p._id);
+    if (!ex) { aCreer.push(p); continue; }
+    const ecrit = Number(ex.getFlag(MOD, "ecritLe") ?? ex._stats?.createdTime ?? 0);
+    const modifie = Number(ex._stats?.modifiedTime ?? 0);
+    if (ecrit && modifie > ecrit + 5000) {
+      const nom = `${ex.name} (version MJ)`;
+      if (!j.pages.some(x => x.name === nom && x.text?.content === ex.text?.content))
+        copies.push({ name: nom, type: "text", sort: (ex.sort ?? 0) + 1, text: { format: ex.text?.format ?? 1, content: ex.text?.content ?? "" } });
+    }
+    const { _id, ...reste } = p;
+    aMaj.push({ _id, ...reste });
+  }
+  if (copies.length) await j.createEmbeddedDocuments("JournalEntryPage", copies);
+  if (aMaj.length) await j.updateEmbeddedDocuments("JournalEntryPage", aMaj);
+  if (aCreer.length) await j.createEmbeddedDocuments("JournalEntryPage", aCreer, { keepId: true });
+  if (copies.length) console.log(`Torg-MJ | journal d'aide : ${copies.length} page(s) retouchée(s) par le MJ copiée(s) avant mise à jour`);
   await j.update({ ownership: { default: OBSERVER }, [`flags.${MOD}.signature`]: signature });
   console.log(`Torg-MJ | journal « ${NOM_JOURNAL} » mis à jour (${imgs.size} image(s))`);
   return j;

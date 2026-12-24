@@ -551,3 +551,28 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 /* ===== 43. Plein écran des fenêtres ===== */
 .application.te-plein-ecran-on, .app.te-plein-ecran-on { border-radius: 0 !important; max-width: none !important; max-height: none !important; }
 .application .window-header .te-plein-ecran:hover { color: #ffd76a; text-shadow: 0 0 6px #ffd76a; }
+
+/* ===== Tuto de la première heure : boutons « 🎓 Tuto » et « 🆘 Où est… ? », halo « C'est ici ! » ===== */
+#te-boutons-joueur { flex-wrap: wrap; }
+#te-tuto-boutons { flex: 1 0 100%; display: flex; gap: 6px; }
+#te-tuto-boutons .te-tuto-pastille {
+  flex: 1 1 auto; height: 28px; padding: 0 10px; border-radius: 14px; cursor: pointer; white-space: nowrap;
+  font-size: 13px; font-weight: bold; line-height: 24px; color: #1a1a2a;
+  background: linear-gradient(#ffe9a6, #d4a937); border: 2px solid #1a1a2a; box-shadow: 0 0 6px rgba(0,0,0,.7);
+}
+#te-tuto-boutons .te-sos-btn { background: linear-gradient(#ffb3a6, #d4533a); color: #fff; text-shadow: 0 1px 1px #000; }
+#te-tuto-boutons .te-tuto-pastille:hover { box-shadow: 0 0 10px 3px #ffd76a; }
+.te-sos-halo {
+  position: fixed; z-index: 100000; pointer-events: none; border: 4px solid #ffd76a; border-radius: 10px;
+  box-shadow: 0 0 0 4px rgba(0,0,0,.6), 0 0 24px 8px #ffd76a; animation: te-sos-pulse .8s ease-in-out infinite alternate;
+}
+.te-sos-etiquette {
+  position: absolute; left: 50%; bottom: 100%; transform: translate(-50%, -6px); white-space: nowrap;
+  background: #1a1a2a; color: #ffd76a; border: 2px solid #ffd76a; border-radius: 8px; padding: 2px 10px; font-weight: bold; font-size: 14px;
+}
+.te-sos-etiquette.dessous { bottom: auto; top: 100%; transform: translate(-50%, 6px); }
+@keyframes te-sos-pulse { from { box-shadow: 0 0 0 4px rgba(0,0,0,.6), 0 0 10px 2px #ffd76a; } to { box-shadow: 0 0 0 4px rgba(0,0,0,.6), 0 0 30px 12px #ffd76a; } }
+.te-ou-est, .te-menu-tuto { display: flex; flex-direction: column; gap: 5px; padding: 4px; }
+.te-ou-est button, .te-menu-tuto button { text-align: left; justify-content: flex-start; gap: 8px; }
+.te-menu-tuto .te-tuto-principal { font-weight: bold; border: 2px solid #d4a937; }
+@media (prefers-reduced-motion: reduce) { .te-sos-halo { animation: none; } }
