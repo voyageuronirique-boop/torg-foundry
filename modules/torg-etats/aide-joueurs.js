@@ -5,7 +5,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 9;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 10;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -246,6 +246,20 @@ export const PAGES_AIDE = [
   <li><b>Le rendre</b> : même bouton, ou menu ⋮ de sa fiche → Rendre. Il revient aussi tout seul quand son joueur se connecte.</li>
   <li><b>Arrêter ton personnage</b> : menu ⋮ de ta fiche → <b>Abandonner</b>. Il part dans « Anciens PJ » ; ses XP ne passent au suivant que si le MJ le décide.</li>
 </ul>` },
+
+  { n: 18, titre: "Problème d'affichage : fenêtre trop petite, fiche coupée, zoom", icone: "fa-display",
+    figs: [],
+    html: `
+<p><i>Mots-clés : écran trop petit, fenêtre trop petite, fiche coupée, fiche à moitié, je ne vois pas mes cartes, je ne vois pas la barre, zoom, message rouge 1024 × 768, résolution, tout est trop gros, rien ne rentre.</i></p>
+<p>Foundry a besoin d'une fenêtre d'au moins <b>1024 × 768</b>. En dessous, la fiche se tasse (le haut avec tes Blessures, ton Choc et tes Possibilités disparaît), les cartes ou la barre du bas sortent de l'écran, et un <b>message rouge</b> peut s'afficher.</p>
+<ol>
+  <li><kbd>Ctrl</kbd>+<kbd>0</kbd> : remet le zoom du navigateur à 100 %.</li>
+  <li><kbd>F11</kbd> : plein écran du navigateur (les onglets et la barre des tâches disparaissent, on gagne de la hauteur). <kbd>F11</kbd> de nouveau pour revenir.</li>
+  <li><kbd>Ctrl</kbd>+<kbd>−</kbd> une ou deux fois : tout devient un peu plus petit, mais tout rentre (90 %, 80 %).</li>
+  <li>Windows : clic droit sur le bureau → <b>Paramètres d'affichage</b> → <b>Échelle</b> à 100 % ou 125 % ; <b>Résolution</b> : celle marquée « recommandée ».</li>
+  <li>La fiche est encore coupée ? Tire son coin en bas à droite pour l'agrandir.</li>
+</ol>
+<p><b>Un message rouge ou orange ?</b> Lis-le et dis-le au MJ, même s'il a l'air sans importance. Bouton <b>🆘</b> (<kbd>Maj</kbd>+<kbd>O</kbd>) → « Mon écran est trop petit ».</p>` },
 
   { n: 12, titre: "Véhicules, montures et percussion", icone: "fa-car-side",
     figs: [fig("14-vehicule", "Passagers « À bord » d'un véhicule ; on déplace le véhicule ou son conducteur."),
