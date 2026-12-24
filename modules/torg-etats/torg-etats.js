@@ -2785,7 +2785,7 @@ function planifierOrient(td) {
 const _teReorient = new Set();
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient || libreSur(td)) return;   // simple rotation sur place
+    if (td._teRotation || operation?.teOrient || libreSur(td) || sansContrainte(td, movement)) return;   // simple rotation sur place
     // Conducteur qui « conduit » en déplaçant son propre pion : on prend la main AVANT Rideable.
     // Rideable déplaçait le véhicule pendant que nous le faisions pivoter, et les deux se répondaient
     // (véhicule qui saute d'une case à l'autre, surtout en arrivant sur la case d'un autre pion).
@@ -5308,9 +5308,18 @@ function lancerPercussion(vd, hit, dest, positions) {
 }
 const etapes = (td, movement) => [{ x: td.x, y: td.y }, ...[...(movement.passed?.waypoints ?? []), ...(movement.pending?.waypoints ?? [])].map(p => ({ x: p.x, y: p.y })),
   ...(movement.destination ? [{ x: movement.destination.x, y: movement.destination.y }] : [])];
+// Déplacement « sans contrainte » de Foundry (ou tout mode qui ignore les murs : téléportation…) : jamais de collision
+function sansContrainte(td, movement) {
+  // bouton MJ « Déplacement sans contrainte » du calque Jetons : Foundry ignore murs et coûts
+  if (movement?.constrainOptions?.ignoreWalls) return true;
+  if (game.user?.isGM) { try { if (game.settings.get("core", "unconstrainedMovement")) return true; } catch (e) {} }
+  // action « displace » (déplacement par le MJ ou par du code, sans aucune contrainte)
+  const wps = [...(movement?.passed?.waypoints ?? []), ...(movement?.pending?.waypoints ?? [])];
+  return wps.some(w => w?.action === "displace") || movement?.destination?.action === "displace";
+}
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td) || sansContrainte(td, movement)) return;
     if (!game.user.isGM || !actif("percussion") || !canvas.ready || td.parent !== canvas.scene) return;
     // 1) on déplace le véhicule lui-même
     if (td.actor?.type === "vehicle") {
@@ -7275,7 +7284,7 @@ async function remonter(rider, vd) { try { if (rider && vd) await game.Rideable?
 /* --- Démarrer : un véhicule éteint ne bouge pas (joueurs comme MJ) ; le MJ a en plus « Démarrer sans jet » --- */
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td) || sansContrainte(td, movement)) return;
     if (!canvas.ready || td._teLibre || td._tePercuEnCours || game.user.isGM) return;   // le MJ déplace librement
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) vd = v.document; }
@@ -7456,7 +7465,7 @@ Hooks.on("canvasReady", () => setTimeout(() => { for (const t of canvas.tokens.p
 // une épave ne bouge plus (ni elle, ni son conducteur qui voudrait la faire rouler)
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td) || sansContrainte(td, movement)) return;
     if (game.user.isGM && estVehicule(td)) return;   // le MJ peut déplacer (remorquer) une épave
     let vd = estVehicule(td) ? td : null;
     if (!vd && td.object) { const v = porteurDe(td.object); if (estVehicule(v?.document)) { let mode = null; try { mode = game.settings.get("Rideable", "RiderMovement"); } catch (e) {} if (mode === "RiderMovement-moveridden") vd = v.document; } }
@@ -7626,10 +7635,10 @@ async function arreterEtPercuter(vd, hit) {
   } catch (e) { console.warn("Torg-MJ | percussion d'un jeton", e); }
   finally { vd._tePercuEnCours = false; }
 }
-Hooks.on("preMoveToken", (td, movement, operation) => { if (td._teRotation || operation?.teOrient || libreSur(td)) return; try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
+Hooks.on("preMoveToken", (td, movement, operation) => { if (td._teRotation || operation?.teOrient || libreSur(td) || sansContrainte(td, movement)) return; try { return planTrajetJoueur(td, movement); } catch (e) { console.warn("Torg-MJ | trajet planifié", e); } });
 Hooks.on("preMoveToken", (td, movement, operation) => {
   try {
-    if (td._teRotation || operation?.teOrient || libreSur(td)) return;
+    if (td._teRotation || operation?.teOrient || libreSur(td) || sansContrainte(td, movement)) return;
     if (!canvas.ready || td.parent !== canvas.scene || !actif("percussion")) return;
     if (!estVehicule(td) || estMonture(td) || td._teLibre || _teReorient.has(td.id)) return;
     if (game.user.isGM && !occupe(td)) return;        // véhicule vide déplacé par le MJ : simple placement
