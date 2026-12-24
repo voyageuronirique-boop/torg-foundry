@@ -161,11 +161,19 @@ async function poserCartes(s, liste) {
       // Passages secrets : une épingle à chaque bout, liée à la page du journal du MJ (invisible des joueurs).
       // À chaque chargement : posées si elles manquent, page recollée si le journal a changé de version.
       const journal = game.journal.find(j => j.getFlag(MOD, "cle") === s.cle);
-      if (journal && c.secrets?.length) {
+      if (journal && (c.secrets?.length || c.epingles?.length)) {
         const miennes = scene.notes.filter(aMoi);
         if (!miennes.length) {
           const notes = [];
-          for (const p of c.secrets) {
+          // Épingles MJ du cartographe (char au loin, otages, indices…) : liées à une page du journal
+          for (const e of c.epingles ?? []) {
+            const page = e.page ? journal.pages.find(x => x.name === e.page) ?? null : null;
+            const [x, y] = P(e.xy);
+            notes.push({ x, y, entryId: journal.id, pageId: page?.id ?? null, text: e.texte,
+              texture: { src: e.icone ?? "icons/svg/book.svg" }, iconSize: 48, fontSize: 24, textAnchor: CONST.TEXT_ANCHOR_POINTS.BOTTOM,
+              flags: { [MOD]: { carte: sc.carte, page: e.page ?? null } } });
+          }
+          for (const p of c.secrets ?? []) {
             const page = journal.pages.find(x => x.name === p.page) ?? null;
             for (const [bout, xy] of [["entrée", p.de], ["sortie", p.vers]]) {
               const [x, y] = P(xy);
@@ -188,6 +196,21 @@ async function poserCartes(s, liste) {
       const poses = new Set(deja.jetonsPoses ?? []);
       if (deja.jetons === true && !deja.jetonsPoses) for (const j of c.jetons ?? []) poses.add(j.id);   // ancienne marque
       const g = scene.grid.size, jetons = [], manquants = [];
+      // Jeton déjà posé que le fichier demande de déplacer (« deplace » : numéro), une seule fois par numéro
+      const aDeplacer = [];
+      for (const j of c.jetons ?? []) {
+        if (!j.deplace || !poses.has(j.id)) continue;
+        const t = scene.tokens.find(x => x.getFlag(MOD, "jeton") === j.id && x.getFlag(MOD, "carte") === sc.carte);
+        if (!t || (t.getFlag(MOD, "deplace") ?? 0) >= j.deplace) continue;
+        const [cx, cy] = P(j.xy), g0 = scene.grid.size;
+        const m = { _id: t.id, x: Math.round(cx - (t.width ?? 1) * g0 / 2), y: Math.round(cy - (t.height ?? 1) * g0 / 2), [`flags.${MOD}.deplace`]: j.deplace };
+        if (j.visible !== undefined) m.hidden = !j.visible;
+        aDeplacer.push(m);
+      }
+      if (aDeplacer.length) {
+        await scene.updateEmbeddedDocuments("Token", aDeplacer, { teOrient: true, animate: false });
+        bilan.push(`${aDeplacer.length} jeton(s) remis à leur place`);
+      }
       for (const j of c.jetons ?? []) {
         if (poses.has(j.id)) continue;
         const actor = game.actors.get(j.acteur) ?? game.actors.getName(j.nom);
@@ -195,17 +218,18 @@ async function poserCartes(s, liste) {
         const [cx, cy] = P(j.xy);
         const o = (await actor.getTokenDocument({ hidden: true })).toObject();
         o.x = Math.round(cx - (o.width ?? 1) * g / 2); o.y = Math.round(cy - (o.height ?? 1) * g / 2);
-        o.hidden = true; foundry.utils.setProperty(o, `flags.${MOD}.carte`, sc.carte); foundry.utils.setProperty(o, `flags.${MOD}.jeton`, j.id);
+        o.hidden = j.visible ? false : true; foundry.utils.setProperty(o, `flags.${MOD}.carte`, sc.carte); foundry.utils.setProperty(o, `flags.${MOD}.jeton`, j.id);
+        if (j.deplace) foundry.utils.setProperty(o, `flags.${MOD}.deplace`, j.deplace);
         jetons.push(o);
       }
       if (jetons.length) {
         const faits = await scene.createEmbeddedDocuments("Token", jetons, { teOrient: true });
         for (const t of faits ?? []) poses.add(t.getFlag?.(MOD, "jeton") ?? t.flags?.[MOD]?.jeton);
-        bilan.push(`${faits?.length ?? 0} jeton(s) caché(s)`);
+        bilan.push(`${faits?.length ?? 0} jeton(s)`);
       }
       if (manquants.length) ui.notifications.warn(`Carte « ${sc.nom} » : fiche(s) absente(s) du monde (${[...new Set(manquants)].join(", ")}) ; leurs jetons seront posés dès qu'elles existeront.`);
       await scene.setFlag(MOD, "carte", { fichier: sc.carte, version, jetonsPoses: [...poses].filter(Boolean) });
-      if (bilan.length) ui.notifications.info(`Carte « ${sc.nom} » : ${bilan.join(", ")} posés.`, { permanent: true });
+      if (bilan.length) ui.notifications.info(`Carte « ${sc.nom} » : ${bilan.join(", ")}.`, { permanent: true });
     } catch (e) { console.error(`${MOD} | carte de la scène ${sc.nom}`, e); ui.notifications.error(`Carte de « ${sc.nom} » : pose impossible (voir la console F12).`); }
   }
 }
@@ -292,6 +316,27 @@ async function importerActeurs(liste) {
       const a = await game.actors.importFromCompendium(pack, x.id, dos ? { folder: dos.id } : {}, { keepId: true });
       if (a) ui.notifications.info(`Fiche « ${a.name} » ajoutée au monde depuis le compendium${dos ? ` (dossier « ${x.dossier} »)` : ""}.`);
     } catch (e) { console.error(`${MOD} | import ${x.nom}`, e); }
+  }
+}
+
+Hooks.once("init", () => game.settings.register(MOD, "pnjCrees", { scope: "world", config: false, type: Array, default: [] }));
+// PNJ simples du scénario (otages…) : fiche de menace créée une seule fois avec un identifiant fixe, jamais modifiée ensuite
+async function creerPnj(s, liste) {
+  if (!game.user.isGM) return;
+  let faits = [];
+  try { faits = game.settings.get(MOD, "pnjCrees") ?? []; } catch (e) {}
+  for (const x of liste ?? []) {
+    if (game.actors.get(x.id) || faits.includes(x.id)) continue;   // une fiche supprimée volontairement ne revient pas
+    try {
+      const dos = game.folders.find(f => f.type === "Actor" && f.name === x.dossier);
+      await Actor.create({ _id: x.id, name: x.nom, type: "threat", folder: dos?.id ?? null,
+        system: { details: { description: x.description ?? "" } },
+        prototypeToken: { name: x.nom, disposition: CONST.TOKEN_DISPOSITIONS.NEUTRAL, actorLink: true },
+        flags: { [MOD]: { pnj: s.cle } } }, { keepId: true });
+      faits = [...faits, x.id];
+      try { await game.settings.set(MOD, "pnjCrees", faits); } catch (e) {}
+      ui.notifications.info(`Fiche « ${x.nom} » créée (${x.dossier ?? "PNJ du scénario"}).`);
+    } catch (e) { console.error(`${MOD} | PNJ ${x.nom}`, e); }
   }
 }
 
@@ -491,6 +536,7 @@ async function installer(s) {
   if (json?.scenes) await creerScenes(s, json.scenes);
   if (json?.arbo) await rangerScenes(s, json.arbo, Number(json.arboVersion) || 1, json.arboRetirer);
   if (json?.importer) await importerActeurs(json.importer);
+  if (json?.pnj) await creerPnj(s, json.pnj);
   if (json?.portraits) await appliquerPortraits(json.portraits);
   if (json?.fiches) await corrigerFiches(s, json.fiches);
   // La version du fichier (si elle y est) passe devant celle du code : un fichier arrivé après la mise à jour du module est quand même installé
