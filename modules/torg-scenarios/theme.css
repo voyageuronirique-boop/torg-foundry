@@ -231,6 +231,7 @@ li.page.te-finie > .page-heading .page-title::before { content: "✓ "; color: #
 .te-prompteur .tp-mj-tag::before { content: "🧭 "; }
 .te-prompteur .tp-mj b, .te-prompteur .tp-mj strong { color: #ffe08a; }
 .te-prompteur .tp-mj a { color: #9fe0ff; text-decoration: underline; }
+.te-prompteur .tp-mj-corps > * { margin: .2em 0; } .te-prompteur .tp-mj-corps ul, .te-prompteur .tp-mj-corps ol { padding-left: 1.2em; } .te-prompteur .tp-mj-corps table { border-collapse: collapse; font-size: .85em; } .te-prompteur .tp-mj-corps td, .te-prompteur .tp-mj-corps th { border: 1px solid #5fc6ff66; padding: 2px 6px; }
 .te-prompteur .tp-mj.passe, .te-prompteur .tp-img.passe { opacity: .2; }
 .te-prompteur .tp-mj:not(.actif):not(.passe), .te-prompteur .tp-img:not(.actif):not(.passe) { opacity: .45; }
 .te-prompteur .tp-img { text-align: center; white-space: normal; font: 400 15px/1.4 system-ui, sans-serif; }

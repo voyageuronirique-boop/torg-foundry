@@ -17,12 +17,12 @@ const CONSIGNE = ".te-bandeau-scene";                 // encadré pour le MJ, ja
 const ILLUS = ".te-illus, figure";                    // illustration(s) à montrer
 const ITEMS = `${CONSIGNE}, ${ILLUS}, img`;
 // Encadré MJ → { type: "mj", html, t } ; le HTML est celui que Foundry affiche déjà, sans script ni attribut on…
-export function consigne(c) {
+export function consigne(c, entier = false) {
   const t = c.textContent.replace(/\s+/g, " ").trim(); if (!t) return null;
   const k = c.cloneNode(true);
   for (const x of k.querySelectorAll("script,style,iframe,object,embed")) x.remove();
   for (const x of [k, ...k.querySelectorAll("*")]) for (const a of [...x.attributes]) if (/^on/i.test(a.name) || (/^(href|src)$/i.test(a.name) && /^\s*javascript:/i.test(a.value))) x.removeAttribute(a.name);
-  return { type: "mj", html: k.innerHTML.trim(), t };
+  k.removeAttribute?.("style"); return { type: "mj", html: (entier ? k.outerHTML : k.innerHTML).trim(), t };
 }
 // Illustration(s) → { type: "img", images: [{ src, titre }], legende }
 export function illustration(c) {
@@ -78,23 +78,32 @@ function couper(p) {
   });
 }
 // Encarts d'une page : [{ titre, paras }] — « titre » = le dernier intertitre avant l'encart.
-// Encadrés MJ et illustrations hors encart : ceux d'avant le premier encart ouvrent le premier ;
+// Encadrés MJ, notes MJ (texte hors citation) et illustrations hors encart : ceux d'avant le premier encart ouvrent le premier ;
 // les suivants ferment l'encart qui les précède (on les voit juste après l'avoir lu, avant le suivant).
 export const estTexte = (p) => !p?.type;
 export function encarts(racine, pageEntiere = false, options = {}) {
   if (!pageEntiere) {
-    const out = []; let titre = "", attente = [];
-    for (const n of racine.querySelectorAll(`h1,h2,h3,h4,blockquote,${ITEMS}`)) {
-      if (n.parentElement?.closest(`blockquote,${CONSIGNE},${ILLUS},${IGNORES}`)) continue;   // traité avec son encart / son cadre
-      if (/^H\d$/.test(n.tagName)) { titre = n.textContent.trim(); continue; }
-      if (n.tagName !== "BLOCKQUOTE") {
-        const x = n.matches(CONSIGNE) ? (options.mj === false ? null : consigne(n)) : illustration(n);
-        if (x) (out.length ? out.at(-1).paras : attente).push(x);
-        continue;
+    const out = [], mj = options.mj !== false; let titre = "", attente = [];
+    const poser = (x) => {
+      if (!x) return;
+      const l = out.length ? out.at(-1).paras : attente, der = l.at(-1);
+      if (x.note && der?.note) { der.html += x.html; der.t += " " + x.t; return; }   // notes MJ qui se suivent : un seul bloc
+      l.push(x);
+    };
+    const parcourir = (n) => {
+      for (const c of n.children) {
+        if (c.matches(IGNORES) || c.tagName === "HR" || c.tagName === "BR") continue;
+        if (/^H\d$/.test(c.tagName)) { titre = c.textContent.trim(); continue; }
+        if (c.tagName === "BLOCKQUOTE") { out.push({ titre, paras: [...attente, ...paragraphes(c, options)] }); attente = []; continue; }   // un encart vide garde sa place
+        if (c.matches(CONSIGNE)) { if (mj) poser(consigne(c)); continue; }
+        if (c.matches(ILLUS) || c.tagName === "IMG") { poser(illustration(c)); continue; }
+        // Bloc de rangement (div, section…) qui contient d'autres blocs : on regarde dedans
+        if (!/^(P|UL|OL|LI|TABLE|DL|PRE|DETAILS)$/.test(c.tagName) && c.querySelector(`blockquote,h1,h2,h3,h4,${ITEMS},p,ul,ol,table`)) { parcourir(c); continue; }
+        // Texte hors citation (notes du MJ, stats, 🎲, dilemmes…) : pour toi, pas à lire
+        if (mj) { const x = consigne(c, true); if (x) poser({ ...x, note: true }); }
       }
-      out.push({ titre, paras: [...attente, ...paragraphes(n, options)] });   // un encart vide garde sa place : l'ordre reste celui du journal
-      attente = [];
-    }
+    };
+    parcourir(racine);
     if (out.some(e => e.paras.some(estTexte))) return { entiere: false, liste: out };
   }
   const paras = paragraphes(racine, options);
@@ -326,6 +335,7 @@ class FenetrePrompteur extends foundry.applications.api.ApplicationV2 {
   montrerCourante() {
     const l = this.liste[this.e]?.paras ?? [], de = this.fin ? l.length - 1 : this.i;
     let p = null; for (let k = de; k >= 0 && !p; k--) if (l[k]?.type === "img") p = l[k];
+    for (let k = de + 1; k < l.length && !p; k++) if (l[k]?.type === "img") p = l[k];   // rien derrière : la prochaine
     if (!p) return ui.notifications.info("Pas d'illustration à montrer à cet endroit.");
     const im = p.images.find(x => !this.montrees.has(x.src)) ?? p.images[0];
     this.montrer(im.src, p.images.length === 1 && p.legende ? p.legende : im.titre);
