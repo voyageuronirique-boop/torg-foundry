@@ -85,10 +85,10 @@ export function lignesRappel() {
   return [
     "<b>Bouge</b> : glisse ton jeton (si tu veux).",
     "<b>Cible</b> l'ennemi : garde <b>Ctrl</b> enfoncé et clique sur son jeton (ou survole-le et appuie sur <b>T</b>).",
-    "<b>Glisse ton arme</b> sur lui. Ou : le <b>d20</b> à côté de l'arme, puis <b>Roll</b>.",
-    "Raté ? Ouvre l'onglet <b>Chat</b> (la bulle, à droite), puis <b>Possibility</b> sous ton jet.",
+    "<b>Glisse ton arme</b> sur lui. Ou : le <b>d20</b> à côté de l'arme, puis <b>⟦roll⟧</b>.",
+    "Raté ? Ouvre l'onglet <b>Chat</b> (la bulle, à droite), puis <b>⟦poss⟧</b> sous ton jet.",
     "Fini ? <b>✔</b> à côté de ton nom. Puis, si tu veux, pose une carte : <b>Poser</b> sous la carte dans ta main."
   ];
 }
-export const RAPPEL_COURT = "<b>Cible</b> (Ctrl + clic) → <b>arme</b> → raté ? <b>Chat</b> → <b>Possibility</b> → <b>✔</b> → <b>Poser</b> une carte. Dernier rappel. Pour les revoir : <b>🆘 → Rappels de combat</b>.";
-export const RAPPEL_CARTES = "Cartes : ta <b>main</b> (H). En combat, on joue celles posées en <b>Réserve</b> (case <b>In Pool?</b>) avec <b>▶ Play</b>.";
+export const RAPPEL_COURT = "<b>Cible</b> (Ctrl + clic) → <b>arme</b> → raté ? <b>Chat</b> → <b>⟦poss⟧</b> → <b>✔</b> → <b>Poser</b> une carte. Dernier rappel. Pour les revoir : <b>🆘 → Rappels de combat</b>.";
+export const RAPPEL_CARTES = "Cartes : ta <b>main</b> (H). En combat, on joue celles posées en <b>Réserve</b> (case <b>⟦pool⟧</b>) avec <b>▶ ⟦play⟧</b>.";

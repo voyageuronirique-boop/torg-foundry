@@ -1,3 +1,4 @@
+import { libelles } from "./libelles.js";
 // Torg-MJ | Journal « Aide des joueurs » : sommaire + une page par sujet, avec copies d'écran.
 // Créé et tenu à jour tout seul par le MJ (au chargement du monde). Visible par tous les joueurs.
 // Les copies d'écran sont lues dans torg-donnees/tuto/<nom>.webp (dossier privé, sur le PC du MJ) :
@@ -5,7 +6,7 @@
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 11;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 12;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -56,20 +57,20 @@ export const PAGES_AIDE = [
            fig("04-jet-chat", "Le résultat dans le chat : total, niveau de succès, et les boutons pour l'améliorer.")],
     html: `
 <ol>
-  <li>Clique sur une compétence (fiche ou barre de raccourcis). La fenêtre s'ouvre : vérifie le <b>ND</b> et les modificateurs, puis clique <b>Roll</b> en bas.</li>
+  <li>Clique sur une compétence (fiche ou barre de raccourcis). La fenêtre s'ouvre : vérifie le <b>ND</b> et les modificateurs, puis clique <b>⟦roll⟧</b> en bas.</li>
   <li>Le d20 est lancé. Sur <b>10 ou 20</b>, il est relancé et s'additionne. Le total du dé donne un <b>bonus</b>, ajouté à ta compétence : la ligne <b>🎲 Dé → bonus</b> sous chaque jet le montre, et le bouton <i class="fa-solid fa-dice-d20"></i> en bas à gauche (ou <kbd>Maj</kbd>+<kbd>B</kbd>) affiche la table en permanence.</li>
   <li>Le chat affiche le résultat : <b>Échec</b>, <b>Simple</b> (atteint le ND), <b>Supérieur</b> (+5), <b>Spectaculaire</b> (+10).</li>
 </ol>
-<p><b>Pas satisfait ?</b> Sous le résultat, tu peux encore cliquer <b>Possibility</b> (dépenser une Possibilité), jouer une carte <b>Héros</b> ou <b>Drame</b>, ou ajouter un bonus : le total est recalculé.</p>
+<p><b>Pas satisfait ?</b> Sous le résultat, tu peux encore cliquer <b>⟦poss⟧</b> (dépenser une Possibilité), jouer une carte <b>Héros</b> ou <b>Drame</b>, ou ajouter un bonus : le total est recalculé.</p>
 <p class="te-tuto-regle">Règles p.108-109 (tests, ND, niveaux de succès). Un <b>1</b> au premier dé = échec critique.</p>` },
 
   { n: 4, titre: "Les Possibilités", icone: "fa-star",
-    figs: [fig("05-possibilites", "Tes Possibilités en haut de la fiche, et le bouton « Possibility » sous un jet.")],
+    figs: [fig("05-possibilites", "Tes Possibilités en haut de la fiche, et le bouton « ⟦poss⟧ » sous un jet.")],
     html: `
 <ul>
   <li>Tu commences chaque <b>Acte</b> avec <b>3 Possibilités</b>.</li>
-  <li><b>Relancer</b> : après un jet, clique <b>Possibility</b> sous le résultat, dans le Chat. Un second dé s'ajoute ; s'il fait moins de 10, il compte pour <b>10</b>. Une seule Possibilité par action.</li>
-  <li><b>Annuler des dommages</b> : quand tu es touché, dépense une Possibilité et fais un test de <b>Réalité</b> (ND 10), même KO. Simple : 1 Blessure + tout le Choc. Supérieur : 2 Blessures. Spectaculaire : tout. Le bouton s'appelle <b>Soak</b>, sous l'attaque dans le Chat (voir la page Dommages).</li>
+  <li><b>Relancer</b> : après un jet, clique <b>⟦poss⟧</b> sous le résultat, dans le Chat. Un second dé s'ajoute ; s'il fait moins de 10, il compte pour <b>10</b>. Une seule Possibilité par action.</li>
+  <li><b>Annuler des dommages</b> : quand tu es touché, dépense une Possibilité et fais un test de <b>Réalité</b> (ND 10), même KO. Simple : 1 Blessure + tout le Choc. Supérieur : 2 Blessures. Spectaculaire : tout. Le bouton s'appelle <b>⟦soak⟧</b>, sous l'attaque dans le Chat (voir la page Dommages).</li>
   <li>Un personnage <b>Déconnecté</b> ne peut plus dépenser de Possibilités (voir la page Réalité).</li>
 </ul>
 <p class="te-tuto-regle">Règles p.110 (Possibilités) et p.117 (annulation des dommages).</p>` },
@@ -128,7 +129,7 @@ export const PAGES_AIDE = [
 <ul>
   <li><b>Choc</b> : la fatigue et les coups légers. Au-delà de ton maximum (en général ton Esprit) : <b>KO</b>.</li>
   <li><b>Blessures</b> : les vrais coups. Chacune donne <b>−1</b> à tous tes tests (−3 au maximum). Au-delà de 3 : test de <b>Défaite</b> (Force ou Esprit, le plus faible).</li>
-  <li><b>Touché ?</b> Dans le <b>Chat</b>, sous l'attaque : <b>Damage</b> = tu prends les dégâts ; <b>Soak</b> = tu essaies de les réduire avec 1 Possibilité : lance le dé (<b>Roll</b>), clique <b>Apply Soak</b>, puis <b>Damage</b> s'il en reste. Rien ne se compte tout seul : c'est toi qui cliques. Bouton <b>🆘</b> → « 💥 Je suis touché ».</li>
+  <li><b>Touché ?</b> Dans le <b>Chat</b>, sous l'attaque : <b>⟦damage⟧</b> = tu prends les dégâts ; <b>⟦soak⟧</b> = tu essaies de les réduire avec 1 Possibilité : lance le dé (<b>⟦roll⟧</b>), clique <b>⟦applySoak⟧</b>, puis <b>⟦damage⟧</b> s'il en reste. Rien ne se compte tout seul : c'est toi qui cliques. Bouton <b>🆘</b> → « 💥 Je suis touché ».</li>
   <li><b>KO</b> : plus aucune action, ni Possibilité, ni carte, pendant 30 minutes ou jusqu'à la fin de la Scène.</li>
   <li><b>Souffler</b> : en combat, renoncer à tout ton tour = récupérer 2 points de Choc (pas au contact d'un ennemi).</li>
 </ul>
@@ -251,7 +252,7 @@ export const PAGES_AIDE = [
   { n: 18, titre: "Problème d'affichage : fenêtre trop petite, fiche coupée, zoom", icone: "fa-display",
     figs: [],
     html: `
-<p><i>Mots-clés : écran trop petit, fenêtre trop petite, fiche coupée, fiche à moitié, je ne vois pas mes cartes, je ne vois pas la barre, zoom, message rouge 1024 × 768, résolution, tout est trop gros, rien ne rentre.</i></p>
+<p><i>Mots-clés : écran trop petit, fenêtre trop petite, fiche coupée, fiche à moitié, je ne vois pas mes cartes, je ne vois pas la barre, zoom, message rouge 1024 × 768, résolution, tout est trop gros, rien ne rentre, tout est en anglais, langue, français, english.</i></p>
 <p>Foundry a besoin d'une fenêtre d'au moins <b>1024 × 768</b>. En dessous, la fiche se tasse (le haut avec tes Blessures, ton Choc et tes Possibilités disparaît), les cartes ou la barre du bas sortent de l'écran, et un <b>message rouge</b> peut s'afficher.</p>
 <ol>
   <li><kbd>F11</kbd> : plein écran du navigateur (les onglets et la barre des tâches disparaissent, on gagne de la hauteur). <kbd>F11</kbd> de nouveau pour revenir.</li>
@@ -260,6 +261,7 @@ export const PAGES_AIDE = [
   <li>Windows : clic droit sur le bureau → <b>Paramètres d'affichage</b> → <b>Échelle</b> à 100 % ou 125 % ; <b>Résolution</b> : celle marquée « recommandée ».</li>
   <li>La fiche est encore coupée ? Tire son coin en bas à droite pour l'agrandir.</li>
 </ol>
+<p><b>Tout est en anglais ?</b> Bouton <b>🆘</b> → « 🇫🇷 Passer en français » (Foundry se recharge). Ou à la main : <b>Paramètres</b> → <b>Configurer les paramètres</b> → <b>Langue</b> → <b>Français</b>, puis enregistrer.</p>
 <p><b>Un message rouge ou orange ?</b> Lis-le et dis-le au MJ, même s'il a l'air sans importance. Bouton <b>🆘</b> (<kbd>Maj</kbd>+<kbd>O</kbd>) → « Mon écran est trop petit ».</p>` },
 
   { n: 12, titre: "Véhicules, montures et percussion", icone: "fa-car-side",
@@ -319,7 +321,7 @@ export async function majJournalAide({ forcer = false } = {}) {
   const pages = [
     { _id: id(0), name: "Sommaire", type: "text", sort: 0, title: { show: false }, text: { format: 1, content: htmlSommaire(j.id) } },
     ...PAGES_AIDE.map(p => ({ _id: id(p.n), name: p.titre, type: "text", sort: p.n * 100, title: { show: false },
-      text: { format: 1, content: htmlPage(p, imgs, ext) } }))
+      text: { format: 1, content: libelles(htmlPage(p, imgs, ext), game.i18n, { bilingue: true }) } }))
   ].map(p => ({ ...p, flags: { [MOD]: { pageAide: true, ecritLe: maintenant } } }));
   // On ne touche qu'aux pages du module (identifiants fixes) : les pages ajoutées par le MJ restent telles quelles.
   // Une page du module retouchée par le MJ depuis sa dernière écriture est d'abord copiée (« … (version MJ) »).

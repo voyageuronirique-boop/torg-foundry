@@ -79,6 +79,7 @@ import { EXPLICATIONS } from "./explications.js";
 import { niveauEtat, blessureInfligee, modeAnimation } from "./ecran-etat.js";
 import { ONGLETS_MASQUES, ongletsAMasquer, filtrerControles, CONTROLES_GARDES, aMoiDeJouer, estMonActeur, decider, etatVide, rappelPermis, lignesRappel, RAPPEL_CARTES, RAPPEL_COURT } from "./mode-simple.js";
 import "./aide-joueurs.js";
+import { libelles } from "./libelles.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
 const TEMPORAIRES = /^(very.?)?(stymied|vulnerable)$/i;
 
@@ -993,7 +994,7 @@ function illustrerAjouts(app, element) {
     if (!def) return;
     b.classList.add("te-ajout");
     b.style.backgroundImage = SVG_AJOUT[def.svg];
-    if (def.aide) b.dataset.tooltip = def.aide;
+    if (def.aide) b.dataset.tooltip = libelles(def.aide);
   });
 }
 Hooks.on("renderActorSheetV2", illustrerAjouts);
@@ -1451,7 +1452,7 @@ async function lancerTuto({ chapitre = null, depuis = null, auto = false, essent
     const etapes = construireParcours({ chapitre, depuis, essentiel, sansPerso });
     // parcours « sans personnage » : quand le MJ ou le joueur attribue un personnage, le tuto reprend tout seul à la fiche
     try { if (sansPerso && !chapitre && !depuis) localStorage.setItem(`${MOD}.tutoApresChoix`, "1"); } catch (e) {}
-    const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${e.texte}</p>` }));
+    const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${libelles(e.texte)}</p>` }));
     const t = new Cls({ namespace: MOD, id: "premiere-heure", title: "Tuto de la première heure", steps, canBeResumed: false, display: true },
       { id: "premiere-heure", namespace: MOD });
     t._teParId = Object.fromEntries(etapes.map(e => [e.id, e]));
@@ -1537,12 +1538,13 @@ async function montrerOuEst(id) {
     case "mj": return parlerAuMJ();
     case "perf": return ouvrirPerf();
     case "rappels": return RT.reactiver();
-    case "info": return ui.notifications.info(ent.aide, { permanent: true });
+    case "info": return ui.notifications.info(libelles(ent.aide), { permanent: true });
+    case "langue": return proposerFrancais({ manuel: true });
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
   if (sel) surligner(sel, "C'est ici !");
   else if (!["jeton", "livre", "fiche"].includes(ent.faire)) ui.notifications.info(`« ${ent.label} » n'est pas à l'écran pour l'instant.`);
-  if (ent.aide) ui.notifications.info(ent.aide, { permanent: true });
+  if (ent.aide) ui.notifications.info(libelles(ent.aide), { permanent: true });
 }
 
 /* --- Fenêtre « 🆘 Où est… ? » --- */
@@ -1743,6 +1745,7 @@ let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
+  if (_teLangueEnCours) { setTimeout(essayerTutoAuto, 2500); return; }
   // la « Qualité graphique » n'a pas encore été proposée (elle attend la fenêtre écran) : le tuto attend aussi
   try { if (!game.settings.get(MOD, "perfDemande") && !game.settings.get(MOD, "perfProfil")) { setTimeout(essayerTutoAuto, 2500); return; } } catch (e) {}
   // d'abord régler l'écran et la « Qualité graphique » de la 1re connexion : le tuto attend que ces fenêtres soient fermées
@@ -1885,7 +1888,54 @@ function verifierEcran({ toujours = false } = {}) {
   } catch (e) { console.warn("Torg-MJ | vérification de l'écran", e); }
 }
 globalThis.TorgEcran = { verifier: () => verifierEcran({ toujours: true }), etat: etatEcran };
-Hooks.once("ready", () => setTimeout(() => verifierEcran(), 2500));
+Hooks.once("ready", () => {
+  const tenter = (n = 0) => { if (_teLangueEnCours && n < 400) return setTimeout(() => tenter(n + 1), 1500); verifierEcran(); };
+  setTimeout(tenter, 2500);
+});
+
+/* ===== 21 ter. « Ton Foundry est-il en français ? » (une seule fois par ordinateur)
+   À la 1re connexion d'un joueur, avant toute autre fenêtre : si Foundry n'est pas en français, on propose de le passer
+   en français (un clic, Foundry se recharge). Réponse « Non » : on ne redemande plus ; le réglage reste dans
+   🆘 → « 🇫🇷 Passer en français » et dans l'aide (page « Problème d'affichage »). Déjà en français : aucune question. */
+let _teLangueEnCours = false;
+Hooks.once("init", () => {
+  game.settings.register(MOD, "langueDemandee", { scope: "client", config: false, type: Boolean, default: false });
+});
+async function passerEnFrancais() {
+  try { await game.settings.set("core", "language", "fr"); foundry.utils.debounce(() => window.location.reload(), 300)(); return true; }
+  catch (e) {
+    console.warn("Torg-MJ | langue", e);
+    ui.notifications.warn("Je n'ai pas pu changer la langue. À la main : Paramètres → Configurer les paramètres → Langue → Français, puis enregistrer.", { permanent: true });
+    return false;
+  }
+}
+async function proposerFrancais({ manuel = false } = {}) {
+  const enFr = String(game.i18n?.lang ?? "").toLowerCase().startsWith("fr");
+  if (enFr) { if (manuel) ui.notifications.info("Ton Foundry est déjà en français."); return; }
+  _teLangueEnCours = true;
+  let oui = false;
+  try {
+    oui = await foundry.applications.api.DialogV2.confirm({
+      window: { title: "Langue / Language" },
+      content: `<p><b>Ton Foundry est en anglais.</b> La table joue en français : les boutons (Lancer, Terminé, Annulation des dommages…) seront en français.</p>
+        <p>Passer en français ? Foundry va se recharger.</p><p><i>Your Foundry is in English. Switch to French?</i></p>`,
+      yes: { label: "Oui, en français", icon: "fa-solid fa-check", default: true },
+      no: { label: "Non, garder l'anglais", icon: "fa-solid fa-xmark" },
+      rejectClose: false
+    });
+  } catch (e) { console.warn("Torg-MJ | langue", e); }
+  try { await game.settings.set(MOD, "langueDemandee", true); } catch (e) {}
+  if (oui && await passerEnFrancais()) return;   // rechargement : le drapeau reste levé
+  _teLangueEnCours = false;
+  if (!oui) ui.notifications.info("D'accord. Pour changer plus tard : bouton 🆘 → « 🇫🇷 Passer en français ».", { permanent: true });
+}
+Hooks.once("ready", () => {
+  if (game.user.isGM) return;
+  let deja = true; try { deja = game.settings.get(MOD, "langueDemandee"); } catch (e) {}
+  if (deja || String(game.i18n?.lang ?? "").toLowerCase().startsWith("fr")) return;
+  _teLangueEnCours = true;   // posé tout de suite : l'écran, la qualité graphique et le tuto attendent
+  setTimeout(() => proposerFrancais(), 1500);
+});
 
 /* ===== 17 bis. Aide de jeu toujours accessible : bouton « ? » dans la barre de titre de la fiche =====
    Si l'onglet n'apparaît pas (la fiche du système dessine ses onglets elle-même), ce bouton ouvre la même aide
@@ -10151,7 +10201,7 @@ Hooks.once("ready", () => {
   if (deja) return;
   // d'abord la fenêtre « écran trop petit » (ouverte à 2,5 s si besoin) : on attend qu'elle soit fermée
   const tenter = (n = 0) => {
-    try { if (n < 400 && foundry.applications.instances?.get("te-ecran")?.rendered) return setTimeout(() => tenter(n + 1), 1500); } catch (e) {}
+    try { if (n < 400 && (_teLangueEnCours || foundry.applications.instances?.get("te-ecran")?.rendered)) return setTimeout(() => tenter(n + 1), 1500); } catch (e) {}
     try { ouvrirPerf({ premiere: true }); game.settings.set(MOD, "perfDemande", true); } catch (e) { console.warn("Torg-MJ | qualité graphique", e); }
   };
   setTimeout(tenter, 3500);
@@ -10479,11 +10529,11 @@ const RT = {
     el.setAttribute("role", "status");
     if (perfNiv() > 0) el.classList.add("te-anim");
     const fermer = `<button type="button" class="te-rt-fermer" data-tooltip="Fermer"><i class="fa-solid fa-xmark"></i></button>`;
-    if (mode === "court") el.innerHTML = `${fermer}<div class="te-rt-titre">⚔️ À toi, ${echapper(moi.nom ?? "")} !</div><div>${RAPPEL_COURT}</div>`;
+    if (mode === "court") el.innerHTML = `${fermer}<div class="te-rt-titre">⚔️ À toi, ${echapper(moi.nom ?? "")} !</div><div>${libelles(RAPPEL_COURT)}</div>`;
     else el.innerHTML = `${fermer}
       <div class="te-rt-titre">⚔️ C'est à toi, ${echapper(moi.nom ?? "")} !</div>
-      <ol>${lignesRappel().map(l => `<li>${l}</li>`).join("")}</ol>
-      <div class="te-rt-cartes">${RAPPEL_CARTES}</div>`;
+      <ol>${lignesRappel().map(l => `<li>${libelles(l)}</li>`).join("")}</ol>
+      <div class="te-rt-cartes">${libelles(RAPPEL_CARTES)}</div>`;
     el.querySelector(".te-rt-fermer").addEventListener("click", () => { RT._ferme = RT._cleTour(moi); RT.fermer(); });
     document.body.append(el);
   },
