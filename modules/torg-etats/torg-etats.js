@@ -8566,20 +8566,69 @@ function dessinerEventailsPas(cont, td, cx, cy, cap, avant = pasCases(td), arrie
   t.anchor?.set?.(0.5, 0.5); const q = P(avant + 1, 0); t.position.set(q[0], q[1]); cont.addChild(t);
 }
 
-/* ===== 77. Menu du pion d'un véhicule : les colonnes de gauche et de droite s'écartent pour laisser la place
-   aux rangées du milieu (vitesses, actions, serrure), même sur un petit véhicule comme une moto. ===== */
-Hooks.on("renderTokenHUD", (hud, html) => {
-  try {
-    const el = html instanceof HTMLElement ? html : html?.[0]; if (!el) return;
-    el.classList.remove("te-large"); el.style.removeProperty("--te-ecart");
-    const mil = el.querySelector(".col.middle"); if (!mil) return;
-    const rangs = [...mil.querySelectorAll(".te-hud-ligne")]; if (!rangs.length) return;
-    const larg = Math.max(...rangs.map(r => { const n = r.children.length; return n * 32 + Math.max(0, n - 1) * 4; }));
-    const dispo = mil.getBoundingClientRect().width || el.getBoundingClientRect().width || 0;
-    const ecart = Math.max(0, (larg - dispo) / 2 + 8);
-    if (ecart > 0) { el.classList.add("te-large"); el.style.setProperty("--te-ecart", `${Math.ceil(ecart)}px`); }
-  } catch (e) {}
+/* ===== 77. Menu du clic droit : colonnes resserrées (24/12)
+   Les colonnes de gauche et de droite restent près du centre du jeton, quel que soit le zoom :
+   - un gros jeton (char, Zeppelin) ne les envoie plus au bord, ni hors de l'écran ;
+   - le dézoom (qui agrandit le menu pour le garder lisible) n'écarte plus les colonnes ;
+   - les rangées du milieu (vitesses, actions, serrure) passent à la ligne au lieu de pousser les colonnes.
+   Bouton ⇔ dans la colonne de gauche : écarte les colonnes sur les bords du jeton, ou les resserre (choix gardé par joueur). ===== */
+const HUD_MAX = 240;   // écart maximal entre les deux colonnes, en pixels d'écran (mode resserré)
+const HUD_MIN = 64;    // écart minimal, pour ne pas poser les colonnes sur le jeton
+Hooks.once("init", () => {
+  game.settings.register(MOD, "hudEcarte", { scope: "client", config: false, type: Boolean, default: false });
 });
+function placerColonnesHud(el) {
+  try {
+    el = el ?? document.getElementById("token-hud"); if (!el || !canvas?.ready) return;
+    const zoom = canvas.stage?.scale?.x || 1;
+    const k = parseFloat(el.style.getPropertyValue("scale")) || 1;   // agrandissement du menu au dézoom (§4)
+    const s = zoom * k;                                               // 1 px du menu = s px d'écran
+    const T = el.offsetWidth || 0, H = el.offsetHeight || 0;          // taille du jeton (pixels de la carte)
+    if (!T) return;
+    const ecarte = game.settings.get(MOD, "hudEcarte");
+    const mil = el.querySelector(".col.middle");
+    const rangs = mil ? [...mil.querySelectorAll(".te-hud-ligne")] : [];
+    const maxLigne = HUD_MAX / s;
+    rangs.forEach(r => { r.style.maxWidth = ecarte ? "" : `${Math.floor(maxLigne)}px`; r.style.flexWrap = ecarte ? "" : "wrap";
+      r.style.marginLeft = r.style.marginRight = ecarte ? "" : "auto"; });
+    const R = rangs.length ? Math.max(...rangs.map(r => { const n = r.children.length; return n * 32 + Math.max(0, n - 1) * 4; })) : 0;
+    const besoin = Math.max(HUD_MIN, (ecarte ? R : Math.min(R, maxLigne)) * s + 16);
+    const jetonEcran = T * zoom;
+    const G = ecarte ? Math.max(jetonEcran, besoin) : Math.min(Math.max(jetonEcran, besoin), Math.max(HUD_MAX, besoin));
+    const ecart = (G / s - T) / 2;                                    // > 0 : on écarte, < 0 : on resserre
+    el.classList.add("te-large"); el.style.setProperty("--te-ecart", `${Math.round(ecart)}px`);
+    // haut et bas : les rangées du milieu se rapprochent du centre sur un très grand jeton
+    // hauteur réellement occupée par les rangées (après passage à la ligne) : jamais de chevauchement
+    const hRangs = (sel) => [...(mil?.querySelectorAll(sel) ?? [])].reduce((t, r) => t + r.offsetHeight + 6, 0);
+    const occupe = hRangs(".te-hud-haut") + hRangs(".te-hud-bas") + 40;
+    const Gv = ecarte ? H * zoom : Math.min(H * zoom, HUD_MAX + 80);
+    const dv = Math.max(0, (H - Math.max(Gv / s, occupe)) / 2);
+    mil?.querySelectorAll(".te-hud-haut").forEach(r => r.style.transform = dv ? `translateY(${Math.round(dv)}px)` : "");
+    mil?.querySelectorAll(".te-hud-bas").forEach(r => r.style.transform = dv ? `translateY(${-Math.round(dv)}px)` : "");
+    const b = el.querySelector('[data-action="te-ecarter"]');
+    if (b) { b.dataset.tooltip = ecarte ? "Resserrer le menu" : "Écarter le menu sur les bords du jeton";
+      b.innerHTML = `<i class="fa-solid ${ecarte ? "fa-down-left-and-up-right-to-center" : "fa-left-right"}"></i>`; }
+  } catch (e) { console.warn("Torg-États | menu du jeton", e); }
+}
+Hooks.on("renderTokenHUD", (hud, html) => {
+  const el = html instanceof HTMLElement ? html : html?.[0]; if (!el) return;
+  const col = el.querySelector(".col.left");
+  if (col && !col.querySelector('[data-action="te-ecarter"]')) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "control-icon"; b.dataset.action = "te-ecarter";
+    const ec = game.settings.get(MOD, "hudEcarte");
+    b.dataset.tooltip = ec ? "Resserrer le menu" : "Écarter le menu sur les bords du jeton";
+    b.innerHTML = `<i class="fa-solid ${ec ? "fa-down-left-and-up-right-to-center" : "fa-left-right"}"></i>`;
+    b.addEventListener("click", async (ev) => {
+      ev.preventDefault(); ev.stopPropagation();
+      await game.settings.set(MOD, "hudEcarte", !game.settings.get(MOD, "hudEcarte"));
+      placerColonnesHud(el);
+    });
+    col.prepend(b);
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => placerColonnesHud(el)));   // après l'agrandissement (§4)
+});
+Hooks.on("canvasPan", () => { if (hudOuvert()) requestAnimationFrame(() => requestAnimationFrame(() => placerColonnesHud())); });
 
 /* ===== 80. Case « Adjust » (façon Fantasy Grounds), Actions multiples annoncées, vitesse de la cible =====
    S'appuie sur la fenêtre de jet du système Torg (TestDialog) : on remplit ses champs natifs
