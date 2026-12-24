@@ -1447,7 +1447,7 @@ async function parlerAuMJ() {
   texte = String(texte ?? "").trim();
   if (!texte) return;
   try {
-    await ChatMessage.create({ content: `<p>${echapper(texte).replace(/\n/g, "<br>")}</p>`, whisper: mjs, speaker: ChatMessage.getSpeaker({ user: game.user }) });
+    await ChatMessage.create({ content: `<p>${echapper(texte).replace(/\n/g, "<br>")}</p>`, whisper: mjs });
     ui.notifications.info("Message envoyé au MJ (en privé).");
   } catch (e) { console.warn("Torg-MJ | message au MJ", e); ui.notifications.warn("Le message n'a pas pu partir : écris /w gm puis ton message dans le chat."); }
 }
@@ -1663,11 +1663,14 @@ Hooks.on("updateUser", (u, chg) => {
   try { localStorage.removeItem(`${MOD}.tutoApresChoix`); } catch (e) {}
   setTimeout(() => lancerTuto({ depuis: "ma-fiche", essentiel: true }), 1500);
 });
+const FENETRES_AVANT_TUTO = ["te-ecran"];
 // Lancement automatique : 1re connexion d'un joueur, jamais pendant un combat (il attendra la fin du combat)
 let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
+  // d'abord régler l'écran (et le profil d'ordinateur) : le tuto attend que ces fenêtres soient fermées
+  if (FENETRES_AVANT_TUTO.some(id => foundry.applications.instances?.get(id)?.rendered)) return void setTimeout(essayerTutoAuto, 3000);
   _teTutoAutoFait = true;
   lancerTuto({ auto: true, essentiel: true });
 }
@@ -1678,12 +1681,12 @@ Hooks.on("updateCombat", (c, chg) => { if ("started" in chg || "round" in chg) s
    Un joueur voit un message rouge (erreur) ou orange (avertissement) : le MJ en reçoit une copie en chuchotement
    « ⚠ joueur : message », une seule fois par message et par session, 6 au plus par minute. L'affichage chez le joueur
    ne change pas. Les messages déjà à l'écran au chargement (ex. « fenêtre trop petite ») sont lus aussi.
-   À la connexion, si la fenêtre fait moins de 1024 × 768, une petite fenêtre donne les réglages, et le MJ est prévenu une fois. */
+   À la connexion, si la fenêtre fait moins de 1024 de large ou 650 de haut (la fiche Torg se tasse dessous), une petite fenêtre donne les réglages, et le MJ est prévenu une fois. */
 const REMONTES = new Set();
-let _teRemonteeEnvoi = false, _teRemonteesMinute = [];
+let _teRemonteesMinute = [];
 function remonterAuMJ(texte, { type = "warning", forcer = false } = {}) {
   try {
-    if (game.user.isGM || _teRemonteeEnvoi) return;
+    if (game.user.isGM) return;
     if (!forcer && !actif("remonteeErreurs")) return;
     const brut = String(texte ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
     if (!brut || REMONTES.has(brut)) return;
@@ -1693,16 +1696,17 @@ function remonterAuMJ(texte, { type = "warning", forcer = false } = {}) {
     if (_teRemonteesMinute.length >= 6) return;
     REMONTES.add(brut); _teRemonteesMinute.push(t);
     const icone = type === "error" ? "⛔" : type === "ecran" ? "🖥️" : "⚠";
-    _teRemonteeEnvoi = true;
+    // pas de verrou : chaque message distinct part (les doublons et la limite de 6 par minute bornent tout)
     Promise.resolve(ChatMessage.create({
       content: `<p>${icone} <b>${echapper(game.user.name)}</b> : ${echapper(brut)}</p>`,
-      whisper: mjs, speaker: ChatMessage.getSpeaker({ user: game.user }), flags: { [MOD]: { remontee: true } }
-    })).catch(e => console.warn("Torg-MJ | remontée au MJ", e)).finally(() => { _teRemonteeEnvoi = false; });
-  } catch (e) { _teRemonteeEnvoi = false; console.warn("Torg-MJ | remontée au MJ", e); }
+      whisper: mjs, flags: { [MOD]: { remontee: true } }
+    })).catch(e => console.warn("Torg-MJ | remontée au MJ", e));
+  } catch (e) { console.warn("Torg-MJ | remontée au MJ", e); }
 }
 function texteNotification(message, options) {
   let m = message;
-  try { if (options?.localize && typeof m === "string") m = game.i18n.format(m, options?.format ?? {}); } catch (e) {}
+  // une clé de traduction seulement si Foundry la connaît, sinon le texte tel quel
+  try { if (options?.localize && typeof m === "string" && game.i18n.has?.(m)) m = options?.format ? game.i18n.format(m, options.format) : game.i18n.localize(m); } catch (e) {}
   return typeof m === "string" ? m : (m?.message ?? String(m ?? ""));
 }
 // On enveloppe les méthodes de l'objet ui.notifications (API publique : notify, warn, error), sans rien changer à leur effet
@@ -1745,7 +1749,7 @@ Hooks.once("ready", () => {
 const ECRAN_MIN = { l: 1024, h: 768, fiche: 650 };
 function etatEcran() {
   const l = window.innerWidth, h = window.innerHeight;
-  return { l, h, zoom: Math.round((window.devicePixelRatio || 1) * 100), ok: l >= ECRAN_MIN.l && h >= ECRAN_MIN.h, ficheOk: h >= ECRAN_MIN.fiche };
+  return { l, h, zoom: Math.round((window.devicePixelRatio || 1) * 100), ok: l >= ECRAN_MIN.l && h >= ECRAN_MIN.fiche, ficheOk: h >= ECRAN_MIN.fiche };
 }
 class FenetreEcran extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
@@ -1756,7 +1760,7 @@ class FenetreEcran extends foundry.applications.api.ApplicationV2 {
     const e = etatEcran();
     const verdict = e.ok
       ? `<p class="te-ecran-ok">✅ <b>${e.l} × ${e.h}</b> : c'est bon !</p>`
-      : `<p class="te-ecran-ko">Ta fenêtre fait <b>${e.l} × ${e.h}</b> pixels. Foundry demande au moins <b>${ECRAN_MIN.l} × ${ECRAN_MIN.h}</b>${e.ficheOk ? "" : `, et sous ${ECRAN_MIN.fiche} de haut la fiche se tasse`}.</p>`;
+      : `<p class="te-ecran-ko">Ta fenêtre fait <b>${e.l} × ${e.h}</b> pixels. Il faut au moins <b>${ECRAN_MIN.l}</b> de large et <b>${ECRAN_MIN.fiche}</b> de haut${e.ficheOk ? "" : ` (en dessous, la fiche se tasse et en perd la moitié)`} ; ${ECRAN_MIN.l} × ${ECRAN_MIN.h} est l'idéal.</p>`;
     return `<div class="te-ecran">${verdict}
       <p>Essaie, dans l'ordre (puis <b>Revérifier</b>) :</p>
       <ol>
@@ -1794,7 +1798,7 @@ function verifierEcran({ toujours = false } = {}) {
       let deja = false; try { deja = sessionStorage.getItem(`${MOD}.ecranSignale`) === "1"; } catch (er) {}
       if (!deja) {
         try { sessionStorage.setItem(`${MOD}.ecranSignale`, "1"); } catch (er) {}
-        remonterAuMJ(`fenêtre ${e.l} × ${e.h} (zoom ≈ ${e.zoom} %), il faut au moins ${ECRAN_MIN.l} × ${ECRAN_MIN.h}`, { type: "ecran", forcer: true });
+        remonterAuMJ(`fenêtre ${e.l} × ${e.h} (zoom ≈ ${e.zoom} %), il faut au moins ${ECRAN_MIN.l} de large et ${ECRAN_MIN.fiche} de haut`, { type: "ecran", forcer: true });
       }
       if (tais) return;
     }
