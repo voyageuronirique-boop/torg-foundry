@@ -35,6 +35,8 @@ export const ETAPES_TUTO = [
     texte: "La <b>flèche</b> (Jetons) sert à bouger et à cibler. La <b>règle</b> mesure une distance." },
   { id: "joueurs", chap: "reperes", requis: true, cibles: ["#players"], titre: "Les joueurs connectés",
     texte: "Ton nom et celui de ton personnage. Le point de couleur = connecté. Les boutons dorés au-dessus sont les tiens." },
+  { id: "ordinateur", chap: "reperes", cibles: ["#te-boutons-joueur .te-perf-btn"], titre: "Ton ordinateur rame ?",
+    texte: "Ce bouton (ou <b>/pc</b> dans le chat, ou <b>🆘 → Mon ordinateur rame</b>) : choisis <b>Ordinateur faible, moyen ou bon</b>. Moins d'animations chez toi seulement : les autres ne voient aucune différence." },
 
   /* ---------- Ma fiche et mes jets ---------- */
   { id: "ma-fiche", chap: "fiche", requis: true, cibles: ["#te-boutons-joueur .te-ma-fiche"], titre: "Ouvrir ma fiche",
@@ -146,6 +148,7 @@ export const OU_EST = [
   { id: "livre", label: "Le livre d'aide", icone: "fa-book-open", faire: "livre", cibles: ["#te-boutons-joueur .te-aide-btn"] },
   { id: "mj", label: "Parler au MJ", icone: "fa-hand", faire: "mj", cibles: [] },
   { id: "ecran", label: "🖥️ Mon écran est trop petit", icone: "fa-display", faire: "ecran", cibles: [] },
+  { id: "perf", label: "Mon ordinateur rame", icone: "fa-gauge-simple", faire: "perf", cibles: [] },
   { id: "tuto", label: "Relancer le tuto", icone: "fa-graduation-cap", faire: "tuto", cibles: [] }
 ];
 

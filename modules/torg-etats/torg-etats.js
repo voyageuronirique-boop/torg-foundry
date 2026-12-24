@@ -23,6 +23,58 @@ Hooks.once("init", () => game.settings.register(MOD, "delaiAnimations", {
 /* Fonctions activables une à une (Paramètres → Torg – États lisibles → « Fonctions Torg-MJ ») */
 const actif = (k) => { try { return game.settings.get(MOD, "fonctions")?.[k] !== false; } catch (e) { return true; } };
 
+/* Qualité graphique de CE poste (réglage client : ne change rien chez les autres joueurs ni chez le MJ).
+   « faible » / « moyen » / « bon » ; vide = pas encore choisi = comme « bon » (rien ne change).
+   Chaque effet maison demande perf("…") en plus de actif("…") : un seul réglage, lu par tous les outils.
+   Détail de ce que coupe chaque profil, fenêtre de choix et mesure : section 85 (fin du fichier). */
+const PERF_NIV = { faible: 0, moyen: 1, bon: 2 };
+let _tePerfCache = null;   // lu à chaque image par les animations : on garde la valeur, remise à zéro quand le réglage change
+const perfProfil = () => {
+  if (_tePerfCache) return _tePerfCache;
+  try { const p = game.settings.get(MOD, "perfProfil"); _tePerfCache = p in PERF_NIV ? p : "bon"; return _tePerfCache; } catch (e) { return "bon"; }
+};
+const perfNiv = () => PERF_NIV[perfProfil()];
+// Ce que chaque effet demande comme niveau minimum (0 = toujours, 1 = moyen et bon, 2 = bon seulement)
+const PERF_SEUILS = {
+  flou: 2,            // flou (BlurFilter) des auras et de l'ombre de vol : une passe de rendu de plus par objet et par image
+  aurasAnimees: 1,    // auras qui ondulent / scintillent (sinon : fixes, l'information reste)
+  ombreVol: 1,        // ombre au sol sous les jetons en altitude
+  ailesVol: 1,        // petites ailes qui battent (l'altitude reste écrite par Foundry)
+  survolTourne: 1,    // anneau « survolé » qui tourne (sinon : fixe)
+  contradiction: 1,   // écran noir et blanc qui tremble
+  traces: 1,          // traces de combat (sang, impacts…) affichées chez moi (les flammes restent visibles)
+  sonsExtra: 1,       // 2e son d'un coup (coup lourd, éboulement)
+  animExtra: 2        // détails des animations : balles 4 et suivantes d'une rafale, souffle et onde du corps à corps
+};
+const perf = (k) => perfNiv() >= (PERF_SEUILS[k] ?? 0);
+const perfSonsMax = () => [1, 2, 99][perfNiv()];     // sons d'attaque joués en même temps sur ce poste
+// Joueurs connectés qui veulent les détails d'animation (profil « bon » ou pas choisi). Sequencer les montre toujours au MJ.
+function idsAnimDetail() {
+  try { return game.users.filter(u => u.active && !u.isGM && (u.getFlag(MOD, "perfNiveau") ?? "bon") === "bon").map(u => u.id); } catch (e) { return []; }
+}
+// Ajoute un détail d'animation réservé aux postes « bon » ; renvoie false s'il ne faut pas l'ajouter du tout
+function animDetail(seq) {
+  const ids = idsAnimDetail();
+  const moi = game.user.isGM || perf("animExtra");
+  if (!ids.length && !moi) return null;
+  const e = seq.effect();
+  // tous les joueurs connectés sont « bon » : pas de filtre (sinon Sequencer estompe l'effet chez ceux qui ne sont pas listés)
+  let tousBon = false;
+  try { tousBon = game.users.filter(u => u.active && !u.isGM).every(u => ids.includes(u.id)); } catch (err) {}
+  if (tousBon) return e;
+  // les MJ toujours dans la liste (jamais d'effet estompé chez eux), et jamais de liste vide (= tout le monde pour Sequencer)
+  let mjs = []; try { mjs = game.users.filter(u => u.isGM).map(u => u.id); } catch (err) {}
+  const pour = [...new Set([...ids, ...mjs, ...(perf("animExtra") || game.user.isGM ? [game.user.id] : [])])];
+  try { if (pour.length) e.forUsers(pour); } catch (err) {}
+  return e;
+}
+// Retire les flous d'un dessin (auras, ombres) sur les postes faibles et moyens
+function sansFlou(o) {
+  if (!o || perf("flou")) return o;
+  try { if (o.filters?.length) o.filters = null; for (const c of o.children ?? []) sansFlou(c); } catch (e) {}
+  return o;
+}
+
 import { EXPLICATIONS } from "./explications.js";
 import "./aide-joueurs.js";
 import { ETAPES_TUTO, ETAPES_CHOIX_PERSO, CHAPITRES, OU_EST, construireParcours, etapeDisponible, resoudreCible } from "./tuto-etapes.js";
@@ -1472,6 +1524,7 @@ async function montrerOuEst(id) {
     case "combat": await ouvrirOnglet("combat"); break;
     case "ecran": return verifierEcran({ toujours: true });
     case "mj": return parlerAuMJ();
+    case "perf": return ouvrirPerf();
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
   if (sel) surligner(sel, "C'est ici !");
@@ -1613,6 +1666,14 @@ function boutonVisite() {
     j.addEventListener("click", () => globalThis.TorgJournalCombat?.basculer());
     barre.append(j);
   }
+  if (!barre.querySelector(".te-perf-btn")) {
+    const q = document.createElement("button");
+    q.type = "button"; q.className = "te-bouton-rond te-perf-btn";
+    q.dataset.tooltip = "Mon ordinateur rame ? Qualité graphique de cet ordinateur (/pc)";
+    q.innerHTML = '<i class="fa-solid fa-gauge-simple"></i>';
+    q.addEventListener("click", () => ouvrirPerf());
+    barre.append(q);
+  }
   // Dans la liste des joueurs (en bas à gauche, à l'écart des outils du MJ) ; sinon en haut à droite
   const joueurs = document.getElementById("players");
   if (joueurs) { if (barre.parentElement !== joueurs) joueurs.prepend(barre); barre.classList.remove("te-flottant"); }
@@ -1663,14 +1724,16 @@ Hooks.on("updateUser", (u, chg) => {
   try { localStorage.removeItem(`${MOD}.tutoApresChoix`); } catch (e) {}
   setTimeout(() => lancerTuto({ depuis: "ma-fiche", essentiel: true }), 1500);
 });
-const FENETRES_AVANT_TUTO = ["te-ecran"];
+const FENETRES_AVANT_TUTO = ["te-ecran", "te-perf"];
 // Lancement automatique : 1re connexion d'un joueur, jamais pendant un combat (il attendra la fin du combat)
 let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
-  // d'abord régler l'écran (et le profil d'ordinateur) : le tuto attend que ces fenêtres soient fermées
-  if (FENETRES_AVANT_TUTO.some(id => foundry.applications.instances?.get(id)?.rendered)) return void setTimeout(essayerTutoAuto, 3000);
+  // d'abord régler l'écran et la « Qualité graphique » de la 1re connexion : le tuto attend que ces fenêtres soient fermées
+  try {
+    if (_tePerfEnCours || FENETRES_AVANT_TUTO.some(id => foundry.applications.instances?.get(id)?.rendered)) { setTimeout(essayerTutoAuto, 2500); return; }
+  } catch (e) {}
   _teTutoAutoFait = true;
   lancerTuto({ auto: true, essentiel: true });
 }
@@ -4395,7 +4458,7 @@ class FonctionsTorgMJ extends foundry.applications.api.ApplicationV2 {
     for (const [, liste] of FONCTIONS_TORG) for (const [k] of liste) etat[k] = !!form.elements[k]?.checked;
     await game.settings.set(MOD, "fonctions", etat);
     const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Recharger ?" }, content: "<p>Les changements s'appliquent après rechargement. Recharger maintenant ?</p>" });
-    if (ok) foundry.utils.debouncedReload?.() ?? window.location.reload();
+    if (ok) { if (typeof foundry.utils.debouncedReload === "function") foundry.utils.debouncedReload(); else window.location.reload(); }
   }
 }
 Hooks.once("init", () => {
@@ -4575,7 +4638,7 @@ function calqueAura(spec, r, g, graine) {
 function majAura(tok) {
   if (!tok || tok.destroyed) return;
   const specs = actif("auras") ? aurasActeur(tok.actor) : [];
-  const cle = specs.map(x => `${x.style}:${x.color}`).join(",") + "|" + tok.w + "|" + tok.h;
+  const cle = specs.map(x => `${x.style}:${x.color}`).join(",") + "|" + tok.w + "|" + tok.h + "|" + perfProfil();
   let A = tok._teAura;
   if (!specs.length) { if (A) { A.destroy({ children: true }); tok._teAura = null; } return; }
   if (A && !A.destroyed && A._cle === cle) return;
@@ -4583,6 +4646,7 @@ function majAura(tok) {
   A = new PIXI.Container(); A._cle = cle; A.eventMode = "none";
   const g = canvas.grid.size, r0 = Math.max(tok.w, tok.h) / 2 + g * 0.04, graine = (tok.id?.charCodeAt(0) ?? 0) % 10;
   specs.forEach((x, i) => A.addChild(calqueAura(x, r0 + g * (0.06 + i * 0.14), g, graine + i)));
+  sansFlou(A);   // poste faible ou moyen : pas de flou (qualité graphique)
   // posée sur le plateau juste sous l'image du jeton, et recentrée sur lui à chaque image (suit les déplacements)
   // par défaut AU-DESSUS du jeton (surcouche bien visible, même avec le cadre décoratif du jeton)
   const dessus = game.settings.get(MOD, "auraDessus");
@@ -4638,11 +4702,11 @@ Hooks.on("canvasReady", () => {
   if (canvas.app._teAuraTicker) return;
   canvas.app._teAuraTicker = true;
   canvas.app.ticker.add(() => {
-    const ph = performance.now() / 1000;
+    const ph = performance.now() / 1000, anim = perf("aurasAnimees");
     for (const t of canvas.tokens?.placeables ?? []) {
       const A = t._teAura; if (!A || A.destroyed || !t.visible) { if (A) A.visible = !!t.visible; continue; }
       A.visible = true; placerAura(t, A);
-      for (const c of A.children) try { c._anim?.(ph); } catch (e) {}
+      if (anim) for (const c of A.children) try { c._anim?.(ph); } catch (e) {}
     }
   });
 });
@@ -4720,7 +4784,7 @@ Hooks.once("init", () => {
 /* ===== 43. Contradiction : l'image passe en noir et blanc et tremble un instant (chez tout le monde) =====
    Déclenché quand un jet provoque une déconnexion (le système l'écrit dans le message). */
 Hooks.on("createChatMessage", surJet((msg) => {
-  if (!actif("contradiction") || !msg.system?.disconnection) return;
+  if (!actif("contradiction") || !perf("contradiction") || !msg.system?.disconnection) return;
   const board = document.getElementById("board"); if (!board) return;
   board.classList.remove("te-contradiction"); void board.offsetWidth;
   board.classList.add("te-contradiction");
@@ -4787,7 +4851,7 @@ function majOmbre(tok) {
   const el = tok.document.elevation ?? 0;
   let O = tok._teOmbre;
   if (O?.destroyed) O = tok._teOmbre = null;
-  if (!actif("ombreVol") || el <= 0 || tok.document.hidden && !game.user.isGM || estPorte(tok.document)) {
+  if (!actif("ombreVol") || !perf("ombreVol") || el <= 0 || tok.document.hidden && !game.user.isGM || estPorte(tok.document)) {
     if (O) { O.destroy(); tok._teOmbre = null; }
     return;
   }
@@ -4805,7 +4869,7 @@ function majOmbre(tok) {
       if (V8()) O.ellipse(0, 0, rx, ry).fill({ color: 0x000000, alpha: 1 }); else { O.beginFill(0x000000, 1); O.drawEllipse(0, 0, rx, ry); O.endFill(); }
     }
     O._cle = cle; O.eventMode = "none";
-    O.filters = [new PIXI.BlurFilter(g * 0.1)];
+    O.filters = perf("flou") ? [new PIXI.BlurFilter(g * 0.1)] : null;
     // au sol, juste au-dessus des jetons posés et sous tout ce qui est en l'air
     O.elevation = 0; O.sortLayer = 700; O.sort = 1e9;
     try { canvas.primary.addChild(O); canvas.primary.sortDirty = true; }
@@ -4884,9 +4948,10 @@ Hooks.on("canvasReady", () => {
   if (canvas.app._teVolTicker) return;
   canvas.app._teVolTicker = true;
   canvas.app.ticker.add(() => {
+    const tourne = perf("survolTourne");
     for (const t of canvas.tokens?.placeables ?? []) {
       const S = t._teSurvol; if (!S || S.destroyed) continue;
-      for (const c of S.children) if (c._teTourne) c.rotation += 0.02;
+      if (tourne) for (const c of S.children) if (c._teTourne) c.rotation += 0.02;
     }
   });
 });
@@ -5936,17 +6001,22 @@ Hooks.on("createChatMessage", surJet((msg) => {
         const decal = n * Math.round(nb * CADENCE_RAFALE * 0.6);
         for (let i = AA ? 1 : 0; i < nb; i++) {
           const ok = touche && i % 3 !== 2;
-          seq.effect().file(tir).atLocation(tokA).stretchTo(tok, { randomOffset: ok ? 0.6 : 0 }).missed(!ok).delay(decal + i * CADENCE_RAFALE);
-          if (imp && ok && i % 2 === 0) seq.effect().file(imp).atLocation(tok, { randomOffset: 0.6 }).scaleToObject(0.8).delay(decal + i * CADENCE_RAFALE + 250);
+          // les 3 premières balles pour tous ; les suivantes seulement sur les postes « bon » (qualité graphique)
+          const eT = i < 3 ? seq.effect() : animDetail(seq);
+          if (eT) eT.file(tir).atLocation(tokA).stretchTo(tok, { randomOffset: ok ? 0.6 : 0 }).missed(!ok).delay(decal + i * CADENCE_RAFALE);
+          const eI = imp && ok && i % 2 === 0 ? (i < 3 ? seq.effect() : animDetail(seq)) : null;
+          if (eI) eI.file(imp).atLocation(tok, { randomOffset: 0.6 }).scaleToObject(0.8).delay(decal + i * CADENCE_RAFALE + 250);
         }
         continue;
       }
       // Corps à corps : déplacement d'air vers la cible, puis entaille et onde de choc si ça touche
       if (nat.n === "melee") {
-        if (souffle && tokA && tokA !== tok) seq.effect().file(souffle).atLocation(tokA).stretchTo(tok, { onlyX: false }).missed(!touche).opacity(0.8).fadeOut(250).delay(n * 300);
+        const eS = souffle && tokA && tokA !== tok ? animDetail(seq) : null;
+        if (eS) eS.file(souffle).atLocation(tokA).stretchTo(tok, { onlyX: false }).missed(!touche).opacity(0.8).fadeOut(250).delay(n * 300);
         if (touche) {
           if (imp && !AA) { const e = seq.effect().file(imp).atLocation(tok).scaleToObject(1.5).delay(n * 300 + 250); if (tokA && tokA !== tok) e.rotateTowards(tokA); }
-          if (onde) seq.effect().file(onde).atLocation(tok).scaleToObject(1.8).opacity(0.85).delay(n * 300 + 350);
+          const eO = onde ? animDetail(seq) : null;
+          if (eO) eO.file(onde).atLocation(tok).scaleToObject(1.8).opacity(0.85).delay(n * 300 + 350);
         }
         continue;
       }
@@ -6540,13 +6610,39 @@ function famillesSon(test, nat) {
   }
   return out;
 }
-function jouerSon(cles, { volume = 0.7, tous = true } = {}) {
-  const k = [cles].flat().find(c => SONS_ARMES?.[c]?.length); if (!k) return false;
-  const l = SONS_ARMES[k], src = l[Math.floor(Math.random() * l.length)];
+/* Le MJ choisit le fichier, puis chaque poste le joue lui-même selon sa qualité graphique :
+   faible = un son à la fois et pas de 2e son (coup lourd, éboulement) ; moyen = deux à la fois ; bon = sans limite. */
+let _teSonsEnCours = 0;
+function jouerSonLocal(src, volume = 0.7, extra = false) {
+  if (!src || (extra && !perf("sonsExtra"))) return false;
+  if (_teSonsEnCours >= perfSonsMax()) return false;          // déjà assez de sons qui se superposent sur ce poste
   const AH = foundry.audio?.AudioHelper ?? globalThis.AudioHelper;
-  AH.play({ src, volume, autoplay: true, loop: false, channel: "interface" }, tous);
+  if (!AH?.play) return false;
+  _teSonsEnCours++;
+  let fini = false;
+  const liberer = () => { if (!fini) { fini = true; _teSonsEnCours = Math.max(0, _teSonsEnCours - 1); } };
+  setTimeout(liberer, 4000);                                    // filet de sécurité si la fin du son n'est pas signalée
+  Promise.resolve(AH.play({ src, volume, autoplay: true, loop: false, channel: "interface" }, false)).then(son => {
+    const d = Number(son?.duration);
+    if (d > 0 && d < 4) setTimeout(liberer, d * 1000 + 50);
+  }).catch(() => liberer());
   return true;
 }
+function jouerSon(cles, { volume = 0.7, tous = true, extra = false } = {}) {
+  const k = [cles].flat().find(c => SONS_ARMES?.[c]?.length); if (!k) return false;
+  const l = SONS_ARMES[k], src = l[Math.floor(Math.random() * l.length)];
+  if (tous) { try { game.socket.emit(CANAL, { type: "teSon", src, volume, extra }); } catch (e) { console.warn("Torg-MJ | son", e); } }
+  jouerSonLocal(src, volume, extra);
+  return true;
+}
+Hooks.once("ready", () => {
+  game.socket.on(CANAL, (msg) => {
+    if (msg?.type !== "teSon" || !actif("sons")) return;
+    const src = String(msg.src ?? "");
+    if (!/\.(mp3|ogg|opus|wav|flac|m4a|webm)$/i.test(src)) return;
+    try { jouerSonLocal(src, Math.min(1, Number(msg.volume) || 0.7), !!msg.extra); } catch (e) { console.warn("Torg-MJ | son", e); }
+  });
+});
 Hooks.once("ready", () => { if (game.user.isGM) lireSonsArmes(); });
 Hooks.on("createChatMessage", surJet(async (msg) => {
   try {
@@ -6557,7 +6653,7 @@ Hooks.on("createChatMessage", surJet(async (msg) => {
     if (choc) {
       const mur = /bris/i.test(choc.issue ?? "");
       if (!/touche un mur/.test(choc.titre ?? "")) jouerSon("choc-vehicule", { tous });
-      if (mur) setTimeout(() => jouerSon("eboulement", { tous }), 350);
+      if (mur) setTimeout(() => jouerSon("eboulement", { tous, extra: true }), 350);
       return;
     }
     const test = msg.system;
@@ -6571,7 +6667,7 @@ Hooks.on("createChatMessage", surJet(async (msg) => {
     // une arme à distance (ou un sort à projectile) s'entend même quand elle rate ; un coup de poing raté reste muet
     const tirDist = nat.n !== "melee";
     if (marge < 0 && !tirDist) return;
-    if (jouerSon(famillesSon(test, nat), { tous }) && marge >= 10) setTimeout(() => jouerSon("coup-lourd", { tous }), 220);
+    if (jouerSon(famillesSon(test, nat), { tous }) && marge >= 10) setTimeout(() => jouerSon("coup-lourd", { tous, extra: true }), 220);
   } catch (e) { console.warn("Torg-MJ | sons d'attaque", e); }
 }));
 
@@ -6680,7 +6776,7 @@ function majAiles(tok) {
   const passager = estPorte(tok.document) ? (porteurDe(tok) ?? { actor: { type: "vehicle" } }) : null;
   majBadgePassager(tok, passager);
   if (tok._teBadge) tok._teBadge.position.set(tok.w / 2, -canvas.grid.size * 0.42);
-  const vole = actif("ailesVol") && (tok.document.elevation ?? 0) > 0 && !passager;
+  const vole = actif("ailesVol") && perf("ailesVol") && (tok.document.elevation ?? 0) > 0 && !passager;
   let W = tok._teAiles;
   if (W?.destroyed) W = tok._teAiles = null;
   if (!vole) { if (W) { W.destroy({ children: true }); tok._teAiles = null; } return; }
@@ -9799,3 +9895,242 @@ Hooks.on("closeApplication", peFerme);
 window.addEventListener("resize", foundry.utils.debounce(() => {
   for (const app of PE.avant.keys()) { if (app.rendered) PE.remplir(app); else PE.avant.delete(app); }
 }, 150));
+
+/* ===== 85. Qualité graphique de mon ordinateur (faible / moyen / bon), pour CE poste seulement =====
+   Réglage client : chaque joueur choisit pour son ordinateur, rien ne change chez les autres ni chez le MJ.
+   Les outils maison lisent ce choix (perf(…) en tête du fichier) ; on s'appuie aussi sur l'existant :
+   réglages par poste de Foundry (mode performance, images par seconde, animation des lumières et de la vision)
+   et de Sequencer (« effets activés » : les animations JB2A ne sont plus dessinées chez moi, les autres les voient).
+   Les valeurs d'origine de ces réglages sont gardées et reviennent quand on repasse en « bon ».
+   Coût estimé (du plus cher au moins cher) : animations JB2A (vidéos webm décodées, une par effet, 18 pour une rafale nourrie)
+   > flous (une passe de rendu de plus par aura ou ombre, à chaque image) > animations en boucle (3 tickers : auras, anneau, ailes)
+   > écran qui tremble (filtre sur tout l'écran, 0,6 s) > traces (une image fixe chacune, plafonnées) > sons. */
+const PERF_TEXTES = {
+  faible: { titre: "Ordinateur faible", icone: "fa-feather", resume: "Petit portable, pas de carte graphique, peu de mémoire.",
+    coupe: [
+      "Animations d'attaque et de sort (balles, éclairs, explosions, fumée des épaves) : plus dessinées chez toi",
+      "Traces de combat (sang, impacts, brûlures) : cachées chez toi (les flammes restent visibles)",
+      "Auras autour des jetons : fixes et sans flou (bonus, malus, déconnexion restent visibles)",
+      "Ombre sous les jetons qui volent et petites ailes : enlevées (l'altitude reste écrite)",
+      "Anneau « survolé » : fixe au lieu de tourner",
+      "Écran noir et blanc qui tremble (déconnexion) : coupé",
+      "Sons d'attaque : un seul à la fois, pas de deuxième son",
+      "Foundry : qualité de rendu « basse », 30 images par seconde au plus, lumières et vision sans animation"] },
+  moyen: { titre: "Ordinateur moyen", icone: "fa-scale-balanced", resume: "Portable correct, carte graphique intégrée.",
+    coupe: [
+      "Rafales : 3 balles par cible au lieu de 18 ; pas de souffle ni d'onde de choc au corps à corps",
+      "Auras et ombre de vol : sans flou (le flou est ce qui coûte le plus)",
+      "Sons d'attaque : deux à la fois au plus",
+      "Foundry : qualité de rendu « moyenne » au plus"] },
+  bon: { titre: "Bon ordinateur", icone: "fa-rocket", resume: "Ordinateur de jeu ou récent.",
+    coupe: ["Rien : tout est affiché.", "Les réglages de Foundry baissés par un autre profil reviennent comme avant."] }
+};
+// Réglages par poste existants (Foundry, Sequencer) : valeur par profil ; « plafond » = on ne fait que baisser
+const REGLAGES_POSTE = [
+  { cle: "core.performanceMode", faible: 0, moyen: 1, plafond: true },     // CONST.CANVAS_PERFORMANCE_MODES : LOW 0, MED 1, HIGH 2, MAX 3
+  { cle: "core.maxFPS", faible: 30, plafond: true },
+  { cle: "core.lightAnimation", faible: false },
+  { cle: "core.visionAnimation", faible: false },
+  { cle: "sequencer.effectsEnabled", faible: false }
+];
+const existeReglage = (cle) => { try { return game.settings.settings.has(cle); } catch (e) { return false; } };
+const lireReglage = (cle) => { const i = cle.indexOf("."); return game.settings.get(cle.slice(0, i), cle.slice(i + 1)); };
+const ecrireReglage = (cle, v) => { const i = cle.indexOf("."); return game.settings.set(cle.slice(0, i), cle.slice(i + 1), v); };
+const perfModeCste = (n) => { try { const M = CONST.CANVAS_PERFORMANCE_MODES; return Number.isInteger(M?.[["LOW", "MED", "HIGH", "MAX"][n]]) ? M[["LOW", "MED", "HIGH", "MAX"][n]] : n; } catch (e) { return n; } };
+// Applique les réglages Foundry / Sequencer du profil ; renvoie true si l'un d'eux a changé (rechargement conseillé)
+async function reglerPoste(profil) {
+  let avant = {}; try { avant = foundry.utils.deepClone(game.settings.get(MOD, "perfAvant") ?? {}); } catch (e) {}
+  let change = false;
+  for (const r of REGLAGES_POSTE) {
+    if (!existeReglage(r.cle)) continue;                           // réglage absent (version de Foundry, module coupé) : on passe
+    try {
+      const cur = lireReglage(r.cle);
+      let cible = r[profil];
+      if (r.cle === "core.performanceMode" && cible !== undefined) cible = perfModeCste(cible);
+      if (cible === undefined) {                                   // ce profil ne touche pas ce réglage : on remet la valeur d'origine
+        if (!(r.cle in avant)) continue;
+        cible = avant[r.cle]; delete avant[r.cle];
+        if (r.cle === "core.performanceMode") delete avant.modeAuto;
+      } else {
+        const base = r.cle in avant ? avant[r.cle] : cur;
+        if (r.plafond) {
+          // valeur effective : en mode auto de Foundry (réglage vide), celle que Foundry a choisie pour ce poste
+          let eff = base;
+          if (eff == null && r.cle === "core.performanceMode") { try { eff = avant.modeAuto ?? canvas?.performance?.mode ?? null; } catch (e) { eff = null; } }
+          if (typeof eff !== "number" || eff <= cible) {          // déjà aussi bas (ou inconnu) : on ne relève jamais
+            if (!(r.cle in avant)) continue;
+            cible = avant[r.cle]; delete avant[r.cle]; delete avant.modeAuto;   // on remet la valeur d'origine (peut-être « auto »)
+            if (cible !== cur) { await ecrireReglage(r.cle, cible); change = true; }
+            continue;
+          }
+        }
+        if (!(r.cle in avant) && cible !== cur) {
+          avant[r.cle] = cur;
+          if (cur == null && r.cle === "core.performanceMode") { try { avant.modeAuto = canvas?.performance?.mode ?? null; } catch (e) {} }   // mode choisi par Foundry en auto
+        }
+        const rg = game.settings.settings.get(r.cle)?.range;
+        if (rg && typeof cible === "number") cible = Math.max(rg.min ?? cible, Math.min(rg.max ?? cible, cible));
+      }
+      if (cible !== cur) { await ecrireReglage(r.cle, cible); change = true; }
+    } catch (e) { console.warn(`Torg-MJ | qualité graphique : réglage ${r.cle}`, e); }
+  }
+  try { await game.settings.set(MOD, "perfAvant", avant); } catch (e) {}
+  return change;
+}
+// Redessine tout de suite les effets maison selon le profil (pas besoin de recharger pour eux)
+function rafraichirEffetsPoste() {
+  if (!canvas?.ready) return;
+  for (const t of canvas.tokens?.placeables ?? []) {
+    try { majAura(t); } catch (e) {}
+    try { t._teOmbre?.destroy(); t._teOmbre = null; } catch (e) {}
+    try { majAiles(t); } catch (e) {}
+  }
+  try { verifierVols(); } catch (e) {}
+  for (const t of canvas.tiles?.placeables ?? []) {
+    try { if (t.document.getFlag(MOD, "trace")) t.renderFlags.set({ refresh: true }); } catch (e) {}
+  }
+}
+// Traces de combat cachées chez moi (poste faible) : on n'efface rien, l'image n'est simplement pas dessinée ici
+Hooks.on("refreshTile", (tile) => {
+  try {
+    if (perf("traces")) return;
+    const d = tile.document;
+    if (!d?.getFlag(MOD, "trace") || d.getFlag(MOD, "cycle") === "flamme") return;
+    if (tile.mesh) tile.mesh.visible = false;
+  } catch (e) {}
+});
+let _tePerfEnCours = false;   // choix en cours (jusqu'à la réponse « Recharger ? ») : le tuto automatique attend
+async function choisirProfil(profil) {
+  if (!(profil in PERF_NIV)) return;
+  _tePerfEnCours = true;
+  let recharge = false;
+  try { recharge = await choisirProfilSuite(profil); } finally { if (!recharge) _tePerfEnCours = false; }   // rechargement : le drapeau reste levé
+}
+async function choisirProfilSuite(profil) {
+  await game.settings.set(MOD, "perfProfil", profil);
+  try { if (game.user.getFlag(MOD, "perfNiveau") !== profil) await game.user.setFlag(MOD, "perfNiveau", profil); } catch (e) {}
+  const change = await reglerPoste(profil);
+  ui.notifications.info(`Qualité graphique : « ${PERF_TEXTES[profil].titre} » pour cet ordinateur seulement. Rien ne change chez les autres.`);
+  if (!change) return false;
+  const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Recharger ?" },
+    content: "<p>Des réglages de Foundry ont changé : ils s'appliquent complètement après rechargement. Recharger maintenant ?</p>", rejectClose: false });
+  if (!ok) return false;
+  if (typeof foundry.utils.debouncedReload === "function") foundry.utils.debouncedReload(); else window.location.reload();
+  return true;
+}
+// Ce que dit le navigateur de l'ordinateur, et le profil conseillé
+function infosPoste() {
+  const r = { memoire: navigator.deviceMemory ?? null, coeurs: navigator.hardwareConcurrency ?? null, gpu: "" };
+  try {
+    const gl = canvas?.app?.renderer?.gl, ext = gl?.getExtension?.("WEBGL_debug_renderer_info");
+    r.gpu = String((ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl?.getParameter?.(gl.RENDERER)) ?? "");
+  } catch (e) {}
+  try {
+    const avant = game.settings.get(MOD, "perfAvant") ?? {};
+    r.modeFoundry = "core.performanceMode" in avant ? avant["core.performanceMode"] : game.settings.get("core", "performanceMode");
+    if (r.modeFoundry == null) r.modeFoundry = canvas?.performance?.mode ?? null;   // mode auto : celui choisi par Foundry
+  } catch (e) { r.modeFoundry = null; }
+  const logiciel = /swiftshader|llvmpipe|software|basic render/i.test(r.gpu);
+  const integre = /intel|uhd|iris|hd graphics|mali|adreno|powervr|vivante/i.test(r.gpu);
+  // Chrome plafonne deviceMemory à 8 : seul un petit chiffre est un indice
+  if (logiciel || (r.memoire && r.memoire <= 4) || (r.coeurs && r.coeurs <= 2) || r.modeFoundry === perfModeCste(0)) r.conseil = "faible";
+  else if (integre || (r.coeurs && r.coeurs <= 4) || r.modeFoundry === perfModeCste(1)) r.conseil = "moyen";
+  else r.conseil = "bon";
+  r.logiciel = logiciel;
+  return r;
+}
+// Mesure sur 2 secondes : images par seconde réelles et nombre d'objets dessinés par les effets maison
+async function mesurerPoste() {
+  const m = { images: null, objets: 0, flous: 0, auras: 0, traces: 0, seq: 0, memoire: null };
+  const tk = canvas?.ready ? canvas.app?.ticker : null;
+  if (tk) { let n = 0; const f = () => { n++; }; tk.add(f); await new Promise(r => setTimeout(r, 2000)); tk.remove(f); m.images = Math.round(n / 2); }
+  const compter = (o) => { if (!o || o.destroyed) return; m.objets++; m.flous += o.filters?.length ?? 0; for (const c of o.children ?? []) compter(c); };
+  for (const t of canvas?.tokens?.placeables ?? []) {
+    if (t._teAura) m.auras++;
+    for (const o of [t._teAura, t._teOmbre, t._teSurvol, t._teAiles]) compter(o);
+  }
+  try { m.traces = canvas?.scene?.tiles?.filter(t => t.getFlag(MOD, "trace")).length ?? 0; } catch (e) {}
+  try { m.seq = globalThis.Sequencer?.EffectManager?.getEffects?.()?.length ?? 0; } catch (e) {}
+  try { if (performance.memory) m.memoire = Math.round(performance.memory.usedJSHeapSize / 1048576); } catch (e) {}
+  return m;
+}
+const echapperPerf = (t) => String(t ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+class FenetrePerf extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-perf", window: { title: "Qualité graphique de mon ordinateur", icon: "fa-solid fa-gauge-simple" },
+    position: { width: 620, height: "auto" }
+  };
+  async _renderHTML() {
+    let choisi = ""; try { choisi = game.settings.get(MOD, "perfProfil"); } catch (e) {}
+    const inf = infosPoste();
+    const premiere = this.options.premiere ? `<p class="te-perf-intro"><b>Première connexion :</b> choisis selon ton ordinateur. Tu pourras changer quand tu veux (bouton <i class="fa-solid fa-gauge-simple"></i> en bas à gauche, 🆘 → « Mon ordinateur rame », ou <b>/pc</b> dans le chat).</p>` : "";
+    const cartes = Object.entries(PERF_TEXTES).map(([k, t]) => `
+      <button type="button" class="te-perf-carte ${choisi === k ? "choisi" : ""}" data-profil="${k}">
+        <span class="te-perf-titre"><i class="fa-solid ${t.icone}"></i> ${t.titre}
+          ${choisi === k ? '<span class="te-perf-badge">✔ ton choix</span>' : ""}${inf.conseil === k ? '<span class="te-perf-badge conseil">conseillé</span>' : ""}</span>
+        <span class="te-perf-resume">${t.resume}</span>
+        <ul>${t.coupe.map(c => `<li>${c}</li>`).join("")}</ul>
+      </button>`).join("");
+    const poste = [inf.memoire ? `${inf.memoire} Go de mémoire${inf.memoire >= 8 ? " ou plus" : ""}` : null, inf.coeurs ? `${inf.coeurs} cœurs` : null,
+      inf.gpu ? `graphisme : ${echapperPerf(inf.gpu)}${inf.logiciel ? " (sans carte graphique)" : ""}` : null].filter(Boolean).join(" · ");
+    return `<div class="te-perf">
+      ${premiere}
+      <p class="te-note">Ça ne change <b>que sur cet ordinateur</b> : les autres joueurs et le MJ gardent tout. ${choisi ? "" : "Pas encore choisi : tout est affiché."}</p>
+      <div class="te-perf-cartes">${cartes}</div>
+      <fieldset class="te-perf-mesure"><legend>Mesurer</legend>
+        <p class="te-note">${poste || "Le navigateur ne dit rien de l'ordinateur."}</p>
+        <button type="button" data-mesurer><i class="fa-solid fa-stopwatch"></i> Mesurer maintenant (2 secondes)</button>
+        <div class="te-perf-resultat"></div>
+      </fieldset></div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelectorAll("[data-profil]").forEach(b => b.addEventListener("click", async () => {
+      await this.close();
+      try { await choisirProfil(b.dataset.profil); } catch (e) { console.warn("Torg-MJ | qualité graphique", e); ui.notifications.warn("Le choix n'a pas pu être enregistré."); }
+    }));
+    content.querySelector("[data-mesurer]")?.addEventListener("click", async (ev) => {
+      const out = content.querySelector(".te-perf-resultat"), btn = ev.currentTarget;
+      btn.disabled = true; out.textContent = "Mesure en cours… ne touche à rien.";
+      try {
+        const m = await mesurerPoste();
+        const avis = m.images == null ? "Pas de carte affichée : ouvre une scène pour mesurer."
+          : m.images < 20 ? "Ça rame : prends le profil du dessous." : m.images < 40 ? "Un peu juste : le profil « moyen » ou « faible » aidera." : "Ça tourne bien.";
+        out.innerHTML = `<b>${m.images ?? "?"} images/s</b> — ${avis}<br>
+          Effets maison dessinés : ${m.objets} objet(s) dont ${m.flous} flou(s), ${m.auras} aura(s) ; ${m.traces} trace(s) ; ${m.seq} animation(s) Sequencer en cours${m.memoire ? ` ; mémoire utilisée : ${m.memoire} Mo` : ""}.`;
+        console.log("Torg-MJ | qualité graphique : mesure", { profil: perfProfil(), ...m, ...infosPoste() });
+      } catch (e) { out.textContent = "La mesure a échoué."; console.warn("Torg-MJ | mesure", e); }
+      btn.disabled = false;
+    });
+  }
+}
+function ouvrirPerf(opts = {}) {
+  try { foundry.applications.instances?.get("te-perf")?.close(); } catch (e) {}
+  new FenetrePerf(opts).render({ force: true });
+}
+globalThis.TorgPerf = { ouvrir: ouvrirPerf, choisir: choisirProfil, profil: perfProfil, niveau: perfNiv, permet: perf, mesurer: mesurerPoste, infos: infosPoste };
+Hooks.once("init", () => {
+  game.settings.register(MOD, "perfProfil", { scope: "client", config: false, type: String, default: "", onChange: () => { _tePerfCache = null; rafraichirEffetsPoste(); } });
+  game.settings.register(MOD, "perfAvant", { scope: "client", config: false, type: Object, default: {} });
+  game.settings.register(MOD, "perfDemande", { scope: "client", config: false, type: Boolean, default: false });
+  game.settings.registerMenu(MOD, "menuPerf", {
+    name: "Qualité graphique de mon ordinateur", label: "Ordinateur faible / moyen / bon", icon: "fa-solid fa-gauge-simple",
+    hint: "Pour cet ordinateur seulement : allège les animations, auras, traces et sons si l'ordinateur rame. Ne change rien chez les autres.",
+    type: FenetrePerf, restricted: false
+  });
+});
+Hooks.once("ready", () => {
+  // le profil de ce poste, recopié sur l'utilisateur : celui qui lance une rafale sait qui veut les détails d'animation
+  try { const p = game.settings.get(MOD, "perfProfil") || "bon"; if (game.user.getFlag(MOD, "perfNiveau") !== p) game.user.setFlag(MOD, "perfNiveau", p); } catch (e) {}
+  // première connexion d'un joueur sur cet ordinateur : on propose le choix une fois (avant le tuto)
+  if (game.user.isGM) return;
+  let deja = true; try { deja = game.settings.get(MOD, "perfDemande") || !!game.settings.get(MOD, "perfProfil"); } catch (e) {}
+  if (deja) return;
+  setTimeout(() => {
+    try { ouvrirPerf({ premiere: true }); game.settings.set(MOD, "perfDemande", true); } catch (e) { console.warn("Torg-MJ | qualité graphique", e); }
+  }, 2500);
+});
+Hooks.on("chatMessage", (_log, message) => {
+  const m = String(message ?? "").replace(/<[^>]*>/g, "").replace(/&nbsp;/g, " ").trim().toLowerCase();
+  if (m === "/pc" || m === "/perf" || m === "/ordi") { ouvrirPerf(); return false; }
+});
