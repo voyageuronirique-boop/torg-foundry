@@ -5,7 +5,8 @@ import { ouvrirExtrait } from "./lecteur.js";
 const MODE = "torg-scenarios";
 // Épingles colorées façon Fantasy Grounds (24/12, demande de Jérémy) : une même épingle, teintée selon son type.
 // Couleurs réglables dans Paramètres → Torg – Scénarios (« Couleur des épingles : … »).
-export const ICONE_EPINGLE = `modules/${MODE}/icones/epingle.svg`;
+// 1.35.0 : vraie punaise (icones/punaise.svg, fond transparent) ; l'ancienne goutte (epingle.svg) reste dans le module.
+export const ICONE_EPINGLE = `modules/${MODE}/icones/punaise.svg`;
 export const TYPES_EPINGLE = {
   narration: { label: "Narration", icon: ICONE_EPINGLE, tint: "#2f6fd6" },
   menace:    { label: "Menace", icon: ICONE_EPINGLE, tint: "#d62f2f" },
@@ -19,6 +20,7 @@ const couleur = (type) => { let c = null; try { c = game.settings.get(MODE, `cou
 // Type d'une note posée par le module (ancienne ou nouvelle) ; null = note de Jérémy sans type : jamais touchée
 export function typeDeNote(n) {
   const f = n?.flags?.[MODE] ?? {};
+  if (f.son) return "musique";   // une épingle qui porte un son est toujours une épingle Musique (verte)
   if (f.type && TYPES_EPINGLE[f.type]) return f.type;
   if (f.type && ALIAS_TYPES[f.type]) return ALIAS_TYPES[f.type];
   if (f.auto) return "narration";
@@ -27,7 +29,8 @@ export function typeDeNote(n) {
 }
 export function styleEpingle(type, scene) {
   const g = scene?.grid?.size || 100;
-  return { texture: { src: ICONE_EPINGLE, tint: couleur(type) }, iconSize: Math.max(32, Math.min(56, Math.round(g * 0.6))), fontSize: 20 };
+  // Petite punaise (28 à 40 px selon la grille) : sans le carré noir de Foundry (voir plus bas), elle reste très lisible.
+  return { texture: { src: ICONE_EPINGLE, tint: couleur(type) }, iconSize: Math.max(28, Math.min(40, Math.round(g * 0.4))), fontSize: 18 };
 }
 // Restyle (et répare le lien) de toutes les notes du module, sur toutes les scènes
 export async function rafraichirEpingles() {
@@ -150,7 +153,7 @@ async function creerEpingle({ entry, page, texte, html }) {
   const t = TYPES_EPINGLE[res.type];
   const [note] = await canvas.scene.createEmbeddedDocuments("Note", [{
     entryId: entry.id, pageId: page?.id ?? null, x: Math.round(pos.x), y: Math.round(pos.y),
-    text: res.texte, texture: { src: t.icon, tint: t.tint }, iconSize: 40, fontSize: 24,
+    text: res.texte, ...styleEpingle(res.type, canvas.scene),
     global: false, flags: { [MODE]: { type: res.type, extrait: html } }
   }]);
   try { canvas.notes?.activate(); } catch (e) {}
@@ -167,26 +170,78 @@ function attendreClicCarte() {
   });
 }
 
-// Les épingles du module sont pour le MJ seul : un joueur ne les voit jamais (comme avant)
+// Les épingles du module sont pour le MJ seul : un joueur ne les voit jamais (comme avant).
+// Le « gros carré » : Foundry dessine chaque note avec une icône de contrôle (ControlIcon) qui a un fond noir
+// semi-transparent carré (controlIcon.bg) et, au survol, un cadre carré orange (controlIcon.border).
+// Pour nos épingles, on cache les deux : il ne reste que la punaise. Le nom s'affiche toujours au survol.
+function sansCarre(note) {
+  const ci = note.controlIcon; if (!ci) return;
+  for (const g of [ci.bg, ci.border]) { if (!g) continue; g.visible = false; g.alpha = 0; }
+}
 Hooks.on("refreshNote", (note) => {
-  if (game.user.isGM || !typeDeNote(note.document)) return;
-  note.renderable = false; note.visible = false;
+  const type = typeDeNote(note.document); if (!type) return;
+  if (!game.user.isGM) { note.renderable = false; note.visible = false; return; }
+  try {
+    sansCarre(note);
+    const son = note.document.flags?.[MODE]?.son;
+    if (son && note.tooltip) {
+      const etat = etatSon(son), base = note.document.text ?? "";
+      note.tooltip.text = etat === "lecture" ? `▶ ${base}` : etat === "pause" ? `⏸ ${base}` : base;
+    }
+  } catch (e) { console.warn(`${MODE} | épingle ${note.document?.id}`, e); }
 });
 
-// Double-clic façon Fantasy Grounds : une épingle Menace ouvre la fiche, une épingle Musique lance (ou coupe) le son ;
-// les autres ouvrent leur page du journal (comportement normal de Foundry).
-async function jouerSon(nom) {
+// Double-clic façon Fantasy Grounds : une épingle Menace ouvre la fiche ; une épingle Musique fait
+// lecture → pause → reprise (là où on s'était arrêté) ; Maj + double-clic arrête le son (retour au début).
+// Les autres ouvrent leur page du journal (comportement normal de Foundry).
+function trouverSon(nom) {
   const cle = String(nom).toLowerCase();
   for (const pl of game.playlists) for (const so of pl.sounds) {
     let chemin = String(so.path ?? ""); try { chemin = decodeURIComponent(chemin); } catch { /* nom avec % */ }
     const f = chemin.split("/").pop().replace(/\.[a-z0-9]+$/i, "").toLowerCase();
-    if (f !== cle && so.name?.toLowerCase() !== cle) continue;
-    if (so.playing) { await pl.stopSound(so); ui.notifications.info(`🔇 ${so.name} arrêté.`); return; }
-    if (/ambiance/i.test(pl.name)) for (const autre of pl.sounds) if (autre.playing) await pl.stopSound(autre);   // une ambiance à la fois
-    await pl.playSound(so); ui.notifications.info(`🎵 ${so.name}`); return;
+    if (f === cle || so.name?.toLowerCase() === cle) return { pl, so };
   }
-  ui.notifications.warn(`Son « ${nom} » introuvable dans les playlists (dossier torg-donnees/sons).`);
+  return null;
 }
+// "lecture", "pause" ou "arret"
+export function etatSon(nom) {
+  const t = trouverSon(nom); if (!t) return "arret";
+  if (t.so.playing) return "lecture";
+  return Number(t.so.pausedTime) > 0 ? "pause" : "arret";
+}
+async function jouerSon(nom, { arreter = false } = {}) {
+  const t = trouverSon(nom);
+  if (!t) return ui.notifications.warn(`Son « ${nom} » introuvable dans les playlists (dossier torg-donnees/sons).`);
+  const { pl, so } = t;
+  try {
+    if (arreter) {
+      if (!so.playing && !(Number(so.pausedTime) > 0)) return ui.notifications.info(`🔇 ${so.name} est déjà arrêté.`);
+      await pl.stopSound(so);
+      if (Number(so.pausedTime) > 0) await so.update({ pausedTime: null });   // retour au début
+      return ui.notifications.info(`⏹ ${so.name} arrêté (la prochaine lecture repart du début).`);
+    }
+    if (so.playing) {   // pause : même méthode que le bouton pause des playlists de Foundry
+      const pos = Number(so.sound?.currentTime);
+      await so.update({ playing: false, pausedTime: Number.isFinite(pos) && pos > 0 ? pos : 0.01 });
+      return ui.notifications.info(`⏸ ${so.name} en pause. Double-clic : reprendre · Maj + double-clic : arrêter.`);
+    }
+    const reprise = Number(so.pausedTime) > 0;
+    if (/ambiance/i.test(pl.name)) for (const autre of pl.sounds) if (autre.playing && autre.id !== so.id) await pl.stopSound(autre);   // une ambiance à la fois
+    await pl.playSound(so);
+    ui.notifications.info(`${reprise ? "▶ Reprise" : "🎵"} ${so.name}. Double-clic : pause · Maj + double-clic : arrêter.`);
+  } catch (e) {
+    console.error(`${MODE} | son « ${nom} »`, e);
+    ui.notifications.error(`Impossible de piloter le son « ${so.name} » : voir la console (F12).`);
+  }
+}
+// Le ▶ / ⏸ dans le nom des épingles Musique suit l'état du son (même lancé depuis la playlist)
+function rafraichirEpinglesSon() {
+  if (!game.user?.isGM || !canvas?.ready) return;
+  for (const n of canvas.notes?.placeables ?? []) if (n.document.flags?.[MODE]?.son) n.renderFlags.set({ refreshTooltip: true });
+}
+Hooks.on("updatePlaylistSound", rafraichirEpinglesSon);
+Hooks.on("updatePlaylist", rafraichirEpinglesSon);
+const majEnfoncee = () => { try { return game.keyboard.isModifierActive(foundry.helpers?.interaction?.KeyboardManager?.MODIFIER_KEYS?.SHIFT ?? "Shift"); } catch { return false; } };
 Hooks.on("activateNote", (note, options) => {
   const f = note.document?.flags?.[MODE] ?? {};
   if (f.acteur) {
@@ -194,5 +249,5 @@ Hooks.on("activateNote", (note, options) => {
     if (a) { a.sheet.render(true); return false; }
     ui.notifications.warn(`Fiche introuvable pour « ${note.document.text} » : ouverture de la page à la place.`);
   }
-  if (f.son) { jouerSon(f.son); return false; }
+  if (f.son) { jouerSon(f.son, { arreter: majEnfoncee() }); return false; }
 });

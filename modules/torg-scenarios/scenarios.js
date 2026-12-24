@@ -473,7 +473,7 @@ async function poserEpingles(s, liste) {
       if (vieilles.length) await sc.deleteEmbeddedDocuments("Note", vieilles);
     } catch (e) { console.warn(`${MOD} | épingles de ${sc.name}`, e); }
   }
-  if (n) ui.notifications.info(`${s.nom} : ${n} épingle(s) posée(s) sur les scènes (MJ seul). Double-clic : page, fiche ou son.`);
+  if (n) ui.notifications.info(`${s.nom} : ${n} épingle(s) posée(s) sur les scènes (MJ seul). Double-clic : page, fiche ou son (2e double-clic : pause, Maj + double-clic : arrêt).`);
 }
 
 // Liens scène → journal ({ liensScenes: [{ scene, pages: [noms] }] }) : sur chaque scène créée par le module,
