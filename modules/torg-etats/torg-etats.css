@@ -576,3 +576,9 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 .te-ou-est button, .te-menu-tuto button { text-align: left; justify-content: flex-start; gap: 8px; }
 .te-menu-tuto .te-tuto-principal { font-weight: bold; border: 2px solid #d4a937; }
 @media (prefers-reduced-motion: reduce) { .te-sos-halo { animation: none; } }
+/* Fenêtre « Ta fenêtre est trop petite » */
+.te-ecran { padding: 4px; }
+.te-ecran .te-ecran-ko { color: #b3261e; }
+.te-ecran .te-ecran-ok { color: #2e7d32; }
+.te-ecran ol { margin: 4px 0 8px 18px; }
+.te-ecran li { margin-bottom: 4px; }

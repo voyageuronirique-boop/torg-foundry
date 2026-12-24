@@ -1359,7 +1359,7 @@ function classeTuto() {
       if (this.currentStep) { if (sel) this.currentStep.selector = sel; else delete this.currentStep.selector; }
       try {
         const rep = e?.id?.startsWith("choix-") ? "ma-fiche" : e?.id;   // sans personnage : on reprendra à la fiche
-        if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, rep);
+        if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, JSON.stringify({ id: rep, essentiel: !!this._teEssentiel }));
       } catch (er) {}
       return super._preStep();
     }
@@ -1392,6 +1392,7 @@ async function lancerTuto({ chapitre = null, depuis = null, auto = false, essent
     const t = new Cls({ namespace: MOD, id: "premiere-heure", title: "Tuto de la première heure", steps, canBeResumed: false, display: true },
       { id: "premiere-heure", namespace: MOD });
     t._teParId = Object.fromEntries(etapes.map(e => [e.id, e]));
+    t._teEssentiel = !!essentiel && !chapitre;
     TUTO_EN_COURS = t;
     t._teFini = true;                       // une remise à zéro n'est pas une fermeture par le joueur
     try { await t.reset(); } catch (e) {}
@@ -1469,6 +1470,7 @@ async function montrerOuEst(id) {
       return surligner(resoudreCible([(c) => c.fiche && `${c.fiche} [data-action="openHand"]`], ctxTuto(), aLEcran), "Clique ici : ta main");
     case "chat": await ouvrirOnglet("chat"); break;
     case "combat": await ouvrirOnglet("combat"); break;
+    case "ecran": return verifierEcran({ toujours: true });
     case "mj": return parlerAuMJ();
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
@@ -1502,14 +1504,21 @@ function ouvrirOuEst() {
 }
 
 /* --- Fenêtre « 🎓 Tuto » : tout, reprendre, ou un chapitre --- */
+// « Reprendre » : l'étape et le parcours (l'essentiel ou tout). Ancien format : l'identifiant seul.
+function lireReprise() {
+  let v = null; try { v = localStorage.getItem(CLE_REPRISE); } catch (e) {}
+  if (!v) return null;
+  try { const o = JSON.parse(v); if (o?.id) return { id: String(o.id), essentiel: !!o.essentiel }; } catch (e) {}
+  return { id: v, essentiel: false };
+}
 class MenuTuto extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: "te-menu-tuto", window: { title: "🎓 Tuto de la première heure", icon: "fa-solid fa-graduation-cap" },
     position: { width: 340, height: "auto" }
   };
   async _renderHTML() {
-    let reprise = null; try { reprise = localStorage.getItem(CLE_REPRISE); } catch (e) {}
-    const etRep = reprise && ETAPES_TUTO.concat(ETAPES_CHOIX_PERSO).find(e => e.id === reprise);
+    const reprise = lireReprise();
+    const etRep = reprise && ETAPES_TUTO.concat(ETAPES_CHOIX_PERSO).find(e => e.id === reprise.id);
     const mj = game.user.isGM ? `<hr><p class="te-note">MJ : le tuto se lance seul à la 1re connexion de chaque joueur.</p>
       <button type="button" data-mj="reproposer"><i class="fa-solid fa-rotate"></i> Le reproposer à tous les joueurs</button>` : "";
     return `<div class="te-menu-tuto">
@@ -1524,11 +1533,11 @@ class MenuTuto extends foundry.applications.api.ApplicationV2 {
   }
   _replaceHTML(result, content) {
     content.innerHTML = result;
-    let reprise = null; try { reprise = localStorage.getItem(CLE_REPRISE); } catch (e) {}
+    const reprise = lireReprise();
     const go = async (opts) => { await this.close(); lancerTuto(opts); };
     content.querySelector('[data-tuto="essentiel"]')?.addEventListener("click", () => go({ essentiel: true }));
     content.querySelector('[data-tuto="tout"]')?.addEventListener("click", () => go({}));
-    content.querySelector('[data-tuto="reprendre"]')?.addEventListener("click", () => go({ depuis: reprise }));
+    content.querySelector('[data-tuto="reprendre"]')?.addEventListener("click", () => go({ depuis: reprise?.id, essentiel: !!reprise?.essentiel }));
     content.querySelectorAll("[data-chap]").forEach(b => b.addEventListener("click", () => go({ chapitre: b.dataset.chap })));
     content.querySelector("[data-perso]")?.addEventListener("change", async (ev) => {
       await game.settings.set(MOD, "tutoPerso", !!ev.target.checked);
@@ -1664,6 +1673,137 @@ function essayerTutoAuto() {
 }
 Hooks.on("deleteCombat", () => setTimeout(essayerTutoAuto, 1500));
 Hooks.on("updateCombat", (c, chg) => { if ("started" in chg || "round" in chg) setTimeout(essayerTutoAuto, 1500); });
+
+/* ===== 21 bis. Les messages d'erreur des joueurs remontent au MJ, et la taille de la fenêtre est vérifiée =====
+   Un joueur voit un message rouge (erreur) ou orange (avertissement) : le MJ en reçoit une copie en chuchotement
+   « ⚠ joueur : message », une seule fois par message et par session, 6 au plus par minute. L'affichage chez le joueur
+   ne change pas. Les messages déjà à l'écran au chargement (ex. « fenêtre trop petite ») sont lus aussi.
+   À la connexion, si la fenêtre fait moins de 1024 × 768, une petite fenêtre donne les réglages, et le MJ est prévenu une fois. */
+const REMONTES = new Set();
+let _teRemonteeEnvoi = false, _teRemonteesMinute = [];
+function remonterAuMJ(texte, { type = "warning", forcer = false } = {}) {
+  try {
+    if (game.user.isGM || _teRemonteeEnvoi) return;
+    if (!forcer && !actif("remonteeErreurs")) return;
+    const brut = String(texte ?? "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!brut || REMONTES.has(brut)) return;
+    const mjs = game.users.filter(u => u.isGM).map(u => u.id);
+    if (!mjs.length) return;
+    const t = Date.now(); _teRemonteesMinute = _teRemonteesMinute.filter(x => t - x < 60000);
+    if (_teRemonteesMinute.length >= 6) return;
+    REMONTES.add(brut); _teRemonteesMinute.push(t);
+    const icone = type === "error" ? "⛔" : type === "ecran" ? "🖥️" : "⚠";
+    _teRemonteeEnvoi = true;
+    Promise.resolve(ChatMessage.create({
+      content: `<p>${icone} <b>${echapper(game.user.name)}</b> : ${echapper(brut)}</p>`,
+      whisper: mjs, speaker: ChatMessage.getSpeaker({ user: game.user }), flags: { [MOD]: { remontee: true } }
+    })).catch(e => console.warn("Torg-MJ | remontée au MJ", e)).finally(() => { _teRemonteeEnvoi = false; });
+  } catch (e) { _teRemonteeEnvoi = false; console.warn("Torg-MJ | remontée au MJ", e); }
+}
+function texteNotification(message, options) {
+  let m = message;
+  try { if (options?.localize && typeof m === "string") m = game.i18n.format(m, options?.format ?? {}); } catch (e) {}
+  return typeof m === "string" ? m : (m?.message ?? String(m ?? ""));
+}
+// On enveloppe les méthodes de l'objet ui.notifications (API publique : notify, warn, error), sans rien changer à leur effet
+function brancherNotifications() {
+  const N = ui.notifications;
+  if (!N || N._teBranche) return;
+  N._teBranche = true;
+  for (const [nom, type] of [["warn", "warning"], ["error", "error"]]) {
+    const orig = N[nom];
+    if (typeof orig !== "function") continue;
+    N[nom] = function (message, options = {}) {
+      const r = orig.call(this, message, options);
+      try { remonterAuMJ(texteNotification(message, options), { type }); } catch (e) {}
+      return r;
+    };
+  }
+  const notify = N.notify;
+  if (typeof notify === "function") {
+    N.notify = function (message, type = "info", options = {}) {
+      const r = notify.call(this, message, type, options);
+      try { if (type === "error" || type === "warning") remonterAuMJ(texteNotification(message, options), { type }); } catch (e) {}
+      return r;
+    };
+  }
+}
+// Messages déjà affichés avant le branchement (ex. l'avertissement de Foundry sur la taille de la fenêtre)
+function lireMessagesAffiches() {
+  document.querySelectorAll("#notifications .notification.error, #notifications .notification.warning").forEach(el => {
+    remonterAuMJ(el.textContent, { type: el.classList.contains("error") ? "error" : "warning" });
+  });
+}
+Hooks.once("setup", () => { try { if (!game.user.isGM) brancherNotifications(); } catch (e) {} });
+Hooks.once("ready", () => {
+  if (game.user.isGM) return;
+  try { brancherNotifications(); } catch (e) {}
+  setTimeout(lireMessagesAffiches, 1500);
+});
+
+/* --- Taille de la fenêtre --- */
+const ECRAN_MIN = { l: 1024, h: 768, fiche: 650 };
+function etatEcran() {
+  const l = window.innerWidth, h = window.innerHeight;
+  return { l, h, zoom: Math.round((window.devicePixelRatio || 1) * 100), ok: l >= ECRAN_MIN.l && h >= ECRAN_MIN.h, ficheOk: h >= ECRAN_MIN.fiche };
+}
+class FenetreEcran extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-ecran", window: { title: "🖥️ Ta fenêtre est trop petite", icon: "fa-solid fa-display" },
+    position: { width: 420, height: "auto" }
+  };
+  async _renderHTML() {
+    const e = etatEcran();
+    const verdict = e.ok
+      ? `<p class="te-ecran-ok">✅ <b>${e.l} × ${e.h}</b> : c'est bon !</p>`
+      : `<p class="te-ecran-ko">Ta fenêtre fait <b>${e.l} × ${e.h}</b> pixels. Foundry demande au moins <b>${ECRAN_MIN.l} × ${ECRAN_MIN.h}</b>${e.ficheOk ? "" : `, et sous ${ECRAN_MIN.fiche} de haut la fiche se tasse`}.</p>`;
+    return `<div class="te-ecran">${verdict}
+      <p>Essaie, dans l'ordre (puis <b>Revérifier</b>) :</p>
+      <ol>
+        <li><kbd>Ctrl</kbd>+<kbd>0</kbd> : remet le zoom du navigateur à 100 % (zoom actuel ≈ ${e.zoom} %, échelle de Windows comprise).</li>
+        <li><kbd>F11</kbd> : plein écran (F11 à nouveau pour en sortir).</li>
+        <li><kbd>Ctrl</kbd>+<kbd>−</kbd> : dézoomer (90 %, 80 %…) si c'est encore trop juste.</li>
+        <li>Windows : <b>clic droit sur le bureau → Paramètres d'affichage → Échelle</b> : 100 % ou 125 %.</li>
+      </ol>
+      <div class="te-fct-boutons">
+        <button type="button" data-ecran="reverifier"><i class="fa-solid fa-rotate"></i> Revérifier</button>
+        <button type="button" data-ecran="taire"><i class="fa-solid fa-bell-slash"></i> Ne plus me prévenir</button>
+        <button type="button" data-ecran="fermer"><i class="fa-solid fa-xmark"></i> Fermer</button>
+      </div></div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelector('[data-ecran="reverifier"]')?.addEventListener("click", () => {
+      if (etatEcran().ok) { ui.notifications.info("La fenêtre a la bonne taille, c'est réglé !"); return this.close(); }
+      this.render();
+    });
+    content.querySelector('[data-ecran="taire"]')?.addEventListener("click", () => {
+      try { localStorage.setItem(`${MOD}.ecranTaire`, "1"); } catch (e) {}
+      this.close();
+    });
+    content.querySelector('[data-ecran="fermer"]')?.addEventListener("click", () => this.close());
+  }
+}
+function verifierEcran({ toujours = false } = {}) {
+  try {
+    const e = etatEcran();
+    if (!toujours) {
+      if (game.user.isGM || !actif("verifEcran") || e.ok) return;
+      let tais = false; try { tais = localStorage.getItem(`${MOD}.ecranTaire`) === "1"; } catch (er) {}
+      // le MJ est prévenu une fois par session, même si le joueur a demandé le silence
+      let deja = false; try { deja = sessionStorage.getItem(`${MOD}.ecranSignale`) === "1"; } catch (er) {}
+      if (!deja) {
+        try { sessionStorage.setItem(`${MOD}.ecranSignale`, "1"); } catch (er) {}
+        remonterAuMJ(`fenêtre ${e.l} × ${e.h} (zoom ≈ ${e.zoom} %), il faut au moins ${ECRAN_MIN.l} × ${ECRAN_MIN.h}`, { type: "ecran", forcer: true });
+      }
+      if (tais) return;
+    }
+    try { foundry.applications.instances?.get("te-ecran")?.close(); } catch (er) {}
+    new FenetreEcran().render({ force: true });
+  } catch (e) { console.warn("Torg-MJ | vérification de l'écran", e); }
+}
+globalThis.TorgEcran = { verifier: () => verifierEcran({ toujours: true }), etat: etatEcran };
+Hooks.once("ready", () => setTimeout(() => verifierEcran(), 2500));
 
 /* ===== 17 bis. Aide de jeu toujours accessible : bouton « ? » dans la barre de titre de la fiche =====
    Si l'onglet n'apparaît pas (la fiche du système dessine ses onglets elle-même), ce bouton ouvre la même aide
@@ -4218,6 +4358,8 @@ const FONCTIONS_TORG = [
     ["annuler", "Bouton « Annuler » du MJ (jusqu'à 3 actions)"],
     ["configScene", "Bouton ⚙ « Régler la scène » dans les outils Jetons + raccourci Maj+C"],
     ["grilleAuto", "Nouvelle scène : grille carrée en mètres réglée d'office"],
+    ["remonteeErreurs", "Messages d'erreur des joueurs copiés au MJ (chuchotement, une fois par message)"],
+    ["verifEcran", "Vérifier la taille de la fenêtre des joueurs à la connexion (conseils + MJ prévenu)"],
     ["tuto", "Tuto de la première heure des joueurs (🎓 Tuto) et bouton « 🆘 Où est… ? »"],
     ["pleinEcran", "Bouton « Plein écran » dans l'en-tête des fenêtres (MJ) : toute la fenêtre du navigateur, par-dessus la barre de macros"]]]
 ];

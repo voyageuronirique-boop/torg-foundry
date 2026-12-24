@@ -72,7 +72,7 @@ export const ETAPES_TUTO = [
     texte: "Tu en as <b>3</b> au début de chaque Acte. Jet raté ? Dans le chat, sous ton résultat, clique <b>Possibility</b> : un second dé s'ajoute (moins de 10 compte pour 10). Une seule par jet. Elles annulent aussi des dommages." },
   { id: "choc", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".shockbox"), F('[name="system.shock.value"]')], titre: "Le Choc",
-    texte: "Le Choc, c'est être sonné : quand la case est pleine, tu es <b>KO</b>. Il part tout seul après le combat." },
+    texte: "Le Choc, c'est être sonné : s'il dépasse ton maximum (ton <b>Esprit</b>), tu es <b>KO</b>. Il part tout seul après le combat." },
   { id: "blessures", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".woundsbox"), F('[name="system.wounds.value"]')], titre: "Les Blessures",
     texte: "Les vraies blessures : <b>−1 à tous tes jets par Blessure</b> (−3 au plus). Au-delà de ton maximum, tu es hors de combat. Elles se comptent toutes seules." },
@@ -89,7 +89,7 @@ export const ETAPES_TUTO = [
   /* ---------- Chat, barre et boutons ---------- */
   { id: "chat", chap: "table", prep: "chat", requis: true,
     cibles: ['#sidebar-tabs [data-tab="chat"]', '#sidebar [data-tab="chat"]', '[data-tab="chat"]'], titre: "Le chat et les résultats",
-    texte: "Tous les jets arrivent ici : niveau de succès, dommages, et les boutons <b>Possibilité</b> sous ton résultat." },
+    texte: "Tous les jets arrivent ici : niveau de succès, dommages, et le bouton <b>Possibility</b> sous ton résultat." },
   { id: "barre", chap: "table", requis: true, cibles: ["#hotbar"], titre: "La barre de raccourcis",
     texte: "Tes armes, attaques et compétences favorites, rangées toutes seules. Un clic = le même jet que sur la fiche." },
   { id: "adjust", chap: "table", requis: true, cibles: ["#te-ajust"], titre: "La case Adjust",
@@ -106,6 +106,8 @@ export const ETAPES_TUTO = [
     texte: "Ce bouton (ou <b>F11</b>) : plein écran. Tes fenêtres se rouvrent à la place où tu les as laissées." },
 
   /* ---------- Parler au MJ ---------- */
+  { id: "message-rouge", chap: "mj", titre: "Un message rouge ou orange ?",
+    texte: "Foundry affiche parfois un message en haut de l'écran. <b>Lis-le, et dis-le au MJ</b> (ou 🆘). Le MJ en reçoit une copie, mais dis-lui quand même ce que tu faisais." },
   { id: "parler-mj", chap: "mj", prep: "chat", cibles: ["#chat-message", "#chat-form textarea", ".chat-form textarea", '[data-tab="chat"]'], titre: "Parler au MJ",
     texte: "En privé : <b>🆘 → Parler au MJ</b> ouvre une petite fenêtre, seul le MJ lit. Ou écris <b>/w gm</b> puis ton message, ici. Une question de règle ? Demande, le MJ tranche toujours." },
   { id: "fin", chap: "mj", titre: "C'est parti !",
@@ -143,6 +145,7 @@ export const OU_EST = [
   { id: "adjust", label: "La case Adjust (bonus du MJ)", icone: "fa-plus-minus", cibles: ["#te-ajust"] },
   { id: "livre", label: "Le livre d'aide", icone: "fa-book-open", faire: "livre", cibles: ["#te-boutons-joueur .te-aide-btn"] },
   { id: "mj", label: "Parler au MJ", icone: "fa-hand", faire: "mj", cibles: [] },
+  { id: "ecran", label: "🖥️ Mon écran est trop petit", icone: "fa-display", faire: "ecran", cibles: [] },
   { id: "tuto", label: "Relancer le tuto", icone: "fa-graduation-cap", faire: "tuto", cibles: [] }
 ];
 
