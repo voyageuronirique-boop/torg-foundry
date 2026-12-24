@@ -1745,7 +1745,7 @@ let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
   if (game.combat?.started) return;
-  if (_teLangueEnCours) { setTimeout(essayerTutoAuto, 2500); return; }
+  if (_teLangueEnCours || Date.now() - _teLangueFiniA < 4000) { setTimeout(essayerTutoAuto, 2500); return; }   // laisser passer l'écran juste après la question de langue
   // la « Qualité graphique » n'a pas encore été proposée (elle attend la fenêtre écran) : le tuto attend aussi
   try { if (!game.settings.get(MOD, "perfDemande") && !game.settings.get(MOD, "perfProfil")) { setTimeout(essayerTutoAuto, 2500); return; } } catch (e) {}
   // d'abord régler l'écran et la « Qualité graphique » de la 1re connexion : le tuto attend que ces fenêtres soient fermées
@@ -1898,6 +1898,7 @@ Hooks.once("ready", () => {
    en français (un clic, Foundry se recharge). Réponse « Non » : on ne redemande plus ; le réglage reste dans
    🆘 → « 🇫🇷 Passer en français » et dans l'aide (page « Problème d'affichage »). Déjà en français : aucune question. */
 let _teLangueEnCours = false;
+let _teLangueFiniA = 0;
 let _teLangueFin = () => {};
 const LANGUE_REGLEE = new Promise(r => { _teLangueFin = r; });
 Hooks.once("init", () => {
@@ -1933,7 +1934,7 @@ async function proposerFrancais({ manuel = false } = {}) {
   } catch (e) { console.warn("Torg-MJ | langue", e); }
   try { await game.settings.set(MOD, "langueDemandee", true); } catch (e) {}
   if (oui && await passerEnFrancais()) return;   // rechargement : le drapeau reste levé
-  _teLangueEnCours = false; _teLangueFin();
+  _teLangueEnCours = false; _teLangueFiniA = Date.now(); _teLangueFin();
   if (!oui) ui.notifications.info("D'accord. Pour changer plus tard : bouton 🆘 → « 🇫🇷 Passer en français ».", { permanent: true });
 }
 Hooks.once("ready", () => {
