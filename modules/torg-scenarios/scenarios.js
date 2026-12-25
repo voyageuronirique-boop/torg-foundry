@@ -588,26 +588,39 @@ async function lireDonnee(fichier) {
 // Corrections des fiches de menaces décrites dans le fichier du scénario (« fiches ») : chaque fiche est corrigée une
 // seule fois par version (étiquette sur l'acteur). Un objet trouvé reçoit ses changements ; un objet absent est pris
 // dans un compendium d'objets (« chercher » = nom, expression régulière), sinon créé d'après « creer ».
-async function depuisCompendium(motif, type) {
+async function depuisCompendium(motif, type, nom = null) {
   const re = new RegExp(motif, "i");
   const trouve = await depuisPacksObjets(re, type);
-  return trouve ?? await depuisArchetypes(re, type);
+  return trouve ?? await depuisArchetypes(re, type, nom);
 }
 // Objet pris dans les archétypes des compendiums d'acteurs (le système n'a pas de compendium d'objets : ses miracles,
-// sorts et équipements sont rangés dans les archétypes)
-async function depuisArchetypes(re, type) {
-  for (const pack of game.packs.filter(p => p.documentName === "Actor")) {
-    try {
-      for (const doc of await pack.getDocuments()) {
-        const it = doc.items?.find(i => re.test(i.name) && (!type || i.type === type));
-        if (!it) continue;
-        const o = it.toObject(); delete o._id;
-        foundry.utils.setProperty(o, "_stats.compendiumSource", it.uuid);
-        return o;
-      }
-    } catch (err) { console.warn(`${MOD} | compendium ${pack.collection} illisible`, err); }
+// sorts et équipements sont rangés dans les archétypes). Compendiums français d'abord, nom exact avant le motif ;
+// les archétypes sont chargés une seule fois par passage de corrigerFiches (_archetypesEnMemoire).
+let _archetypesEnMemoire = null;
+async function archetypes() {
+  const packs = game.packs.filter(p => p.documentName === "Actor")
+    .sort((x, y) => Number(/-fr$/i.test(y.metadata?.name ?? "")) - Number(/-fr$/i.test(x.metadata?.name ?? "")));
+  const liste = [];
+  for (const pack of packs) {
+    let docs = _archetypesEnMemoire?.get(pack.collection);
+    if (!docs) {
+      try { docs = await pack.getDocuments(); } catch (err) { console.warn(`${MOD} | compendium ${pack.collection} illisible`, err); docs = []; }
+      _archetypesEnMemoire?.set(pack.collection, docs);
+    }
+    liste.push(...docs);
   }
-  return null;
+  return liste;
+}
+async function depuisArchetypes(re, type, nom) {
+  const docs = await archetypes();
+  const bonType = (i) => !type || i.type === type;
+  let it = null;
+  if (nom) for (const d of docs) { it = d.items?.find(i => i.name === nom && bonType(i)); if (it) break; }
+  if (!it) for (const d of docs) { it = d.items?.find(i => re.test(i.name) && bonType(i)); if (it) break; }
+  if (!it) return null;
+  const o = it.toObject(); delete o._id; delete o.ownership;
+  foundry.utils.setProperty(o, "_stats.compendiumSource", it.uuid);
+  return o;
 }
 async function depuisPacksObjets(re, type) {
   for (const pack of game.packs.filter(p => p.documentName === "Item")) {
@@ -624,6 +637,10 @@ async function depuisPacksObjets(re, type) {
 }
 async function corrigerFiches(s, fiches) {
   if (!game.user.isGM || !fiches?.acteurs) return;
+  _archetypesEnMemoire = new Map();
+  try { await corrigerFichesSuite(s, fiches); } finally { _archetypesEnMemoire = null; }
+}
+async function corrigerFichesSuite(s, fiches) {
   const v = Number(fiches.version) || 1, faites = [];
   for (const f of fiches.acteurs) {
     const actor = game.actors.get(f.id) ?? game.actors.getName(f.nom);
@@ -635,7 +652,7 @@ async function corrigerFiches(s, fiches) {
         const re = o.chercher ? new RegExp(o.chercher, "i") : null;
         const it = actor.items.find(i => i.name === o.nom) ?? (re ? actor.items.find(i => re.test(i.name)) : null);
         if (it) { if (o.maj) await it.update(o.maj); continue; }
-        let data = o.chercher ? await depuisCompendium(o.chercher, o.creer?.type) : null;
+        let data = o.chercher ? await depuisCompendium(o.chercher, o.creer?.type, o.nom) : null;
         if (data) data.name = o.nom; else if (o.creer) data = foundry.utils.deepClone(o.creer);
         if (!data) continue;
         if (o.maj) for (const [k, val] of Object.entries(o.maj)) foundry.utils.setProperty(data, k, val);
