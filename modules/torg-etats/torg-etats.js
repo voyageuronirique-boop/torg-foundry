@@ -1367,6 +1367,7 @@ function ctxTuto() {
   const s = ficheOuverte();
   return {
     aPerso: !!game.user.character, aScene: !!sc, aJeton, modeSimple: modeSimpleActif(),
+    aCible: (game.user.targets?.size ?? 0) > 0, herosDispo: (() => { try { return !!herosAffiches()?.size; } catch (e) { return false; } })(),
     fiche: s ? `#${CSS.escape(s.id)}` : null,
     pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss(), dernierSoak: marquerDernierSoak()
   };
@@ -1559,6 +1560,7 @@ const DECLENCHEURS = {
   jetAttribut: { hooks: { createChatMessage: (m) => messageTest(m, ["attribute"]) } },
   jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) } },
   attaque: { hooks: { createChatMessage: (m) => messageTest(m, ["attack", "power", "interactionAttack"]) } },
+  interaction: { hooks: { createChatMessage: (m) => messageTest(m, ["interactionAttack"]) } },
   cibler: { hooks: { targetToken: (u, t, on) => u?.id === game.user.id && !!on && !t?.document?.isOwner } },
   ongletFiche: { init: () => ({ t: monPerso()?.sheet?.tabGroups?.primary ?? null }), poll: (e) => {
     const s = monPerso()?.sheet; const t = s?.rendered ? s.tabGroups?.primary : null;
@@ -1578,7 +1580,39 @@ const DECLENCHEURS = {
 function ennemiVisible() {
   try { return (canvas?.tokens?.placeables ?? []).some(t => t.visible && !t.document.hidden && !t.document.isOwner); } catch (e) { return false; }
 }
-const ETAPES_ENNEMI = new Set(["cibler", "attaquer"]);
+const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "interaction-cibler", "interaction-faire"]);
+// La scène d'essai du MJ (« Remettre la scène d'essai ») : son nom, ou des copies d'essai posées dessus
+function surSceneEssai() {
+  try { const sc = canvas?.scene; return !!sc && (/essai|d[ée]mo|entra[iî]nement|test/i.test(sc.name ?? "") || sc.tokens.some(t => t.getFlag(MOD, "copieEssai"))); } catch (e) { return false; }
+}
+/* Flèche dorée qui pointe EXACTEMENT sur l'élément à cliquer (pointer-events: none) : placée du côté où il y a de
+   la place (à gauche de la cible de préférence, sinon à droite, au-dessus, en dessous), recalculée en continu. */
+function flecheTuto() {
+  let f = document.getElementById("te-tuto-fleche");
+  if (!f) {
+    f = document.createElement("div"); f.id = "te-tuto-fleche"; f.setAttribute("aria-hidden", "true");
+    f.innerHTML = '<span class="te-fl-rot"><i class="fa-solid fa-arrow-right te-fl-anim"></i></span>';
+    document.body.append(f);
+  }
+  return f;
+}
+function placerFleche(el) {
+  const f = flecheTuto();
+  const r = el?.getClientRects?.().length ? el.getBoundingClientRect() : null;
+  if (!r || (!r.width && !r.height)) { f.classList.remove("visible"); return; }
+  const T = 46, m = 4, W = window.innerWidth, H = window.innerHeight;
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let cote, x, y;
+  if (r.left >= T + m) { cote = "gauche"; x = r.left - T - m; y = cy - T / 2; }
+  else if (W - r.right >= T + m) { cote = "droite"; x = r.right + m; y = cy - T / 2; }
+  else if (r.top >= T + m) { cote = "haut"; x = cx - T / 2; y = r.top - T - m; }
+  else { cote = "bas"; x = cx - T / 2; y = r.bottom + m; }
+  f.dataset.cote = cote;
+  f.style.left = `${Math.round(Math.max(0, Math.min(W - T, x)))}px`;
+  f.style.top = `${Math.round(Math.max(0, Math.min(H - T, y)))}px`;
+  f.classList.add("visible");
+}
+function cacherFleche() { document.getElementById("te-tuto-fleche")?.classList.remove("visible"); }
 const CLASSE_PULSE = "te-tuto-pulse";
 
 class PanneauTuto extends foundry.applications.api.ApplicationV2 {
@@ -1599,8 +1633,14 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const img = captures[e.id] ? `<img class="te-tp-capture" data-agrandir src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="" data-tooltip="Clic : agrandir">` : "";
     const texte = iconesEcran(libelles(e.textePanneau ?? e.texte));
     const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi))}</p>` : "";
-    const sansEnnemi = ETAPES_ENNEMI.has(e.id) && !ennemiVisible()
-      ? `<p class="te-tp-note">Pas d'ennemi visible sur la carte : demande au MJ de poser un mannequin, ou clique <b>Suivant</b>.</p>` : "";
+    const essai = !ETAPES_ENNEMI.has(e.id) ? "" : surSceneEssai()
+      ? `<p class="te-tp-note">🎯 Tu es sur la <b>scène d'essai</b> : les ennemis encaissent beaucoup, vas-y, tape !</p>`
+      : `<p class="te-tp-note">🎯 Sur la scène d'essai du MJ, les ennemis encaissent beaucoup : vas-y, tape !</p>`;
+    const sansEnnemi = (ETAPES_ENNEMI.has(e.id) && !ennemiVisible()
+      ? `<p class="te-tp-note">Pas d'ennemi visible sur la carte : demande au MJ de poser un mannequin, ou clique <b>Suivant</b>.</p>` : "") + essai;
+    const absent = this._absent
+      ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ${iconesEcran(libelles(e.siAbsent ?? (e.prep === "fiche"
+        ? "ouvre ta fiche : bouton <i class='fa-solid fa-id-card'></i>, en bas à gauche (ou <b>Maj+F</b>), onglet <b>⟦stats⟧</b>." : "fais apparaître l'élément dont parle l'étape.")))}</p>` : "";
     const etat = !e.action ? "" : this.fait ? `<p class="te-tp-etat te-ok">✓ Bravo !</p>` : `<p class="te-tp-etat">⏳ En attente de ton action…</p>`;
     const dernier = this.index >= this.etapes.length - 1;
     const principal = e.action
@@ -1608,7 +1648,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       : `<button type="button" data-tp="suivant" class="te-tp-principal"><i class="fa-solid fa-check"></i> ${dernier ? "Terminer" : "J'ai compris"}</button>`;
     return `<div class="te-tp">
       <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.index + 1} / ${this.etapes.length}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
-      ${img}<p class="te-tp-texte">${texte}</p>${aToi}${sansEnnemi}${etat}
+      ${img}<p class="te-tp-texte">${texte}</p>${absent}${aToi}${sansEnnemi}${etat}
       <div class="te-tp-boutons">
         <button type="button" data-tp="precedent" ${this.index === 0 ? "disabled" : ""}><i class="fa-solid fa-backward"></i> Précédent</button>
         ${principal}
@@ -1652,7 +1692,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       }
       if (j >= this.etapes.length) return this.terminer();
       if (j < 0) j = 0;
-      this.index = j; this.fait = false;
+      this.index = j; this.fait = false; this._absent = false;
       try {
         const rep = this.etape?.id?.startsWith("choix-") ? "ma-fiche" : this.etape?.id;
         if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, JSON.stringify({ id: rep, essentiel: this.essentiel }));
@@ -1666,7 +1706,9 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     document.body.classList.toggle("te-tuto-sans-palette", !ETAPES_AVEC_PALETTE.has(e.id));
     this.marquerCible();
     const d = DECLENCHEURS[e.action];
-    if (!d) { this._poll = setInterval(() => this.marquerCible(), 1000); return; }
+    this._recalc = () => { if (this._cible) placerFleche(this._cible); };
+    window.addEventListener("resize", this._recalc); window.addEventListener("scroll", this._recalc, true);
+    if (!d) { this._poll = setInterval(() => this.marquerCible(), 500); return; }
     const etat = (() => { try { return d.init?.() ?? {}; } catch (er) { return {}; } })();
     for (const [nom, test] of Object.entries(d.hooks ?? {})) {
       const id = Hooks.on(nom, (...args) => { let ok = false; try { ok = !!test(...args); } catch (er) {} if (ok) this.reussi(); });
@@ -1678,10 +1720,15 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     }, 500);
   }
   marquerCible() {
-    const sel = resoudreCible(this.etape?.cibles, ctxTuto(), aLEcran);
-    let el = null; try { el = sel ? document.querySelector(sel) : null; } catch (e) {}
+    const e = this.etape;
+    const sel = resoudreCible(e?.cibles, ctxTuto(), aLEcran);
+    let el = null; try { el = sel ? document.querySelector(sel) : null; } catch (er) {}
     if (this._cible && this._cible !== el) this._cible.classList.remove(CLASSE_PULSE);
     this._cible = el; el?.classList.add(CLASSE_PULSE);
+    if (this.fait) cacherFleche(); else placerFleche(el);
+    // élément introuvable alors que l'étape en vise un : le panneau dit d'abord comment le faire apparaître
+    const absent = !el && !this.fait && (e?.cibles?.length ?? 0) > 0;
+    if (absent !== !!this._absent) { this._absent = absent; this.render(); }
   }
   reussi() {
     if (this.fait) return;
@@ -1696,6 +1743,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     this._hooks = [];
     clearInterval(this._poll); this._poll = null;
     clearTimeout(this._suite); this._suite = null;
+    if (this._recalc) { window.removeEventListener("resize", this._recalc); window.removeEventListener("scroll", this._recalc, true); this._recalc = null; }
+    cacherFleche();
     if (!garderCible) { this._cible?.classList.remove(CLASSE_PULSE); this._cible = null; }
   }
   nettoyer() {

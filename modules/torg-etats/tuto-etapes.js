@@ -10,11 +10,13 @@
 //  - action : ce que le joueur fait lui-même, détecté par le panneau du tuto (clé de DECLENCHEURS dans torg-etats.js) ;
 //             sans action : bouton « J'ai compris »
 //  - aToi   : la ligne « 👉 À toi » du panneau ; textePanneau : texte propre au panneau (sinon texte)
+//  - siAbsent : ce qu'il faut faire pour que l'élément visé apparaisse (sinon, étape « fiche » : ouvrir la fiche)
 
 export const CHAPITRES = [
   { id: "reperes", titre: "Les repères", icone: "fa-compass" },
   { id: "fiche", titre: "Ma fiche et mes jets", icone: "fa-id-card" },
   { id: "combat", titre: "Attaquer et mon tour", icone: "fa-khanda" },
+  { id: "interactions", titre: "Interactions (faire peur, feinter…)", icone: "fa-masks-theater" },
   { id: "survie", titre: "Possibilités, Choc, Blessures", icone: "fa-heart-pulse" },
   { id: "cartes", titre: "Mes cartes", icone: "fa-layer-group" },
   { id: "table", titre: "Chat, barre et boutons", icone: "fa-comments" },
@@ -59,11 +61,23 @@ export const ETAPES_TUTO = [
   { id: "cibler", action: "cibler", aToi: "Garde <b>Ctrl</b> enfoncé et clique sur un ennemi : des flèches l'entourent.", chap: "combat", si: (c) => c.aScene, titre: "Cibler un ennemi",
     texte: "Ta fiche cache la carte ? <b>Double-clic sur sa barre de titre</b> pour la réduire (encore un double-clic pour la rouvrir). Avant d'attaquer, choisis ta cible : garde <b>Ctrl</b> enfoncé et clique sur le jeton de l'ennemi ; des <b>petites flèches</b> l'entourent : c'est ta cible. (Ou passe la souris dessus et appuie sur <b>T</b>.) Ctrl + clic à nouveau = l'enlever. La <b>colonne d'icônes à gauche</b> (Déstabilisé, Vulnérable, Au sol…) ne sert <b>pas</b> à cibler ni à attaquer : n'y touche pas." },
   { id: "attaquer", action: "attaque", aToi: "Attaque l'ennemi ciblé : glisse ton arme dessus, ou clique son icône d'attaque, puis <b>⟦roll⟧</b>.", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
-    cibles: [F(".weapons-list.block"), F(".item-attackRoll"), "#hotbar"], titre: "Attaquer",
+    cibles: [F(".weapons-list.block .item-attackRoll"), F(".weapons-list.block .item-powerRoll"), F(".weapons-list.block"), "#hotbar"], titre: "Attaquer",
     texte: "Tes armes sont dans le bloc <b>Attaques</b> de ta fiche (onglet ⟦stats⟧) et dans ta <b>barre de raccourcis</b>, en bas de l'écran. Le plus simple : <b>glisse ton arme sur l'ennemi</b> : il est ciblé et le jet part. Sinon : cible l'ennemi, puis clique l'<b>icône d'attaque</b> au bout de la ligne de l'arme (<i class='fa-solid fa-gun'></i> arme à feu, <i class='fa-solid fa-khanda'></i> mêlée… : détail à l'étape suivante), puis <b>⟦roll⟧</b>. Le chat montre touché ou raté, et les dommages." },
   { id: "icones-attaque", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
     cibles: [F(".weapons-list.block .item-attackRoll"), F(".weapons-list.block .item-powerRoll"), F(".weapons-list.block")], titre: "Les icônes de tes attaques",
-    texte: "Au bout de chaque ligne, <b>une seule icône lance l'attaque</b> (surlignée ici, sur ta première arme) :<br><i class='fa-solid fa-gun'></i> arme à feu ou arme lourde · <i class='fa-solid fa-crosshairs'></i> arme de jet (arc, fronde…) · <i class='fa-solid fa-khanda'></i> arme de mêlée · <i class='fa-solid fa-hand-fist'></i> autre attaque · <i class='fas fa-dice-d20'></i> sort, miracle ou pouvoir psi (un <i class='fas fa-dice-d20'></i> à la place d'une arme, c'est aussi le bouton d'attaque).<br><b>À mains nues</b> : clique le mot <b>⟦unarmed⟧</b>, en haut de la liste des attaques.<br>Les autres icônes <b>ne lancent rien</b> : <i class='fa-solid fa-bolt'></i> test de contradiction (seulement si le MJ le demande) · <i class='fas fa-edit'></i> modifier · <i class='fa-solid fa-rotate-right'></i> recharger · <i class='fas fa-trash'></i> supprimer (n'y touche pas)." },
+    texte: "Au bout de chaque ligne, <b>une seule icône lance l'attaque</b> (surlignée ici, sur ta première arme) :<br><i class='fa-solid fa-gun'></i> arme à feu ou arme lourde · <i class='fa-solid fa-crosshairs'></i> arme de jet (arc, fronde…) · <i class='fa-solid fa-khanda'></i> arme de mêlée · <i class='fa-solid fa-hand-fist'></i> autre attaque · <i class='fas fa-dice-d20'></i> sort, miracle ou pouvoir psi (un <i class='fas fa-dice-d20'></i> à la place d'une arme, c'est aussi le bouton d'attaque).<br><b>À mains nues</b> : le mot <b>⟦unarmed⟧</b>, en haut de la liste des attaques, ou le poing <i class='fa-solid fa-hand-fist'></i> au bout de la ligne « Attaque à mains nues » si ta fiche en a une.<br>Les autres icônes <b>ne lancent rien</b> : <i class='fa-solid fa-bolt'></i> test de contradiction (seulement si le MJ le demande) · <i class='fas fa-edit'></i> modifier · <i class='fa-solid fa-rotate-right'></i> recharger · <i class='fas fa-trash'></i> supprimer (n'y touche pas)." },
+  /* ---------- Interactions ---------- */
+  { id: "interactions", chap: "interactions", si: (c) => c.aPerso, prep: "fiche",
+    cibles: [F(".interaction-attack-list")], titre: "Les interactions : aussi fortes qu'une attaque",
+    aToi: "Repère les quatre mots, en tête du bloc Attaques de ta fiche, puis clique « J'ai compris ».",
+    texte: "En tête du bloc <b>Attaques</b> de ta fiche (onglet ⟦stats⟧), à côté de ⟦unarmed⟧ : <b>Intimidation</b> (faire peur), <b>Manœuvre</b> (feinter), <b>Provocation</b> (énerver), <b>Ruse</b> (tromper). Torg les récompense autant qu'une attaque : réussie, l'ennemi devient <b>Déstabilisé</b> (−2 à toutes ses actions) ou <b>Vulnérable</b> (+2 pour <b>tous</b> ceux qui l'attaquent : toute l'équipe en profite), jusqu'à la fin de son prochain tour ; un Supérieur donne deux effets.<br>Intimidation (Esprit) contre son Intimidation ou Esprit · Manœuvre (Dextérité) contre Manœuvre ou Dextérité · Provocation (Charisme) contre Provocation ou Charisme · Ruse (Raison) contre Ruse ou Raison." },
+  { id: "interaction-cibler", action: "cibler", chap: "interactions", si: (c) => c.aScene && !c.aCible, titre: "Interaction : cibler l'ennemi",
+    aToi: "Garde <b>Ctrl</b> enfoncé et clique sur un ennemi : des flèches l'entourent.",
+    texte: "Une interaction vise un ennemi, comme une attaque : cible-le d'abord." },
+  { id: "interaction-faire", action: "interaction", chap: "interactions", si: (c) => c.aPerso, prep: "fiche",
+    cibles: [F(".interaction-attack[data-name=intimidation]"), F(".interaction-attack")], titre: "Fais une interaction",
+    aToi: "Clique <b>Intimidation</b> (ou une autre des quatre), puis <b>⟦roll⟧</b> en bas de la fenêtre.",
+    texte: "Le mot <b>Intimidation</b>, en tête du bloc Attaques de ta fiche (la flèche le montre). Le chat montre le résultat contre la défense de l'ennemi." },
   { id: "combat", action: "onglet:combat", aToi: "Ouvre l'onglet ⟪ico:#sidebar-tabs [data-tab=combat]|fa-solid fa-swords⟫ <b>Combat</b>, à droite.", dir: "LEFT", chap: "combat", prep: "combat", requis: true,
     cibles: ['#sidebar-tabs [data-tab="combat"]', '#sidebar [data-tab="combat"]', '[data-tab="combat"]'], titre: "Quand est-ce mon tour ?",
     texte: "<b>À droite</b>, l'onglet ⟪ico:#sidebar-tabs [data-tab=combat]|fa-solid fa-swords⟫ <b>Combat</b>. Camp contre camp : tous les héros jouent, puis l'adversaire (la carte de Conflit dit qui commence). Dans ton camp, <b>dans l'ordre que vous voulez</b> : le MJ annonce. Fini ? Clique le <i class='fa-solid fa-check'></i> à côté de ton nom, ici, ou le bouton <i class='fa-solid fa-check'></i> <b>⟦done⟧</b> en bas de l'onglet." },
@@ -125,14 +139,21 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "icones-attaque", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "icones-attaque", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [
-  { id: "choix-acteurs", action: "onglet:actors", aToi: "Ouvre l'onglet ⟪ico:#sidebar-tabs [data-tab=actors]|fa-solid fa-user⟫ <b>Acteurs</b>, à droite.", dir: "LEFT", chap: "reperes", prep: "actors", cibles: ['#sidebar-tabs [data-tab="actors"]', '#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Choisir ton personnage",
-    texte: "Pas encore de personnage : ils sont dans l'onglet ⟪ico:#sidebar-tabs [data-tab=actors]|fa-solid fa-user⟫ <b>Acteurs</b>, <b>à droite de l'écran</b> (il vient de s'ouvrir). S'il y a un bouton <b>Choisir mon héros</b> en haut de cet onglet, c'est le plus simple (ou tape <b>/heros</b> dans le chat)." },
-  { id: "choix-dossier", action: "personnage", aToi: "Choisis ton personnage (bouton <b>Choisir mon héros</b>, ou <b>+</b> au bout de sa ligne).", dir: "LEFT", chap: "reperes", prep: "actors", cibles: [(c) => c.dossierPJ, "#actors .directory-list", "#actors"], titre: "Choisis ton personnage, puis reviens",
-    texte: "Le tuto s'arrête ici. <b>Termine-le</b>, ouvre ce dossier, <b>clic droit</b> sur le personnage choisi → <b>M'attribuer ce personnage</b> (un archétype ? tu reçois ta copie). Le tuto reprendra <b>tout seul</b> à ta fiche." }
+  { id: "choix-heros", dir: "LEFT", action: "personnage", chap: "reperes", si: (c) => c.herosDispo,
+    cibles: [".te-heros-carte:not([disabled])", ".te-heros-bouton"], titre: "Prends ton personnage",
+    siAbsent: "Ouvre l'onglet ⟪ico:#sidebar-tabs [data-tab=actors]|fa-solid fa-user⟫ <b>Acteurs</b>, à droite, ou tape <b>/heros</b> dans le chat.",
+    aToi: "Clique <b>Choisir mon héros</b> (en haut de l'onglet Acteurs, ou <b>/heros</b>), puis le héros que tu veux jouer.",
+    texte: "Pas encore de personnage : choisis un des héros du scénario. Tu reçois ta propre fiche, le MJ est prévenu. Le tuto reprend ensuite tout seul à ta fiche." },
+  { id: "choix-acteurs", dir: "LEFT", action: "onglet:actors", aToi: "Ouvre l'onglet ⟪ico:#sidebar-tabs [data-tab=actors]|fa-solid fa-user⟫ <b>Acteurs</b>, à droite.", chap: "reperes", si: (c) => !c.herosDispo, prep: "actors", cibles: ['#sidebar-tabs [data-tab="actors"]', '#sidebar [data-tab="actors"]', '[data-tab="actors"]'], titre: "Choisir ton personnage",
+    texte: "Pas encore de personnage : ils sont dans l'onglet ⟪ico:#sidebar-tabs [data-tab=actors]|fa-solid fa-user⟫ <b>Acteurs</b>, <b>à droite de l'écran</b>." },
+  { id: "choix-dossier", dir: "LEFT", action: "personnage", aToi: "Clique le <b>+</b> au bout de la ligne du personnage choisi (ou clic droit → <b>M'attribuer ce personnage</b>).", chap: "reperes", si: (c) => !c.herosDispo, prep: "actors",
+    cibles: ["#actors .te-attribuer", (c) => c.dossierPJ, "#actors .directory-list", "#actors"], titre: "Prends ton personnage",
+    siAbsent: "Ouvre l'onglet ⟪ico:#sidebar-tabs [data-tab=actors]|fa-solid fa-user⟫ <b>Acteurs</b>, à droite, puis le dossier des personnages.",
+    texte: "Ouvre le dossier des personnages, puis le <b>+</b> au bout de la ligne de celui que tu veux jouer (un archétype ? tu reçois ta propre copie). Le tuto reprend ensuite tout seul à ta fiche." }
 ];
 
 // Liste « 🆘 Où est… ? » : chaque entrée dit quoi faire (ouvrir, centrer) et quoi surligner
@@ -149,6 +170,8 @@ export const OU_EST = [
     aide: "Glisse ton arme sur l'ennemi. Ou : Ctrl + clic sur l'ennemi, puis l'icône d'attaque au bout de la ligne de ton arme (<i class='fa-solid fa-gun'></i> arme à feu, <i class='fa-solid fa-crosshairs'></i> arme de jet, <i class='fa-solid fa-khanda'></i> mêlée, <i class='fa-solid fa-hand-fist'></i> autre, <i class='fas fa-dice-d20'></i> sort ou pouvoir), puis ⟦roll⟧. À mains nues : le mot ⟦unarmed⟧ en haut des attaques. <i class='fa-solid fa-bolt'></i> <i class='fas fa-edit'></i> <i class='fa-solid fa-rotate-right'></i> <i class='fas fa-trash'></i> ne lancent pas d'attaque." },
   { id: "tour", label: "⏳ C'est à qui de jouer ?", icone: "fa-hourglass-half", faire: "combat", cibles: ['#sidebar-tabs [data-tab="combat"]', '[data-tab="combat"]'],
     aide: "Camp contre camp. Ton camp joue ? Vas-y quand le MJ l'annonce, puis clique le ✔ à côté de ton nom (ou ⟦done⟧)." },
+  { id: "interaction", label: "🎭 Faire une interaction", icone: "fa-masks-theater", faire: "fiche", cibles: [F(".interaction-attack-list"), F(".weapons-list.block")],
+    aide: "Cible l'ennemi (Ctrl + clic), puis dans ta fiche, en tête du bloc Attaques : Intimidation, Manœuvre, Provocation ou Ruse, puis ⟦roll⟧. Réussie : l'ennemi est Déstabilisé (−2) ou Vulnérable (+2 pour toute l'équipe)." },
   { id: "rattraper", label: "🎲 Rattraper un jet raté (Possibilité)", icone: "fa-star", faire: "chat", cibles: [(c) => c.dernierePoss, '#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'],
     aide: "Sous ton résultat dans le chat : bouton ⟦poss⟧. Un second dé s'ajoute (moins de 10 compte pour 10)." },
   { id: "touche", label: "💥 Je suis touché", icone: "fa-burst", faire: "chat", cibles: [(c) => c.dernierSoak, '#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'],
