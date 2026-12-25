@@ -1503,7 +1503,7 @@ function iconesEcran(texte) {
 }
 const ETAPES_AVEC_PALETTE = new Set(["outils", "cibler", "etats"]);   // ailleurs la palette d'états est masquée pendant le tuto
 
-async function lancerTuto({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
+async function lancerVisiteGuidee({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
   try {
     const Cls = classeTuto();
     if (!Cls) return ui.notifications.warn("Tuto indisponible dans cette version de Foundry (visites guidées absentes).");
@@ -1531,6 +1531,221 @@ async function lancerTuto({ chapitre = null, depuis = null, auto = false, essent
     ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en bas à gauche) reste disponible.");
   }
 }
+
+/* ===== Tuto « lis, essaie, ✓ » : panneau flottant non bloquant =====
+   Le joueur lit l'étape, fait l'action lui-même ; le panneau la détecte (hooks lus seulement, chez ce joueur :
+   rien n'est écrit), coche ✓ et passe à la suite après 1,5 s. Étape d'explication : « J'ai compris ».
+   L'élément visé a un contour doré qui pulse, sans couche sombre : on clique dessus normalement.
+   Ancienne visite guidée (bulles) : réglage client « Ancien tuto (bulles) ». */
+const monPerso = () => game.user.character ?? null;
+const auteurDe = (m) => m?.author?.id ?? m?.author ?? m?.user?.id ?? m?.user;
+function messageTest(m, types) {
+  return auteurDe(m) === game.user.id && m?.type === "action" && types.includes(m?.system?.testType);
+}
+const ongletDroite = (tab) => ({ poll: () => ui.sidebar?.tabGroups?.primary === tab && ui.sidebar?.expanded !== false });
+const lireAjust = () => document.querySelector("#te-ajust .te-aj-val")?.textContent?.trim() ?? null;
+const DECLENCHEURS = {
+  sos: { hooks: { renderApplicationV2: (app) => app?.id === "te-ou-est" } },
+  vue: { hooks: { canvasPan: () => true } },
+  selectionJeton: { hooks: { controlToken: (t, on) => !!on && !!t?.document?.isOwner } },
+  bougerJeton: { hooks: {
+    updateToken: (d, chg, o, uid) => uid === game.user.id && !!d?.isOwner && ("x" in (chg ?? {}) || "y" in (chg ?? {})),
+    moveToken: (d, mvt, o, u) => (u?.id ?? u) === game.user.id && !!d?.isOwner } },
+  ouvrirFiche: { hooks: { renderActorSheetV2: (app) => !!monPerso() && app?.document?.id === monPerso().id } },
+  reduireFiche: { init: () => ({ vu: false }), poll: (e) => {
+    const s = monPerso()?.sheet; if (!s?.rendered) return false;
+    if (s.minimized) e.vu = true;
+    return e.vu && !s.minimized; } },
+  jetAttribut: { hooks: { createChatMessage: (m) => messageTest(m, ["attribute"]) } },
+  jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) } },
+  attaque: { hooks: { createChatMessage: (m) => messageTest(m, ["attack", "power", "interactionAttack"]) } },
+  cibler: { hooks: { targetToken: (u, t, on) => u?.id === game.user.id && !!on && !t?.document?.isOwner } },
+  ongletFiche: { init: () => ({ t: monPerso()?.sheet?.tabGroups?.primary ?? null }), poll: (e) => {
+    const s = monPerso()?.sheet; const t = s?.rendered ? s.tabGroups?.primary : null;
+    if (!e.t) { e.t = t; return false; }
+    return !!t && t !== e.t; } },
+  aideFiche: { poll: () => !!document.querySelector(".te-aide-fenetre") },
+  "onglet:combat": ongletDroite("combat"), "onglet:chat": ongletDroite("chat"), "onglet:actors": ongletDroite("actors"),
+  main: { hooks: { renderApplicationV2: (app) => app?.document?.documentName === "Cards" && app.document.type === "hand" && !!app.document.isOwner } },
+  ajust: { init: () => ({ v: lireAjust() }), poll: (e) => lireAjust() !== null && lireAjust() !== e.v },
+  tableBonus: { poll: () => aLEcran("#te-table-bonus") || aLEcran("#te-table-dommages") },
+  journalCombat: { poll: () => { try { return !!JC.estOuvert(); } catch (e) { return false; } } },
+  livre: { hooks: { renderApplicationV2: (app) => !!(app?.document?.getFlag?.(MOD, "aideJoueurs") || app?.document?.parent?.getFlag?.(MOD, "aideJoueurs")) } },
+  chuchoterMJ: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && (m?.whisper ?? []).some(id => game.users.get(id)?.isGM) } },
+  personnage: { hooks: { updateUser: (u, chg) => !!u?.isSelf && !!chg?.character } }
+};
+// Un ennemi (jeton qui n'est pas à moi) est-il visible sur la carte ?
+function ennemiVisible() {
+  try { return (canvas?.tokens?.placeables ?? []).some(t => t.visible && !t.document.hidden && !t.document.isOwner); } catch (e) { return false; }
+}
+const ETAPES_ENNEMI = new Set(["cibler", "attaquer"]);
+const CLASSE_PULSE = "te-tuto-pulse";
+
+class PanneauTuto extends foundry.applications.api.ApplicationV2 {
+  static DEFAULT_OPTIONS = {
+    id: "te-tuto-panneau", classes: ["te-tuto-panneau-fen"],
+    window: { title: "🎓 Tuto : lis, essaie", icon: "fa-solid fa-graduation-cap", minimizable: true },
+    position: { width: 380, height: "auto" }
+  };
+  constructor(options = {}) {
+    super(options);
+    this.etapes = options.etapes ?? []; this.index = 0; this.essentiel = !!options.essentiel;
+    this.fait = false; this._hooks = []; this._poll = null; this._suite = null; this._cible = null; this._prepare = -1;
+  }
+  get etape() { return this.etapes[this.index] ?? null; }
+  async _renderHTML() {
+    const e = this.etape; if (!e) return "<p>Tuto terminé.</p>";
+    const captures = capturesTuto();
+    const img = captures[e.id] ? `<img class="te-tp-capture" data-agrandir src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="" data-tooltip="Clic : agrandir">` : "";
+    const texte = iconesEcran(libelles(e.textePanneau ?? e.texte));
+    const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi))}</p>` : "";
+    const sansEnnemi = ETAPES_ENNEMI.has(e.id) && !ennemiVisible()
+      ? `<p class="te-tp-note">Pas d'ennemi visible sur la carte : demande au MJ de poser un mannequin, ou clique <b>Suivant</b>.</p>` : "";
+    const etat = !e.action ? "" : this.fait ? `<p class="te-tp-etat te-ok">✓ Bravo !</p>` : `<p class="te-tp-etat">⏳ En attente de ton action…</p>`;
+    const dernier = this.index >= this.etapes.length - 1;
+    const principal = e.action
+      ? `<button type="button" data-tp="suivant"><i class="fa-solid fa-forward"></i> ${dernier ? "Terminer" : "Suivant (passer)"}</button>`
+      : `<button type="button" data-tp="suivant" class="te-tp-principal"><i class="fa-solid fa-check"></i> ${dernier ? "Terminer" : "J'ai compris"}</button>`;
+    return `<div class="te-tp">
+      <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.index + 1} / ${this.etapes.length}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
+      ${img}<p class="te-tp-texte">${texte}</p>${aToi}${sansEnnemi}${etat}
+      <div class="te-tp-boutons">
+        <button type="button" data-tp="precedent" ${this.index === 0 ? "disabled" : ""}><i class="fa-solid fa-backward"></i> Précédent</button>
+        ${principal}
+      </div>
+      <div class="te-tp-boutons te-tp-petits">
+        <button type="button" data-tp="chapitre"><i class="fa-solid fa-forward-fast"></i> Passer ce chapitre</button>
+        <button type="button" data-tp="replier"><i class="fa-solid fa-window-minimize"></i> Replier</button>
+        <button type="button" data-tp="fermer"><i class="fa-solid fa-xmark"></i> Fermer</button>
+      </div></div>`;
+  }
+  _replaceHTML(result, content) {
+    content.innerHTML = result;
+    content.querySelectorAll("[data-tp]").forEach(b => b.addEventListener("click", () => {
+      const a = b.dataset.tp;
+      if (a === "suivant") this.aller(this.index + 1);
+      else if (a === "precedent") this.aller(this.index - 1);
+      else if (a === "chapitre") { const c = this.etape?.chap; let j = this.index + 1; while (j < this.etapes.length && this.etapes[j].chap === c && this.etapes[j].id !== "fin") j++; this.aller(j); }
+      else if (a === "replier") this.minimize();
+      else if (a === "fermer") this.exit();
+    }));
+    content.querySelector("[data-agrandir]")?.addEventListener("click", (ev) => {
+      try { const IP = foundry.applications?.apps?.ImagePopout ?? globalThis.ImagePopout; new IP({ src: ev.currentTarget.src, window: { title: this.etape?.titre ?? "Tuto" } }).render({ force: true }); } catch (e) {}
+    });
+  }
+  // Étape suivante disponible (condition « si », cible requise à l'écran), dans le sens où l'on va
+  async aller(i) {
+    if (this._occupe) return; this._occupe = true;
+    try {
+      this.arreterEtape();
+      const dir = i >= this.index ? 1 : -1;
+      let j = i;
+      while (j >= 0 && j < this.etapes.length) {
+        const e = this.etapes[j];
+        let ok = true; try { ok = !e.si || !!e.si(ctxTuto()); } catch (er) { ok = false; }
+        if (ok) {
+          // l'action est d'ouvrir un onglet de droite : on ne l'ouvre pas à la place du joueur
+          if (!String(e.action ?? "").startsWith("onglet:")) { try { await preparerEtape(e); } catch (er) {} }
+          if (etapeDisponible(e, ctxTuto(), aLEcran)) break;
+        }
+        j += dir;
+      }
+      if (j >= this.etapes.length) return this.terminer();
+      if (j < 0) j = 0;
+      this.index = j; this.fait = false;
+      try {
+        const rep = this.etape?.id?.startsWith("choix-") ? "ma-fiche" : this.etape?.id;
+        if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, JSON.stringify({ id: rep, essentiel: this.essentiel }));
+      } catch (er) {}
+      await this.render({ force: true });
+      this.demarrerEtape();
+    } finally { this._occupe = false; }
+  }
+  demarrerEtape() {
+    const e = this.etape; if (!e) return;
+    document.body.classList.toggle("te-tuto-sans-palette", !ETAPES_AVEC_PALETTE.has(e.id));
+    this.marquerCible();
+    const d = DECLENCHEURS[e.action];
+    if (!d) { this._poll = setInterval(() => this.marquerCible(), 1000); return; }
+    const etat = (() => { try { return d.init?.() ?? {}; } catch (er) { return {}; } })();
+    for (const [nom, test] of Object.entries(d.hooks ?? {})) {
+      const id = Hooks.on(nom, (...args) => { let ok = false; try { ok = !!test(...args); } catch (er) {} if (ok) this.reussi(); });
+      this._hooks.push([nom, id]);
+    }
+    this._poll = setInterval(() => {
+      this.marquerCible();
+      if (d.poll) { let ok = false; try { ok = !!d.poll(etat); } catch (er) {} if (ok) this.reussi(); }
+    }, 500);
+  }
+  marquerCible() {
+    const sel = resoudreCible(this.etape?.cibles, ctxTuto(), aLEcran);
+    let el = null; try { el = sel ? document.querySelector(sel) : null; } catch (e) {}
+    if (this._cible && this._cible !== el) this._cible.classList.remove(CLASSE_PULSE);
+    this._cible = el; el?.classList.add(CLASSE_PULSE);
+  }
+  reussi() {
+    if (this.fait) return;
+    this.fait = true;
+    this.arreterEtape({ garderCible: true });
+    this.render();
+    const i = this.index;
+    this._suite = setTimeout(() => { if (this.index === i && this.rendered) this.aller(i + 1); }, 1500);
+  }
+  arreterEtape({ garderCible = false } = {}) {
+    for (const [nom, id] of this._hooks) { try { Hooks.off(nom, id); } catch (e) {} }
+    this._hooks = [];
+    clearInterval(this._poll); this._poll = null;
+    clearTimeout(this._suite); this._suite = null;
+    if (!garderCible) { this._cible?.classList.remove(CLASSE_PULSE); this._cible = null; }
+  }
+  nettoyer() {
+    this.arreterEtape();
+    document.querySelectorAll(`.${CLASSE_PULSE}`).forEach(x => x.classList.remove(CLASSE_PULSE));
+    document.body.classList.remove("te-tuto-sans-palette");
+    if (TUTO_EN_COURS === this) TUTO_EN_COURS = null;
+  }
+  async terminer() {
+    this._fini = true;
+    const choix = String(this.etapes.at(-1)?.id ?? "").startsWith("choix-");   // il reprendra tout seul à la fiche
+    try { if (!choix) localStorage.removeItem(CLE_REPRISE); } catch (e) {}
+    if (!choix) ui.notifications.info("Tuto terminé. 🎓 Tuto (en bas à gauche) le rouvre quand tu veux.");
+    return this.close();
+  }
+  exit() {
+    if (!this._fini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en bas à gauche, ou tape /tuto dans le chat.");
+    this._fini = true;
+    return this.close();
+  }
+  async close(options) { this.nettoyer(); return super.close(options); }
+}
+// Combat qui démarre : le panneau se replie (il reste là, le joueur le rouvre d'un clic)
+Hooks.on("updateCombat", (c, chg) => { if ("started" in (chg ?? {}) && c?.started && TUTO_EN_COURS instanceof PanneauTuto && !TUTO_EN_COURS.minimized) { try { TUTO_EN_COURS.minimize(); } catch (e) {} } });
+
+async function lancerPanneau({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
+  try {
+    try { if (TUTO_EN_COURS) { TUTO_EN_COURS._teFini = true; TUTO_EN_COURS._fini = true; await TUTO_EN_COURS.exit(); } } catch (e) {}
+    const sansPerso = !game.user.isGM && !game.user.character;
+    const etapes = construireParcours({ chapitre, depuis, essentiel, sansPerso });
+    try { if (sansPerso && !chapitre && !depuis) localStorage.setItem(`${MOD}.tutoApresChoix`, "1"); } catch (e) {}
+    // en bas, à droite du centre : ni sur la fiche ni sur la carte au milieu, au-dessus de la barre de raccourcis
+    const largeur = 380;
+    const left = Math.max(10, window.innerWidth - largeur - 330), top = Math.max(10, window.innerHeight - 420);
+    const p = new PanneauTuto({ etapes, essentiel: !!essentiel && !chapitre, position: { width: largeur, left, top } });
+    TUTO_EN_COURS = p;
+    await p.render({ force: true });
+    await p.aller(0);
+    if (auto) { try { await game.user.setFlag(MOD, "tutoPremiereHeure", Date.now()); } catch (e) {} }
+  } catch (e) {
+    console.warn("Torg-MJ | tuto (panneau)", e);
+    ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en bas à gauche) reste disponible.");
+  }
+}
+const ancienTuto = () => { try { return !!game.settings.get(MOD, "ancienTuto"); } catch (e) { return false; } };
+function lancerTuto(opts = {}) { return ancienTuto() ? lancerVisiteGuidee(opts) : lancerPanneau(opts); }
+Hooks.once("init", () => game.settings.register(MOD, "ancienTuto", {
+  name: "Ancien tuto (bulles)", hint: "Coché : l'ancienne visite guidée en bulles, au lieu du panneau « lis, essaie, ✓ ».",
+  scope: "client", config: true, type: Boolean, default: false
+}));
 
 /* --- Surligner un élément quelques secondes (« C'est ici ! ») --- */
 function surligner(sel, texte = "C'est ici !") {
@@ -1801,6 +2016,7 @@ Hooks.on("updateUser", (u, chg) => {
   let attend = false; try { attend = localStorage.getItem(`${MOD}.tutoApresChoix`) === "1"; } catch (e) {}
   if (!attend) return;
   try { localStorage.removeItem(`${MOD}.tutoApresChoix`); } catch (e) {}
+  if (game.combat?.started) return;   // jamais pendant un combat : « Reprendre » dans 🎓 Tuto
   setTimeout(() => lancerTuto({ depuis: "ma-fiche", essentiel: true }), 1500);
 });
 const FENETRES_AVANT_TUTO = ["te-ecran", "te-perf", "te-heros"];

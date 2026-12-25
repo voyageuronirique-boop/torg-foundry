@@ -661,3 +661,22 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 /* Pendant le tuto, la palette d'états ne passe devant aucun bouton surligné (visible seulement aux étapes qui en parlent) */
 body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
 .te-tuto-ico-img { height: 1.3em; vertical-align: middle; }
+
+/* Tuto « lis, essaie, ✓ » : panneau flottant, contour doré qui pulse sur l'élément visé (sans bloquer le clic) */
+.te-tuto-panneau-fen .window-content { padding: 8px 10px; }
+.te-tp { display: flex; flex-direction: column; gap: 6px; font-size: 14px; line-height: 1.35; }
+.te-tp-entete { display: flex; flex-direction: column; gap: 2px; }
+.te-tp-num { font-size: 11px; opacity: .75; }
+.te-tp-titre { font-size: 16px; }
+.te-tp-texte, .te-tp-atoi, .te-tp-note, .te-tp-etat { margin: 0; }
+.te-tp-atoi { padding: 5px 7px; border-left: 3px solid #e8c66a; background: rgba(232, 198, 106, .12); border-radius: 3px; }
+.te-tp-note { font-size: 12px; opacity: .9; }
+.te-tp-etat { font-weight: bold; }
+.te-tp-etat.te-ok { color: #4caf50; }
+.te-tp-capture { display: block; max-width: 100%; max-height: 140px; margin: 0 auto; border: 1px solid #b08a3e; border-radius: 4px; cursor: zoom-in; }
+.te-tp-boutons { display: flex; gap: 6px; }
+.te-tp-boutons button { flex: 1; }
+.te-tp-petits button { font-size: 12px; }
+.te-tp-principal { font-weight: bold; }
+.te-tuto-pulse { outline: 3px solid #ffd36b !important; outline-offset: 2px; border-radius: 4px; animation: te-tuto-pulse 1.2s ease-in-out infinite; }
+@keyframes te-tuto-pulse { 0%, 100% { outline-color: #ffd36b; box-shadow: 0 0 4px 1px #ffd36b88; } 50% { outline-color: #fff2b8; box-shadow: 0 0 14px 5px #ffd36bcc; } }
