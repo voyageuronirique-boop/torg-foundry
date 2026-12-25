@@ -683,7 +683,7 @@ body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
 
 /* Flèche du tuto : pointe exactement sur l'élément à cliquer, ne gêne aucun clic */
 #te-tuto-fleche, .te-tuto-fleche { position: fixed; z-index: 10000; width: 46px; height: 46px; display: none; pointer-events: none; }
-.te-tuto-fleche.visible { display: block; }
+#te-tuto-fleche.visible, .te-tuto-fleche.visible { display: block; }
 .te-tuto-fleche .te-fl-rot { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; }
 .te-tuto-fleche[data-cote="droite"] .te-fl-rot { transform: rotate(180deg); }
 .te-tuto-fleche[data-cote="haut"] .te-fl-rot { transform: rotate(90deg); }

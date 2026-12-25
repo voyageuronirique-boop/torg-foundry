@@ -1676,7 +1676,7 @@ function rapportFiche(a = monPerso()) {
       else pb.push(`${nom} : aucun axiome renseigné (Tech, Magie, Social, Esprit à 0).`);
     }
     const c = casContra(it);
-    if (c) infos.push(`<b>${echapper(it.name)}</b> : en contradiction (cas ${echapper(c)}) avec la réalité où tu es.`);
+    if (c) infos.push(`<b>${echapper(it.name)}</b> : en contradiction (cas ${echapper(c)}) avec la réalité où tu es${surSceneEssai() ? " (normal sur la scène d'entraînement)" : ""}.`);
   }
   let nomCosm = cosm;
   try { nomCosm = game.i18n.localize(CONFIG.torgeternity?.cosmTypes?.[cosm] ?? cosm); } catch (e) {}
@@ -1902,6 +1902,19 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     let el = null; try { el = sel ? document.querySelector(sel) : null; } catch (er) {}
     if (this._cible && this._cible !== el) this._cible.classList.remove(CLASSE_PULSE);
     this._cible = el; el?.classList.add(CLASSE_PULSE);
+    if (el && !this.fait) {
+      try {
+        const r = el.getBoundingClientRect();
+        const conteneur = el.closest(".scrollable, .window-content")?.getBoundingClientRect();
+        const hors = r.top < 0 || r.bottom > window.innerHeight || r.left < 0 || r.right > window.innerWidth
+          || (conteneur && (r.top < conteneur.top || r.bottom > conteneur.bottom));
+        // une fois au début de l'étape, puis seulement si elle ressort (au plus toutes les 5 s, pour laisser le joueur défiler)
+        if (hors && (this._defileEtape !== this.index || Date.now() - (this._defileA ?? 0) > 5000)) {
+          this._defileEtape = this.index; this._defileA = Date.now();
+          el.scrollIntoView({ block: "center", inline: "nearest" });
+        }
+      } catch (er) {}
+    }
     // pas d'élément de l'écran mais un jeton de la carte à montrer (le mien, ou un ennemi)
     const jeton = !el && e?.flecheJeton ? jetonVise(e.flecheJeton) : null;
     this._rectJeton = jeton ? rectJeton(jeton) : null;
@@ -1926,43 +1939,43 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
      touche plus jusqu'à l'étape suivante. */
   eviterCible(el) {
     try {
-      if (!el && this._rectJeton) el = { closest: () => null, getBoundingClientRect: () => this._rectJeton };
+      if (!el && this._rectJeton) el = { getBoundingClientRect: () => this._rectJeton };
       if (!el) el = document.getElementById("te-tuto-boutons");
-      if (!el || !this.rendered || this.minimized) return;
-      if (this._replieAuto) { this._manuel = true; this._replieAuto = false; return; }
+      if (!el || !this.rendered || this.minimized || this._replieAuto) return;
       const pos = this.position ?? {};
       const ici = `${Math.round(pos.left)}|${Math.round(pos.top)}`;
       if (this._posVue && ici !== this._posVue) { this._manuel = true; }
       if (this._manuel) return;
-      const z0 = (el.closest(".window-app, .application") ?? el).getBoundingClientRect();
-      const zone = { left: z0.left, top: z0.top, right: z0.right, bottom: z0.bottom };
+      const t0 = el.getBoundingClientRect();
+      const cible = { left: t0.left, top: t0.top, right: t0.right, bottom: t0.bottom };
       const p = this.element.getBoundingClientRect();
-      const chevauche = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      // la rangée de boutons dorés (🎓, 🆘, Ma fiche…) n'est jamais couverte
+      const inter = (a, b) => (!a || !b) ? 0 : Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left)) * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+      // priorité : ne jamais couvrir la CIBLE ; puis la rangée de boutons dorés ; la fiche peut être couverte (en dernier recours)
       const boutons = (document.getElementById("te-boutons-joueur") ?? document.getElementById("te-tuto-boutons"))?.getBoundingClientRect();
-      // la fiche ouverte en grand compte aussi (on ne cache pas sa case « OK » derrière elle, ni elle derrière nous)
       const sh = sheetPerso(); const fiche = (sh?.rendered && !sh.minimized && sh.element) ? sh.element.getBoundingClientRect() : null;
-      if (fiche && !chevauche(fiche, zone)) { zone.left = Math.min(zone.left, fiche.left); zone.top = Math.min(zone.top, fiche.top); zone.right = Math.max(zone.right, fiche.right); zone.bottom = Math.max(zone.bottom, fiche.bottom); }
-      if (!chevauche(p, zone) && !(boutons?.width && chevauche(p, boutons))) { this._posVue = ici; return; }
+      if (!inter(p, cible) && !(boutons?.width && inter(p, boutons))) { this._posVue = ici; return; }
       const W = window.innerWidth, H = window.innerHeight, w = p.width, h = p.height, m = 10;
       const side = document.getElementById("sidebar")?.getBoundingClientRect();
       const droite = (side && side.width && side.left > W / 2) ? side.left - m : W - m;
-      const coins = [[droite - w, H - h - 90], [70, H - h - 90], [droite - w, m + 40], [70, m + 40]];
-      // coin libre, sinon le coin qui chevauche le moins la cible (petit écran : jamais de repli en boucle)
-      const surface = (r) => Math.max(0, Math.min(r.right, zone.right) - Math.max(r.left, zone.left)) * Math.max(0, Math.min(r.bottom, zone.bottom) - Math.max(r.top, zone.top));
+      const places = [[droite - w, H - h - 90], [70, H - h - 90], [droite - w, m + 40], [70, m + 40],
+        [cible.right + 14, cible.top - 20], [cible.left - w - 14, cible.top - 20], [cible.left - 20, cible.bottom + 14], [cible.left - 20, cible.top - h - 14]];
       let meilleur = null;
-      for (const [l0, t0] of coins) {
-        const left = Math.max(0, Math.min(W - w, l0)), top = Math.max(0, Math.min(H - h, t0));
+      for (const [l0, t0b] of places) {
+        const left = Math.max(0, Math.min(W - w, l0)), top = Math.max(0, Math.min(H - h, t0b));
         const r = { left, top, right: left + w, bottom: top + h };
-        const s2 = surface(r) + (boutons?.width && chevauche(r, boutons) ? 1e7 : 0);   // jamais sur 🎓 / 🆘
-        if (!meilleur || s2 < meilleur.s) meilleur = { left, top, s: s2 };
-        if (s2 === 0) break;
+        const sc = inter(r, cible) * 1e6 + (boutons?.width ? inter(r, boutons) * 1e3 : 0) + inter(r, fiche);
+        if (!meilleur || sc < meilleur.s) meilleur = { left, top, s: sc, surCible: inter(r, cible) > 0 };
       }
-      if (meilleur) {
-        this.setPosition({ left: Math.round(meilleur.left), top: Math.round(meilleur.top) });
-        this._posVue = `${Math.round(this.position.left)}|${Math.round(this.position.top)}`;
-        if (meilleur.s > 0) this._manuel = true;   // pas mieux possible : on ne bouge plus jusqu'à l'étape suivante
+      if (!meilleur) return;
+      if (meilleur.surCible) {
+        // aucune place qui laisse la cible visible : le panneau se replie en une ligne, au bord opposé à la cible
+        const cx = (cible.left + cible.right) / 2;
+        this.setPosition({ left: Math.round(cx < W / 2 ? droite - w : 70), top: Math.round((cible.top + cible.bottom) / 2 < H / 2 ? H - 140 : m + 40) });
+        this._replieAuto = true; this.minimize();
+        return;
       }
+      this.setPosition({ left: Math.round(meilleur.left), top: Math.round(meilleur.top) });
+      this._posVue = `${Math.round(this.position.left)}|${Math.round(this.position.top)}`;
     } catch (e) {}
   }
   reussi() {
@@ -2203,11 +2216,18 @@ class MenuTuto extends foundry.applications.api.ApplicationV2 {
 function ouvrirMenuTuto() {
   if (!tutoActif()) return ui.notifications.info("Le tuto est coupé par le MJ (Fonctions Torg-MJ).");
   try { foundry.applications.instances?.get("te-menu-tuto")?.close(); } catch (e) {}
-  // compact, juste à droite des boutons 🎓 / 🆘 (sans les couvrir), au-dessus de la liste des joueurs
-  const r = document.getElementById("te-tuto-boutons")?.getBoundingClientRect();
-  // v14 : les boutons sont en haut à gauche, sous la barre des scènes : le menu s'ouvre à leur droite, à leur hauteur
-  const position = r?.width ? { left: Math.round(Math.min(window.innerWidth - 310, r.right + 12)), top: Math.round(Math.max(10, Math.min(window.innerHeight - 420, r.top))) } : {};
-  new MenuTuto({ position }).render({ force: true });
+  // compact, juste à droite de la rangée de boutons dorés (v14 : en haut à gauche), placé après le rendu
+  const app = new MenuTuto();
+  Promise.resolve(app.render({ force: true })).then(() => {
+    try {
+      const boutons = [...document.querySelectorAll("#te-boutons-joueur button, #te-boutons-joueur .te-tuto-pastille")].filter(b => b.getClientRects().length);
+      if (!boutons.length) return;
+      const droite = Math.max(...boutons.map(b => b.getBoundingClientRect().right));
+      const haut = Math.min(...boutons.map(b => b.getBoundingClientRect().top));
+      const h = app.element?.offsetHeight ?? 300;
+      app.setPosition({ left: Math.round(Math.min(window.innerWidth - 310, droite + 12)), top: Math.round(Math.max(10, Math.min(window.innerHeight - h - 10, haut))) });
+    } catch (e) {}
+  });
 }
 globalThis.TorgTuto = { ouvrir: ouvrirMenuTuto, lancer: lancerTuto, ouEst: ouvrirOuEst, montrer: montrerOuEst, parlerAuMJ };
 
@@ -2277,6 +2297,19 @@ function boutonVisite() {
   const joueurs = document.getElementById("players");
   if (joueurs) { if (barre.parentElement !== joueurs) joueurs.prepend(barre); barre.classList.remove("te-flottant"); }
   else { if (!barre.parentElement) document.body.appendChild(barre); barre.classList.add("te-flottant"); }
+  setTimeout(() => decalerRangee(barre), 200);
+}
+// Un petit élément de Foundry posé par-dessus le début de la rangée (avatar du joueur) : la rangée se décale de sa largeur
+function decalerRangee(barre) {
+  try {
+    barre.style.marginLeft = "";
+    const r = barre.getBoundingClientRect(); if (!r.width) return;
+    const dessus = document.elementsFromPoint(r.left + 6, r.top + Math.min(14, r.height / 2))
+      .find(x => !barre.contains(x) && !x.contains(barre) && x.getBoundingClientRect().width < 80);
+    if (!dessus) return;
+    const d = dessus.getBoundingClientRect();
+    if (d.right > r.left && d.left <= r.left + 6) barre.style.marginLeft = `${Math.ceil(d.right - r.left + 4)}px`;
+  } catch (e) {}
 }
 Hooks.on("renderPlayers", () => { if (game.settings.get(MOD, "visiteGuidee")) setTimeout(boutonVisite, 0); });
 Hooks.on("renderPlayerList", () => { if (game.settings.get(MOD, "visiteGuidee")) setTimeout(boutonVisite, 0); });
