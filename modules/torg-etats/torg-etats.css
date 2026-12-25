@@ -657,3 +657,7 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 
 /* Capture d'écran facultative d'une étape du tuto (torg-donnees/tuto/<id>.webp) */
 .te-tuto-capture { display: block; max-width: 100%; max-height: 220px; margin: 0 auto 6px; border: 1px solid #b08a3e; border-radius: 4px; }
+
+/* Pendant le tuto, la palette d'états ne passe devant aucun bouton surligné (visible seulement aux étapes qui en parlent) */
+body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
+.te-tuto-ico-img { height: 1.3em; vertical-align: middle; }

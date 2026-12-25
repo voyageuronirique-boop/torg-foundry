@@ -351,18 +351,35 @@ function hauteurPalette() {
 
 function placerPalette() {
   const div = document.getElementById("torg-palette");
+  if (!div) return;
+  hauteurPalette();   // hauteur voulue d'abord ; raccourcie ensuite si elle recouvre un bouton
   const pos = game.settings.get(MOD, "palettePos") ?? {};
-  if (div && Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
+  if (Number.isFinite(pos.left) && Number.isFinite(pos.top)) {
     div.style.left = `${Math.max(0, Math.min(window.innerWidth - div.offsetWidth, pos.left))}px`;
     div.style.top = `${Math.max(0, Math.min(window.innerHeight - div.offsetHeight, pos.top))}px`;
-    return;
+  } else {
+    const ctrl = document.querySelector("#scene-controls") ?? document.querySelector("#controls");
+    if (!ctrl) return;
+    const r = ctrl.getBoundingClientRect();
+    div.style.top = `${Math.max(10, Math.round(r.bottom + 10))}px`;   // sous les outils, jamais remontée dessus
+    div.style.left = `${Math.round(r.left)}px`;
   }
-  const ctrl = document.querySelector("#scene-controls") ?? document.querySelector("#controls");
-  if (!div || !ctrl) return;
-  const r = ctrl.getBoundingClientRect();
-  const haut = Math.min(Math.round(r.bottom + 10), window.innerHeight - div.offsetHeight - 10);
-  div.style.top = `${Math.max(10, haut)}px`;
-  div.style.left = `${Math.round(r.left)}px`;
+  eviterRecouvrement(div);
+}
+/* La palette ne recouvre jamais un bouton : si elle descend sur la liste des joueurs (et les boutons dorés
+   « Ma fiche », 🎓, 🆘… rangés dedans) ou sur la barre de raccourcis, sa liste est raccourcie (on fait défiler
+   à la molette). */
+function eviterRecouvrement(div) {
+  const liste = div?.querySelector(".tp-liste");
+  if (!liste || div.classList.contains("cache")) return;
+  const r = div.getBoundingClientRect();
+  let limite = window.innerHeight - 8;
+  for (const sel of ["#players", "#te-boutons-joueur", "#hotbar", "#hotbar-controls-left"]) {
+    const o = document.querySelector(sel)?.getBoundingClientRect();
+    if (!o?.width || !o?.height) continue;
+    if (o.left < r.right && o.right > r.left && o.bottom > r.top && o.top > r.top) limite = Math.min(limite, o.top - 8);
+  }
+  if (r.bottom > limite) liste.style.maxHeight = `${Math.max(40, Math.floor(liste.clientHeight - (r.bottom - limite)))}px`;
 }
 
 function acteursSelectionnes() {
@@ -406,6 +423,8 @@ function listerStatuts() {
 Hooks.on("ready", () => { console.log("torg-etats | v1.18 chargé, MJ :", game.user.isGM); dessinerPalette(); });
 Hooks.on("canvasReady", dessinerPalette);
 Hooks.on("renderSceneControls", () => setTimeout(placerPalette, 50));
+Hooks.on("renderPlayers", () => setTimeout(placerPalette, 100));   // la liste des joueurs (et ses boutons) change de taille
+Hooks.on("renderHotbar", () => setTimeout(placerPalette, 100));
 window.addEventListener("resize", () => placerPalette());
 const marquerPlusTard = foundry.utils.debounce(marquerActifs, 100);
 for (const h of ["controlToken", "createActiveEffect", "deleteActiveEffect", "updateActiveEffect"]) {
@@ -1419,6 +1438,7 @@ function classeTuto() {
       const i = this.stepIndex, e = this._teEtape(i);
       await this._tePreparer(i);           // déjà fait par progress() : rien n'est relancé
       if (this._teFerme) return;
+      document.body.classList.toggle("te-tuto-sans-palette", !ETAPES_AVEC_PALETTE.has(e?.id));
       const sel = resoudreCible(e?.cibles, ctxTuto(), aLEcran);
       if (this.currentStep) { if (sel) this.currentStep.selector = sel; else delete this.currentStep.selector; }
       try {
@@ -1429,12 +1449,14 @@ function classeTuto() {
     }
     async complete() {
       this._teFini = true; this._teFerme = true; TUTO_EN_COURS = null;
+      document.body.classList.remove("te-tuto-sans-palette");
       // parcours « sans personnage » : on garde « Reprendre » pour la suite, une fois le personnage choisi
       try { if (!String(this.steps?.at(-1)?.id ?? "").startsWith("choix-")) localStorage.removeItem(CLE_REPRISE); } catch (e) {}
       return super.complete();
     }
     exit() {
       this._teFerme = true;
+      document.body.classList.remove("te-tuto-sans-palette");
       const r = super.exit();
       if (!this._teFini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en bas à gauche, ou tape /tuto dans le chat.");
       TUTO_EN_COURS = null;
@@ -1466,6 +1488,21 @@ Hooks.once("ready", async () => {
   } catch (e) { console.warn("Torg-MJ | captures du tuto", e); }
 });
 
+/* Dans un texte du tuto, ⟪ico:sélecteur|classes⟫ devient l'icône réelle de cet élément de l'écran (onglets de
+   droite, outils de gauche : Foundry choisit leurs icônes) ; « classes » sert si l'élément n'est pas trouvé. */
+function iconesEcran(texte) {
+  return String(texte ?? "").replace(/⟪ico:([^|⟫]+)\|([^⟫]*)⟫/g, (m, sel, defaut) => {
+    let cls = "";
+    try {
+      const el = document.querySelector(sel);
+      const porteur = el ? (el.matches?.('[class*="fa-"]') ? el : el.querySelector('[class*="fa-"]')) : null;
+      cls = porteur ? [...porteur.classList].filter(c => c.startsWith("fa")).join(" ") : "";
+    } catch (e) {}
+    return `<i class="${(cls || defaut).replace(/"/g, "")}"></i>`;
+  });
+}
+const ETAPES_AVEC_PALETTE = new Set(["outils", "cibler", "etats"]);   // ailleurs la palette d'états est masquée pendant le tuto
+
 async function lancerTuto({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
   try {
     const Cls = classeTuto();
@@ -1476,8 +1513,9 @@ async function lancerTuto({ chapitre = null, depuis = null, auto = false, essent
     // parcours « sans personnage » : quand le MJ ou le joueur attribue un personnage, le tuto reprend tout seul à la fiche
     try { if (sansPerso && !chapitre && !depuis) localStorage.setItem(`${MOD}.tutoApresChoix`, "1"); } catch (e) {}
     const captures = capturesTuto();
-    const steps = etapes.map(e => ({ id: e.id, title: e.titre,
-      content: (captures[e.id] ? `<img class="te-tuto-capture" src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="">` : "") + `<p>${libelles(e.texte)}</p>` }));
+    const DIR = foundry.helpers?.interaction?.TooltipManager?.TOOLTIP_DIRECTIONS ?? game.tooltip?.constructor?.TOOLTIP_DIRECTIONS ?? {};
+    const steps = etapes.map(e => ({ id: e.id, title: e.titre, ...(e.dir && DIR[e.dir] ? { tooltipDirection: DIR[e.dir] } : {}),
+      content: (captures[e.id] ? `<img class="te-tuto-capture" src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="">` : "") + `<p>${iconesEcran(libelles(e.texte))}</p>` }));
     const t = new Cls({ namespace: MOD, id: "premiere-heure", title: "Tuto de la première heure", steps, canBeResumed: false, display: true },
       { id: "premiere-heure", namespace: MOD });
     t._teParId = Object.fromEntries(etapes.map(e => [e.id, e]));
