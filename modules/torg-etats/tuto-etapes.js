@@ -169,6 +169,13 @@ export const ETAPES_TUTO = [
     texte: "Malus de cibles : 2 cibles −2, 3 −4, 4 −6, 5 −8, 6 −10 (la case se règle seule d'après tes cibles ; une arme à Explosion compte pour une). <b>Les deux malus se cumulent</b> : deux actions, chacune sur deux cibles = −4." },
 
   /* ---------- Interactions ---------- */
+  { id: "inter-pourquoi", chap: "interactions", titre: "Torg, ce n'est pas qu'attaquer et se défendre",
+    aToi: "Lis, puis coche <b>OK, j'ai compris</b>.",
+    texte: "<i class='fa-solid fa-masks-theater'></i> Une <b>interaction</b> (Intimidation, Manœuvre, Provocation, Ruse) réussie met l'ennemi <b>Déstabilisé</b> (−2 à toutes ses actions) ou <b>Vulnérable</b> (+2 pour <b>tous</b> ceux qui l'attaquent). Un Supérieur donne les deux ; un Spectaculaire, en plus, un Choix du joueur.<br>Donc : tu <b>affaiblis l'ennemi</b> et tu <b>aides tes alliés</b>, surtout si tu agis avant eux dans le tour." },
+  { id: "inter-cartes", chap: "interactions", titre: "Et ça rapporte des cartes",
+    cibles: ["#combat .combat-tracker-header img", ".combat-tracker-header img"], dir: "LEFT",
+    aToi: "Le bon réflexe : avant d'agir, regarde l'<b>Action approuvée</b> du tour ; si c'est une interaction que tu sais faire, fais-la. Puis coche la case.",
+    texte: "<i class='fa-solid fa-layer-group'></i> En bas de la <b>carte d'Action</b> du tour, il y a une <b>Action approuvée</b> (souvent une interaction). Tu la réussis pendant le tour ? Tu pioches une <b>carte Destin</b> dans ta main (une par type d'action et par tour ; une défense réussie compte aussi) ; le chat l'écrit : « Action approuvée réussie ». La carte d'Action s'affiche en haut de l'onglet ⟪ico:#sidebar-tabs [data-tab=combat]|fa-solid fa-swords⟫ <b>Combat</b>, à droite, pendant un combat (la flèche la montre si elle est là) ; sinon, le MJ l'annonce." },
   { id: "interactions", chap: "interactions", si: (c) => c.aPerso, prep: "fiche",
     cibles: [F(".interaction-attack-list")], titre: "Les interactions : aussi fortes qu'une attaque",
     aToi: "Repère les quatre mots que montre la flèche, en tête du bloc Attaques de ta fiche, puis coche <b>OK, j'ai compris</b>.",
@@ -235,7 +242,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (10 min) » : proposé en premier, et lancé seul à la première connexion. Le reste est dans « Tout le tuto ».
-export const ESSENTIEL = ["bienvenue", "bouton-tuto", "boutons-tuto", "jeton", "ma-fiche", "verif-fiche", "choisir-competence", "jet", "possibilites", "fiche-de-cote", "combat", "cibler", "icones-attaque", "attaquer", "interaction-cibler", "interaction-faire", "main", "fin"];
+export const ESSENTIEL = ["bienvenue", "bouton-tuto", "boutons-tuto", "jeton", "ma-fiche", "verif-fiche", "choisir-competence", "jet", "possibilites", "fiche-de-cote", "combat", "cibler", "icones-attaque", "attaquer", "inter-pourquoi", "inter-cartes", "interaction-cibler", "interaction-faire", "main", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [
