@@ -6,7 +6,7 @@ import { libelles, i18nFrancais } from "./libelles.js";
 // Les règles sont résumées avec nos mots, avec la page du livre de règles (Règles = livre des joueurs).
 
 const MOD = "torg-etats";
-const VERSION_AIDE = 13;                       // augmenter quand le texte change : le journal est réécrit
+const VERSION_AIDE = 14;                       // augmenter quand le texte change : le journal est réécrit
 const DOSSIER_IMG = "torg-donnees/tuto";
 const NOM_JOURNAL = "Aide des joueurs — Torg Eternity";
 const DOSSIER_JOURNAL = "Aide des joueurs";
@@ -97,7 +97,8 @@ export const PAGES_AIDE = [
   <li><b>Se déplacer</b> : glisse ton jeton. La distance s'affiche pendant le déplacement.</li>
   <li><b>Cibler</b> : <kbd>Ctrl</kbd>+clic sur un ennemi (plusieurs à la suite). <kbd>Ctrl</kbd>+clic à nouveau pour retirer.</li>
   <li><b>Attaquer vite</b> : glisse une arme de ta fiche (ou de la barre de raccourcis) <b>sur le jeton ennemi</b> : la cible, la difficulté et les dommages sont pris en compte.</li>
-  <li><b>États</b> : clic sur un jeton → un bandeau explique ses états (Déstabilisé, Vulnérable…) et quand ils finissent.</li>
+  <li><b>Attaquer depuis ta fiche</b> (onglet ⟦stats⟧, liste des attaques) : au bout de la ligne de l'arme, <b>une seule icône lance l'attaque</b> : <i class="fa-solid fa-gun"></i> arme à feu ou lourde, <i class="fa-solid fa-crosshairs"></i> arme de jet, <i class="fa-solid fa-khanda"></i> arme de mêlée, <i class="fa-solid fa-hand-fist"></i> autre attaque, <i class="fas fa-dice-d20"></i> sort, miracle ou pouvoir psi. <b>À mains nues</b> : le mot ⟦unarmed⟧ en haut de la liste. Les autres icônes ne lancent rien : <i class="fa-solid fa-bolt"></i> test de contradiction (si le MJ le demande), <i class="fas fa-edit"></i> modifier, <i class="fa-solid fa-rotate-right"></i> recharger, <i class="fas fa-trash"></i> supprimer.</li>
+  <li><b>États</b> : clic sur un jeton → un bandeau explique ses états (Déstabilisé, Vulnérable…) et quand ils finissent. La <b>colonne d'icônes à gauche de l'écran</b> sert au MJ à les poser : n'y touche pas, ce n'est pas une attaque.</li>
   <li><b>En l'air ou à bord</b> : de petites ailes = en vol ; l'étiquette <b>En selle</b> / <b>À bord</b> = passager d'une monture ou d'un véhicule.</li>
 </ul>` },
 
@@ -150,7 +151,7 @@ export const PAGES_AIDE = [
     html: `
 <ul>
   <li>Chaque tir consomme des munitions ; le compteur est dans la liste des armes de ta fiche.</li>
-  <li><b>Recharger</b> : bouton <i class="fa-solid fa-arrows-rotate"></i> à côté de l'arme. Il faut des munitions de réserve ; c'est une <b>action simple</b>.</li>
+  <li><b>Recharger</b> : bouton <i class="fa-solid fa-rotate-right"></i> à côté de l'arme. Il faut des munitions de réserve ; c'est une <b>action simple</b>.</li>
   <li>Arme marquée <b>Rechargement</b> (lente à recharger) : il faut <b>tout ton tour</b>, sans autre action.</li>
   <li><kbd>Maj</kbd>+clic sur recharger = sans dépenser de munitions (bouclier lancé, arme ramassée) : le MJ est prévenu.</li>
 </ul>

@@ -1443,6 +1443,29 @@ function classeTuto() {
   };
 }
 
+/* Captures d'écran du tuto (facultatives) : torg-donnees/tuto/<id de l'étape>.webp (ou .png / .jpg).
+   Le MJ lit le dossier une fois au chargement (les joueurs n'ont pas le droit de parcourir les fichiers) et range
+   la liste dans un réglage du monde : aucune requête vers une image absente, rien dans la console. */
+const CAPTURES_DOSSIER = "torg-donnees/tuto";
+function capturesTuto() { try { return game.settings.get(MOD, "capturesTuto") ?? {}; } catch (e) { return {}; } }
+Hooks.once("init", () => game.settings.register(MOD, "capturesTuto", { scope: "world", config: false, type: Object, default: {} }));
+Hooks.once("ready", async () => {
+  if (!estResponsable()) return;
+  let fichiers = [];
+  try {
+    const FP = foundry.applications?.apps?.FilePicker?.implementation ?? globalThis.FilePicker;
+    const r = await FP.browse("data", CAPTURES_DOSSIER);
+    fichiers = (r?.files ?? []).map(f => decodeURIComponent(f.split("/").pop()));
+  } catch (e) { fichiers = []; }   // dossier absent : pas de captures, c'est normal
+  const ids = new Set([...ETAPES_TUTO, ...ETAPES_CHOIX_PERSO].map(e => e.id));
+  const captures = {};
+  for (const f of fichiers) { const m = f.match(/^(.+)\.(webp|png|jpe?g)$/i); if (m && ids.has(m[1]) && !captures[m[1]]) captures[m[1]] = f; }
+  try {
+    const avant = capturesTuto();
+    if (JSON.stringify(avant) !== JSON.stringify(captures)) await game.settings.set(MOD, "capturesTuto", captures);
+  } catch (e) { console.warn("Torg-MJ | captures du tuto", e); }
+});
+
 async function lancerTuto({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
   try {
     const Cls = classeTuto();
@@ -1452,7 +1475,9 @@ async function lancerTuto({ chapitre = null, depuis = null, auto = false, essent
     const etapes = construireParcours({ chapitre, depuis, essentiel, sansPerso });
     // parcours « sans personnage » : quand le MJ ou le joueur attribue un personnage, le tuto reprend tout seul à la fiche
     try { if (sansPerso && !chapitre && !depuis) localStorage.setItem(`${MOD}.tutoApresChoix`, "1"); } catch (e) {}
-    const steps = etapes.map(e => ({ id: e.id, title: e.titre, content: `<p>${libelles(e.texte)}</p>` }));
+    const captures = capturesTuto();
+    const steps = etapes.map(e => ({ id: e.id, title: e.titre,
+      content: (captures[e.id] ? `<img class="te-tuto-capture" src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="">` : "") + `<p>${libelles(e.texte)}</p>` }));
     const t = new Cls({ namespace: MOD, id: "premiere-heure", title: "Tuto de la première heure", steps, canBeResumed: false, display: true },
       { id: "premiere-heure", namespace: MOD });
     t._teParId = Object.fromEntries(etapes.map(e => [e.id, e]));

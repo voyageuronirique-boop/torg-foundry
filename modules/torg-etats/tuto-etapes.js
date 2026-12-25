@@ -32,7 +32,7 @@ export const ETAPES_TUTO = [
     cibles: [(c) => c.pastille, "#scene-navigation"], titre: "Ton jeton",
     texte: "Ton personnage sur la carte (la carte vient de se centrer dessus). <b>Glisse-le</b> pour te déplacer (au pavé tactile : clique sur ton jeton, garde appuyé et glisse). Perdu ? <b>Maj+T</b> ou clic sur <b>ta pastille</b>, ici, pour le retrouver. Ta fiche cache la carte ? <b>Double-clic sur sa barre de titre</b> pour la réduire (encore un double-clic pour la rouvrir)." },
   { id: "outils", chap: "reperes", requis: true, si: (c) => c.aScene, cibles: ["#scene-controls"], titre: "Les outils de gauche",
-    texte: "La <b>flèche</b> (Jetons) sert à bouger et à cibler. La <b>règle</b> mesure une distance." },
+    texte: "La <b>flèche</b> (Jetons) sert à bouger et à cibler. La <b>règle</b> mesure une distance. Juste en dessous, la <b>colonne d'icônes d'états</b> (Déstabilisé, Vulnérable…) : c'est pour le MJ, n'y touche pas." },
   { id: "joueurs", chap: "reperes", requis: true, cibles: ["#players"], titre: "Les joueurs connectés",
     texte: "Ton nom et celui de ton personnage. Le point de couleur = connecté. Les boutons dorés au-dessus sont les tiens." },
   { id: "ordinateur", chap: "reperes", cibles: ["#te-boutons-joueur .te-perf-btn"], titre: "Ton ordinateur rame ?",
@@ -53,11 +53,14 @@ export const ETAPES_TUTO = [
     cibles: [F(".skills.block .skill-roll"), F(".skill-list .skill-roll"), F(".skill-roll")], titre: "Lancer un jet",
     texte: "Une fenêtre s'ouvre : <b>ne change rien</b>, clique <b>⟦roll⟧</b> en bas. Le d20 roule et le <b>chat dit si c'est réussi</b>. Un 10 ou un 20 se relance tout seul. Lance quand le MJ te demande un test. Ton tour fini, en combat : <b>⟦done⟧</b>." },
   /* ---------- Attaquer et mon tour ---------- */
-  { id: "cibler", chap: "combat", si: (c) => c.aScene, cibles: ["#board"], titre: "Cibler un ennemi",
-    texte: "Ta fiche cache la carte ? <b>Double-clic sur sa barre de titre</b> pour la réduire (encore un double-clic pour la rouvrir). Avant d'attaquer, choisis ta cible : garde <b>Ctrl</b> enfoncé et clique sur le jeton de l'ennemi ; des <b>petites flèches</b> l'entourent : c'est ta cible. (Ou passe la souris dessus et appuie sur <b>T</b>.) Ctrl + clic à nouveau = l'enlever." },
+  { id: "cibler", chap: "combat", si: (c) => c.aScene, titre: "Cibler un ennemi",
+    texte: "Ta fiche cache la carte ? <b>Double-clic sur sa barre de titre</b> pour la réduire (encore un double-clic pour la rouvrir). Avant d'attaquer, choisis ta cible : garde <b>Ctrl</b> enfoncé et clique sur le jeton de l'ennemi ; des <b>petites flèches</b> l'entourent : c'est ta cible. (Ou passe la souris dessus et appuie sur <b>T</b>.) Ctrl + clic à nouveau = l'enlever. La <b>colonne d'icônes à gauche</b> (Déstabilisé, Vulnérable, Au sol…) ne sert <b>pas</b> à cibler ni à attaquer : n'y touche pas." },
   { id: "attaquer", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
     cibles: [F(".weapons-list.block"), F(".item-attackRoll"), "#hotbar"], titre: "Attaquer",
-    texte: "Le plus simple : <b>glisse ton arme</b> (ici, ou depuis ta barre) <b>sur l'ennemi</b> : il est ciblé et le jet part. Sinon : cible l'ennemi, clic sur le <b>d20</b> à côté de l'arme, puis <b>⟦roll⟧</b>. Le chat montre touché ou raté, et les dommages." },
+    texte: "Le plus simple : <b>glisse ton arme</b> (ici, ou depuis ta barre) <b>sur l'ennemi</b> : il est ciblé et le jet part. Sinon : cible l'ennemi, puis clique l'<b>icône d'attaque</b> au bout de la ligne de l'arme (<i class='fa-solid fa-gun'></i> arme à feu, <i class='fa-solid fa-khanda'></i> mêlée… : détail à l'étape suivante), puis <b>⟦roll⟧</b>. Le chat montre touché ou raté, et les dommages." },
+  { id: "icones-attaque", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
+    cibles: [F(".weapons-list.block .item-attackRoll"), F(".weapons-list.block .item-powerRoll"), F(".weapons-list.block")], titre: "Les icônes de tes attaques",
+    texte: "Au bout de chaque ligne, <b>une seule icône lance l'attaque</b> (surlignée ici, sur ta première arme) :<br><i class='fa-solid fa-gun'></i> arme à feu ou arme lourde · <i class='fa-solid fa-crosshairs'></i> arme de jet (arc, fronde…) · <i class='fa-solid fa-khanda'></i> arme de mêlée · <i class='fa-solid fa-hand-fist'></i> autre attaque · <i class='fas fa-dice-d20'></i> sort, miracle ou pouvoir psi (un <i class='fas fa-dice-d20'></i> à la place d'une arme, c'est aussi le bouton d'attaque).<br><b>À mains nues</b> : clique le mot <b>⟦unarmed⟧</b>, en haut de la liste des attaques.<br>Les autres icônes <b>ne lancent rien</b> : <i class='fa-solid fa-bolt'></i> test de contradiction (seulement si le MJ le demande) · <i class='fas fa-edit'></i> modifier · <i class='fa-solid fa-rotate-right'></i> recharger · <i class='fas fa-trash'></i> supprimer (n'y touche pas)." },
   { id: "combat", chap: "combat", prep: "combat", requis: true,
     cibles: ['#sidebar-tabs [data-tab="combat"]', '#sidebar [data-tab="combat"]', '[data-tab="combat"]'], titre: "Quand est-ce mon tour ?",
     texte: "Camp contre camp : tous les héros jouent, puis l'adversaire (la carte de Conflit dit qui commence). Dans ton camp, <b>dans l'ordre que vous voulez</b> : le MJ annonce. Fini ? Clique le <b>✔</b> à côté de ton nom, ici, ou le bouton <b>⟦done⟧</b> en bas." },
@@ -78,8 +81,8 @@ export const ETAPES_TUTO = [
   { id: "blessures", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".woundsbox"), F('[name="system.wounds.value"]')], titre: "Les Blessures",
     texte: "<b>−1 à tous tes jets par Blessure</b> (−3 au plus). Touché ? Dans le <b>Chat</b>, sous l'attaque : <b>⟦damage⟧</b> = tu prends les dégâts ; <b>⟦soak⟧</b> = tu essaies de les réduire avec 1 Possibilité : lance le dé (<b>⟦roll⟧</b>), clique <b>⟦applySoak⟧</b>, puis <b>⟦damage⟧</b> s'il en reste." },
-  { id: "etats", chap: "survie", si: (c) => c.aScene, titre: "Les états (Déstabilisé, Vulnérable…)",
-    texte: "Un état, c'est un petit malus passager. <b>Clic sur ton jeton</b> : un bandeau dit lequel et ce qu'il fait. Il part tout seul." },
+  { id: "etats", chap: "survie", si: (c) => c.aScene, cibles: ["#torg-palette:not(.cache)"], titre: "Les états (Déstabilisé, Vulnérable…)",
+    texte: "Un état, c'est un petit malus passager. <b>Clic sur ton jeton</b> : un bandeau dit lequel et ce qu'il fait. Il part tout seul. Cette <b>colonne d'icônes</b> sert au MJ à poser les états : un clic pose ou enlève l'état sur le jeton sélectionné. <b>Toi, n'y touche pas</b> (sauf si le MJ te le demande) : ce n'est pas une attaque." },
 
   /* ---------- Mes cartes ---------- */
   { id: "main", chap: "cartes", si: (c) => c.aPerso, prep: "fiche", requis: true,
@@ -119,7 +122,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "icones-attaque", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [
@@ -139,8 +142,8 @@ export const OU_EST = [
   { id: "de", label: "Lancer un dé", icone: "fa-dice-d20", faire: "fiche", cibles: [F(".skills.block"), F(".skill-list")],
     aide: "Clic sur une compétence de ta fiche." },
   { id: "choc", label: "Mon Choc et mes Blessures", icone: "fa-heart-crack", faire: "fiche", cibles: [F(".shockbox"), F(".woundsbox")] },
-  { id: "attaquer", label: "⚔️ Attaquer un ennemi", icone: "fa-khanda", faire: "fiche", cibles: [F(".weapons-list.block"), "#hotbar"],
-    aide: "Glisse ton arme sur l'ennemi. Ou : Ctrl + clic sur l'ennemi, puis le d20 de ton arme, puis ⟦roll⟧." },
+  { id: "attaquer", label: "⚔️ Attaquer un ennemi", icone: "fa-khanda", faire: "fiche", cibles: [F(".weapons-list.block .item-attackRoll"), F(".weapons-list.block"), "#hotbar"],
+    aide: "Glisse ton arme sur l'ennemi. Ou : Ctrl + clic sur l'ennemi, puis l'icône d'attaque au bout de la ligne de ton arme (<i class='fa-solid fa-gun'></i> arme à feu, <i class='fa-solid fa-crosshairs'></i> arme de jet, <i class='fa-solid fa-khanda'></i> mêlée, <i class='fa-solid fa-hand-fist'></i> autre, <i class='fas fa-dice-d20'></i> sort ou pouvoir), puis ⟦roll⟧. À mains nues : le mot ⟦unarmed⟧ en haut des attaques. <i class='fa-solid fa-bolt'></i> <i class='fas fa-edit'></i> <i class='fa-solid fa-rotate-right'></i> <i class='fas fa-trash'></i> ne lancent pas d'attaque." },
   { id: "tour", label: "⏳ C'est à qui de jouer ?", icone: "fa-hourglass-half", faire: "combat", cibles: ['#sidebar-tabs [data-tab="combat"]', '[data-tab="combat"]'],
     aide: "Camp contre camp. Ton camp joue ? Vas-y quand le MJ l'annonce, puis clique le ✔ à côté de ton nom (ou ⟦done⟧)." },
   { id: "rattraper", label: "🎲 Rattraper un jet raté (Possibilité)", icone: "fa-star", faire: "chat", cibles: [(c) => c.dernierePoss, '#sidebar-tabs [data-tab="chat"]', '[data-tab="chat"]'],

@@ -654,3 +654,6 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 .te-heros .te-heros-carte.te-attente-heros { opacity: 1; border-color: #ffd36b; }
 .te-heros-bouton { margin: 4px 6px; width: calc(100% - 12px); font-weight: bold; }
 .te-heros-masque { display: none !important; }
+
+/* Capture d'écran facultative d'une étape du tuto (torg-donnees/tuto/<id>.webp) */
+.te-tuto-capture { display: block; max-width: 100%; max-height: 220px; margin: 0 auto 6px; border: 1px solid #b08a3e; border-radius: 4px; }
