@@ -101,13 +101,13 @@ export const ETAPES_TUTO = [
 
   /* ---------- Possibilités, Choc, Blessures ---------- */
   { id: "possibilites", aToi: "Rien à faire maintenant : garde tes Possibilités pour la partie, elles sont précieuses.", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
-    cibles: [F(".possyheadline"), F('[name="system.other.possibilities.value"]')], titre: "Tes Possibilités",
+    cibles: [F('[name="system.other.possibilities.value"]'), F(".possyheadline")], titre: "Tes Possibilités",
     texte: "<b>En haut de ta fiche</b>. Tu en reçois (en général <b>3 par Acte</b>) : ton MJ te dit quand. Jet raté ? Dans le chat (à droite), sous ton résultat, clique <b>⟦poss⟧</b> : un second dé s'ajoute (moins de 10 compte pour 10). Une seule par jet. Elles annulent aussi des dommages." },
   { id: "choc", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
-    cibles: [F(".shockbox"), F('[name="system.shock.value"]')], titre: "Le Choc",
+    cibles: [F('[name="system.shock.value"]'), F(".shockbox")], titre: "Le Choc",
     texte: "<b>En haut de ta fiche</b>. Le Choc, c'est être sonné : s'il dépasse ton maximum (ton <b>Esprit</b>), tu es <b>KO</b>. Il part tout seul après le combat." },
   { id: "blessures", chap: "survie", si: (c) => c.aPerso, prep: "fiche", requis: true,
-    cibles: [F(".woundsbox"), F('[name="system.wounds.value"]')], titre: "Les Blessures",
+    cibles: [F('[name="system.wounds.value"]'), F(".woundsbox")], titre: "Les Blessures",
     texte: "<b>En haut de ta fiche</b>, à côté du Choc. <b>−1 à tous tes jets par Blessure</b> (−3 au plus). Touché ? Dans le <b>Chat</b> (à droite), sous l'attaque : <b>⟦damage⟧</b> = tu prends les dégâts ; <b>⟦soak⟧</b> = tu essaies de les réduire avec 1 Possibilité : lance le dé (<b>⟦roll⟧</b>), clique <b>⟦applySoak⟧</b>, puis <b>⟦damage⟧</b> s'il en reste." },
   { id: "etats", action: "selectionJeton", aToi: "Clique sur ton jeton : s'il a un état, un bandeau l'explique.", dir: "RIGHT", chap: "survie", si: (c) => c.aScene, cibles: ["#torg-palette:not(.cache)"], titre: "Les états (Déstabilisé, Vulnérable…)",
     texte: "Un état, c'est un petit malus passager. <b>Clic sur ton jeton</b> : un bandeau dit lequel et ce qu'il fait. Il part tout seul. La <b>colonne d'icônes à gauche de l'écran</b>, sous les outils, sert au MJ à poser les états : un clic pose ou enlève l'état sur le jeton sélectionné. <b>Toi, n'y touche pas</b> (sauf si le MJ te le demande) : ce n'est pas une attaque." },

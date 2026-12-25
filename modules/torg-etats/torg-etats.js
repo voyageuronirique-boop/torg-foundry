@@ -1728,7 +1728,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       }
       if (j >= this.etapes.length) return this.terminer();
       if (j < 0) j = 0;
-      this.index = j; this.fait = false; this._absent = false;
+      this.index = j; this.fait = false; this._absent = false; this._manuel = false; this._posVue = null;
+      if (this._replieAuto && this.minimized) { this._replieAuto = false; try { await this.maximize(); } catch (er) {} }
       try {
         const rep = this.etape?.id?.startsWith("choix-") ? "ma-fiche" : this.etape?.id;
         if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, JSON.stringify({ id: rep, essentiel: this.essentiel }));
@@ -1765,6 +1766,35 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     // élément introuvable alors que l'étape en vise un : le panneau dit d'abord comment le faire apparaître
     const absent = !el && !this.fait && (e?.cibles?.length ?? 0) > 0;
     if (absent !== !!this._absent) { this._absent = absent; this.render(); }
+    this.eviterCible(el);
+  }
+  /* Le panneau ne cache jamais ce qu'il montre : s'il chevauche la cible (ou la fiche qui la contient), il part dans
+     un coin libre (bas-droite, bas-gauche, haut-droite, haut-gauche), sinon il se replie. Déplacé à la main : on n'y
+     touche plus jusqu'à l'étape suivante. */
+  eviterCible(el) {
+    try {
+      if (!el || !this.rendered || this.minimized) return;
+      const pos = this.position ?? {};
+      const ici = `${Math.round(pos.left)}|${Math.round(pos.top)}`;
+      if (this._posVue && ici !== this._posVue) { this._manuel = true; }
+      if (this._manuel) return;
+      const zone = (el.closest(".window-app, .application") ?? el).getBoundingClientRect();
+      const p = this.element.getBoundingClientRect();
+      const chevauche = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+      if (!chevauche(p, zone)) { this._posVue = ici; return; }
+      const W = window.innerWidth, H = window.innerHeight, w = p.width, h = p.height, m = 10;
+      const side = document.getElementById("sidebar")?.getBoundingClientRect();
+      const droite = (side && side.width && side.left > W / 2) ? side.left - m : W - m;
+      const coins = [[droite - w, H - h - 90], [70, H - h - 90], [droite - w, m + 40], [70, m + 40]];
+      for (const [left, top] of coins) {
+        const r = { left, top, right: left + w, bottom: top + h };
+        if (left < 0 || top < 0 || r.right > W || r.bottom > H || chevauche(r, zone)) continue;
+        this.setPosition({ left: Math.round(left), top: Math.round(top) });
+        this._posVue = `${Math.round(this.position.left)}|${Math.round(this.position.top)}`;
+        return;
+      }
+      this._replieAuto = true; this.minimize();
+    } catch (e) {}
   }
   reussi() {
     if (this.fait) return;
