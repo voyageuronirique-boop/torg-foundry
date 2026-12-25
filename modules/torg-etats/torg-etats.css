@@ -708,3 +708,7 @@ body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
 .te-menu-chapitres[open] { display: flex; flex-direction: column; gap: 4px; }
 .te-tp-valeur { margin: 0; font-size: 15px; }
 .te-tp-texte { margin: 0; }
+.te-heros .te-heros-liberer { margin-top: 4px; padding: 2px 10px; border-radius: 6px; border: 1px solid #ffd36b; background: #3a2b10; color: #ffd36b; font-weight: bold; cursor: pointer; }
+.te-heros .te-heros-carte.te-pris:has(.te-heros-liberer) { cursor: default; }
+/* Boutons dorés et liste des joueurs : jamais estompés quand nos boutons y sont rangés (Foundry estompe ce coin de l'écran au repos) */
+#players:has(#te-boutons-joueur), #players:has(#te-boutons-joueur).faded-ui { opacity: 1 !important; }

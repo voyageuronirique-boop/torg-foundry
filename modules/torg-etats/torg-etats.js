@@ -1730,7 +1730,7 @@ const CLASSE_PULSE = "te-tuto-pulse";
 class PanneauTuto extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
     id: "te-tuto-panneau", classes: ["te-tuto-panneau-fen"],
-    window: { title: "🎓 Tuto : lis, essaie", icon: "fa-solid fa-graduation-cap", minimizable: true },
+    window: { title: "🎓 Tuto pas à pas", icon: "fa-solid fa-graduation-cap", minimizable: true },
     position: { width: 380, height: "auto" }
   };
   constructor(options = {}) {
@@ -1950,6 +1950,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const choix = String(this.etapes.at(-1)?.id ?? "").startsWith("choix-");   // il reprendra tout seul à la fiche
     try { if (!choix) localStorage.removeItem(CLE_REPRISE); } catch (e) {}
     if (!choix) ui.notifications.info("Tuto terminé. 🎓 Tuto (en haut à gauche) le rouvre quand tu veux.");
+    if (!choix && !game.user.isGM) { try { await game.user.setFlag(MOD, "tutoFini", Date.now()); } catch (e) {} }
     return this.close();
   }
   exit() {
@@ -2266,14 +2267,22 @@ Hooks.once("ready", () => {
   boutonVisite();
   setTimeout(essayerTutoAuto, 4500);
 });
-Hooks.on("updateUser", (u, chg) => {
-  if (!u.isSelf || !("character" in chg) || !chg.character || !tutoVisible()) return;
-  let attend = false; try { attend = localStorage.getItem(`${MOD}.tutoApresChoix`) === "1"; } catch (e) {}
-  if (!attend) return;
-  try { localStorage.removeItem(`${MOD}.tutoApresChoix`); } catch (e) {}
-  if (game.combat?.started) return;   // jamais pendant un combat : « Reprendre » dans 🎓 Tuto
+// Après le choix du personnage : « L'essentiel » reprend tout seul à « Ouvrir ma fiche » si le joueur ne l'a jamais fini
+let _teTutoApresCombat = false;
+function lancerTutoApresChoix() {
+  if (game.combat?.started) { _teTutoApresCombat = true; ui.notifications.info("Le tuto démarrera à la fin du combat (ou tape /tuto)."); return; }
+  if (TUTO_EN_COURS) return;
   setTimeout(() => lancerTuto({ depuis: "ma-fiche", essentiel: true }), 1500);
+}
+Hooks.on("updateUser", (u, chg) => {
+  if (!u.isSelf || !("character" in chg) || !chg.character || !tutoVisible() || game.user.isGM) return;
+  let attend = false; try { attend = localStorage.getItem(`${MOD}.tutoApresChoix`) === "1"; } catch (e) {}
+  try { localStorage.removeItem(`${MOD}.tutoApresChoix`); } catch (e) {}
+  if (!attend && game.user.getFlag(MOD, "tutoFini")) return;
+  lancerTutoApresChoix();
 });
+Hooks.on("deleteCombat", () => { if (_teTutoApresCombat && !game.combat?.started) { _teTutoApresCombat = false; lancerTutoApresChoix(); } });
+Hooks.on("updateCombat", (c, chg) => { if (_teTutoApresCombat && "started" in (chg ?? {}) && !c.started) { _teTutoApresCombat = false; lancerTutoApresChoix(); } });
 const FENETRES_AVANT_TUTO = ["te-ecran", "te-perf", "te-heros"];
 // Lancement automatique : 1re connexion d'un joueur, jamais pendant un combat (il attendra la fin du combat)
 let _teTutoAutoFait = false;
@@ -2633,9 +2642,12 @@ async function executerPrendre(user, a) {
     await user.update({ character: a.id });
     return;
   }
+  // un original dont ce joueur a déjà une copie non abandonnée (attribution retirée par le MJ) : il la retrouve, pas de doublon
+  const sienne = game.actors.find(x => { const f = x.getFlag(MOD, "copiePerso"); return f?.modele === a.uuid && f.joueur === user.id && !x.getFlag(MOD, "ancienPJ"); });
+  if (sienne) { await user.update({ character: sienne.id }); return; }
   return copierPourJoueur(user, a);
 }
-async function executerAbandonner(user, a) {
+async function executerAbandonner(user, a, { parMJ = false } = {}) {
   if (!user || !a || user.character?.id !== a.id) return;
   if (!estCopie(a)) {
     // Jamais un original : on retire seulement l'attribution, sans déplacer ni marquer le personnage
@@ -2654,7 +2666,9 @@ async function executerAbandonner(user, a) {
     [`flags.${MOD}.ancienPJ`]: { joueur: user.id, nomJoueur: user.name, date, xp: valeurXP(a) }
   });
   ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
-    content: `<p>🚪 <b>${user.name}</b> a abandonné <b>${a.name}</b> (${date}). Il est rangé dans <b>Anciens PJ</b>, consultable mais plus jouable. Un nouveau personnage se choisit dans l'onglet Acteurs.</p>` });
+    content: parMJ
+      ? `<p>🔓 Le MJ a libéré <b>${a.name}</b> (joué par <b>${user.name}</b>, ${date}) : la copie est rangée dans <b>Anciens PJ</b>, le pré-tiré est de nouveau disponible.</p>`
+      : `<p>🚪 <b>${user.name}</b> a abandonné <b>${a.name}</b> (${date}). Il est rangé dans <b>Anciens PJ</b>, consultable mais plus jouable. Un nouveau personnage se choisit dans l'onglet Acteurs.</p>` });
 }
 let attenteAttribution = null, minuteurAttente = null;
 function demanderAuMJ(type, actorId, extra = {}) {
@@ -2913,23 +2927,25 @@ function prisPar(a, pourUser) {
     const c = persoActuel(u);
     if (c && (c.id === a.id || c.getFlag(MOD, "copiePerso")?.modele === a.uuid)) return u;
   }
-  const copie = game.actors.find(x => { const f = x.getFlag(MOD, "copiePerso"); return f?.modele === a.uuid && f.joueur !== pourUser?.id && !x.getFlag(MOD, "ancienPJ"); });
-  return copie ? (game.users.get(copie.getFlag(MOD, "copiePerso").joueur) ?? null) : null;
+  // une copie qui n'est plus le personnage de personne (abandonnée, attribution retirée par le MJ) ne bloque pas le pré-tiré
+  return null;
 }
+// une « phrase » qui n'en est pas une (« Jour Un — prétirés — niveau Aucun ») : rien
+const phraseUtile = (t) => (t && t.length >= 25 && !/niveau|pr[ée]-?tir/i.test(t)) ? t : "";
 function phraseHeros(a, user) {
   try {
     const p = globalThis.TorgScenarios?.accrochePour?.(a);
-    if (p && p.testUserPermission(user, "OBSERVER")) { const t = texteCourt(p.text?.content); if (t) return t; }
+    if (p && p.testUserPermission(user, "OBSERVER")) { const t = phraseUtile(texteCourt(p.text?.content)); if (t) return t; }
   } catch (e) {}
   // champs de description déjà utilisés par nos modules sur les fiches Torg (lus avec prudence : absents = rien)
   const d = a.system?.details ?? {};
-  for (const champ of [d.background, d.description]) if (typeof champ === "string") { const t = texteCourt(champ); if (t) return t; }
+  for (const champ of [d.background, d.description]) if (typeof champ === "string") { const t = phraseUtile(texteCourt(champ)); if (t) return t; }
   return "";
 }
 function listeHerosPour(user) {
   return originauxPretires().map(a => {
     const p = prisPar(a, user);
-    return { id: a.id, nom: a.name, img: a.img || "icons/svg/mystery-man.svg", phrase: phraseHeros(a, user), pris: p ? p.name : null };
+    return { id: a.id, nom: a.name, img: a.img || "icons/svg/mystery-man.svg", phrase: phraseHeros(a, user), pris: p ? p.name : null, prisId: p ? p.id : null };
   });
 }
 let _teHeros = null;           // dernière liste reçue (null = inconnue)
@@ -2977,7 +2993,7 @@ class FenetreHeros extends foundry.applications.api.ApplicationV2 {
   async _renderHTML() {
     const cartes = this.liste.map(h => {
       const pris = !!h.pris, att = this.attente === h.id;
-      const bas = pris ? `<span class="te-heros-etat">Pris par ${echapper(h.pris)}</span>`
+      const bas = pris ? `<span class="te-heros-etat">Pris par ${echapper(h.pris)}</span>${this.apercu && h.prisId ? `<span class="te-heros-liberer" role="button" data-liberer="${echapper(h.prisId)}" data-nom="${echapper(h.nom)}"><i class="fa-solid fa-lock-open"></i> Libérer</span>` : ""}`
         : att ? `<span class="te-heros-etat"><i class="fa-solid fa-hourglass-half"></i> Demande au MJ…</span>`
         : `<span class="te-heros-jouer">Jouer ce héros</span>`;
       return `<button type="button" class="te-heros-carte${pris ? " te-pris" : ""}${att ? " te-attente-heros" : ""}" data-heros="${echapper(h.id)}" ${pris || this.attente ? "disabled" : ""}>
@@ -2994,6 +3010,23 @@ class FenetreHeros extends foundry.applications.api.ApplicationV2 {
   _replaceHTML(result, content) {
     content.innerHTML = result;
     content.querySelectorAll("[data-heros]").forEach(b => b.addEventListener("click", () => this.choisir(b.dataset.heros)));
+    // MJ : « Libérer » un pré-tiré pris (la carte est désactivée : on écoute sur le conteneur)
+    content.querySelectorAll("[data-liberer]").forEach(x => { const carte = x.closest(".te-heros-carte"); if (carte) carte.disabled = false; });
+    content.addEventListener("click", (ev) => {
+      const x = ev.target.closest?.("[data-liberer]"); if (!x) return;
+      ev.preventDefault(); ev.stopPropagation(); this.liberer(x.dataset.liberer, x.dataset.nom);
+    }, true);
+  }
+  async liberer(userId, nom) {
+    if (!game.user.isGM) return;
+    const u = game.users.get(userId), a = u ? persoActuel(u) : null;
+    if (!u || !a) return ui.notifications.info("Ce héros n'est déjà plus pris.");
+    const ok = await foundry.applications.api.DialogV2.confirm({ window: { title: "Libérer ce pré-tiré ?", icon: "fa-solid fa-lock-open" },
+      content: `<p><b>${echapper(u.name)}</b> ne jouera plus <b>${echapper(a.name)}</b>. Sa copie n'est pas supprimée : elle part dans <b>Anciens PJ</b>. Le pré-tiré « ${echapper(nom)} » redevient disponible.</p>`,
+      yes: { label: "Libérer", icon: "fa-solid fa-lock-open" }, no: { label: "Annuler", default: true }, rejectClose: false });
+    if (!ok) return;
+    try { await executerAbandonner(u, a, { parMJ: true }); } catch (e) { console.warn("Torg-MJ | libérer un pré-tiré", e); ui.notifications.error("Impossible de libérer ce pré-tiré (voir la console F12)."); }
+    this.liste = listeHerosPour(game.user); this.render();
   }
   choisir(id) {
     if (this.apercu) return ui.notifications.info("Aperçu MJ : rien n'est attribué.");
@@ -3041,12 +3074,28 @@ Hooks.on("updateUser", (u, chg) => { if (u.isSelf && chg.character) foundry.appl
 // Ouverture automatique : file des fenêtres de connexion (langue → écran → qualité graphique → héros → tuto)
 let _teHerosEnCours = false;   // le tuto automatique attend tant que c'est vrai
 let _teHerosAutoFait = false;
-let _teHerosEssais = 0;
+let _teHerosEssais = 0, _teHerosReessais = 0;
+/* La fenêtre de Foundry « Configuration du joueur » (choix du personnage) s'ouvre seule à la connexion d'un joueur sans
+   personnage : si des pré-tirés sont proposés, elle est refermée au profit de « Choisis ton héros ». Ouverte par le
+   joueur (clic sur la liste des joueurs ou un menu), elle reste. */
+const _teChargeA = Date.now();
+let _teClicJoueurs = 0;
+document.addEventListener("pointerdown", (ev) => { try { if (ev.target?.closest?.("#players, #context-menu, .context-menu, nav")) _teClicJoueurs = Date.now(); } catch (e) {} }, true);
+Hooks.on("renderUserConfig", async (app) => {
+  try {
+    if (game.user.isGM || !actif("choixHeros") || persoActuel()) return;
+    if (app?.document?.id !== game.user.id) return;
+    if (Date.now() - _teChargeA > 90000 || Date.now() - _teClicJoueurs < 3000) return;   // seulement l'ouverture automatique
+    const liste = _teHeros?.length ? _teHeros : await majListeHeros();
+    if (!liste?.length) return;   // pas de pré-tirés : la fenêtre de Foundry reste le moyen de choisir
+    await app.close();
+    if (!foundry.applications.instances?.get("te-heros")?.rendered) { _teHerosAutoFait = false; setTimeout(essayerHerosAuto, 500); }
+  } catch (e) { console.warn("Torg-MJ | configuration du joueur", e); }
+});
 async function essayerHerosAuto() {
   const fin = () => { _teHerosEnCours = false; };
   if (game.user.isGM || _teHerosAutoFait || !actif("choixHeros") || persoActuel()) return fin();
-  if (!game.users.activeGM) return fin();      // réessayé à l'arrivée du MJ
-  if (game.combat?.started) return fin();       // réessayé à la fin du combat
+  if (!game.users.some(u => u.isGM && u.active)) return fin();      // réessayé à l'arrivée du MJ
   const attendre = () => { if (++_teHerosEssais > 90) return fin(); _teHerosEnCours = true; setTimeout(essayerHerosAuto, 2000); };
   if (_teLangueEnCours || Date.now() - _teLangueFiniA < 3000) return attendre();
   try { if (!game.settings.get(MOD, "perfDemande") && !game.settings.get(MOD, "perfProfil")) return attendre(); } catch (e) {}
@@ -3054,7 +3103,9 @@ async function essayerHerosAuto() {
   if (TUTO_EN_COURS) return fin();             // un tuto tourne déjà : pas deux fenêtres (bouton dans l'onglet Acteurs)
   _teHerosAutoFait = true;   // posé avant l'attente : pas deux ouvertures en même temps
   const ouverte = await ouvrirChoixHeros();
-  _teHerosAutoFait = ouverte || _teHeros !== null;   // MJ muet (liste inconnue) : on réessaiera à son arrivée
+  _teHerosAutoFait = ouverte || _teHeros !== null;
+  // MJ connecté mais pas de réponse (liste inconnue) : on réessaie toutes les 10 s, 6 fois
+  if (!_teHerosAutoFait && (_teHerosReessais = (_teHerosReessais ?? 0) + 1) <= 6) { _teHerosEnCours = true; setTimeout(essayerHerosAuto, 10000); return; }
   fin();   // fenêtre ouverte : le tuto attend sa fermeture (FENETRES_AVANT_TUTO)
 }
 Hooks.once("ready", () => {
