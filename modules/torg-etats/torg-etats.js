@@ -1685,14 +1685,15 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const absent = this._absent
       ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ${iconesEcran(libelles(e.siAbsent ?? (e.prep === "fiche"
         ? "ouvre ta fiche : bouton <i class='fa-solid fa-id-card'></i>, en bas à gauche (ou <b>Maj+F</b>), onglet <b>⟦stats⟧</b>." : "fais apparaître l'élément dont parle l'étape.")))}</p>` : "";
-    const etat = !e.action ? "" : this.fait ? `<p class="te-tp-etat te-ok">✓ Bravo !</p>` : `<p class="te-tp-etat">⏳ En attente de ton action…</p>`;
+    // déroulé : le joueur fait l'action (✓ détecté), coche lui-même « OK, j'ai compris », puis clique Suivant
+    const etat = !e.action ? "" : this.fait ? `<p class="te-tp-etat te-ok">✓ Bravo, c'est fait !</p>` : `<p class="te-tp-etat">⏳ À toi de le faire…</p>`;
+    const caseCompris = (!e.action || this.fait)
+      ? `<label class="te-tp-compris"><input type="checkbox" data-tp-compris ${this.compris ? "checked" : ""}> OK, j'ai compris</label>` : "";
     const dernier = this.index >= this.etapes.length - 1;
-    const principal = e.action
-      ? `<button type="button" data-tp="suivant"><i class="fa-solid fa-forward"></i> ${dernier ? "Terminer" : "Suivant (passer)"}</button>`
-      : `<button type="button" data-tp="suivant" class="te-tp-principal"><i class="fa-solid fa-check"></i> ${dernier ? "Terminer" : "J'ai compris"}</button>`;
+    const principal = `<button type="button" data-tp="suivant" class="te-tp-principal" ${this.compris ? "" : "disabled"}><i class="fa-solid fa-forward"></i> ${dernier ? "Terminer" : "Suivant"}</button>`;
     return `<div class="te-tp">
       <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.index + 1} / ${this.etapes.length}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
-      ${img}<p class="te-tp-texte">${texte}</p>${absent}${aToi}${sansEnnemi}${etat}
+      ${img}<p class="te-tp-texte">${texte}</p>${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
       <div class="te-tp-boutons">
         <button type="button" data-tp="precedent" ${this.index === 0 ? "disabled" : ""}><i class="fa-solid fa-backward"></i> Précédent</button>
         ${principal}
@@ -1701,18 +1702,24 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
         <button type="button" data-tp="chapitre"><i class="fa-solid fa-forward-fast"></i> Passer ce chapitre</button>
         <button type="button" data-tp="replier"><i class="fa-solid fa-window-minimize"></i> Replier</button>
         <button type="button" data-tp="fermer"><i class="fa-solid fa-xmark"></i> Fermer</button>
-      </div></div>`;
+      </div>
+      <a class="te-tp-passer" data-tp="passer">passer cette étape</a></div>`;
   }
   _replaceHTML(result, content) {
     content.innerHTML = result;
     content.querySelectorAll("[data-tp]").forEach(b => b.addEventListener("click", () => {
       const a = b.dataset.tp;
-      if (a === "suivant") this.aller(this.index + 1);
+      if (a === "suivant") { if (this.compris) this.aller(this.index + 1); }
+      else if (a === "passer") this.aller(this.index + 1);
       else if (a === "precedent") this.aller(this.index - 1);
       else if (a === "chapitre") { const c = this.etape?.chap; let j = this.index + 1; while (j < this.etapes.length && this.etapes[j].chap === c && this.etapes[j].id !== "fin") j++; this.aller(j); }
       else if (a === "replier") this.minimize();
       else if (a === "fermer") this.exit();
     }));
+    content.querySelector("[data-tp-compris]")?.addEventListener("change", (ev) => {
+      this.compris = !!ev.currentTarget.checked;
+      const b = content.querySelector('[data-tp="suivant"]'); if (b) b.disabled = !this.compris;
+    });
     content.querySelector("[data-agrandir]")?.addEventListener("click", (ev) => {
       try { const IP = foundry.applications?.apps?.ImagePopout ?? globalThis.ImagePopout; new IP({ src: ev.currentTarget.src, window: { title: this.etape?.titre ?? "Tuto" } }).render({ force: true }); } catch (e) {}
     });
@@ -1736,7 +1743,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       }
       if (j >= this.etapes.length) return this.terminer();
       if (j < 0) j = 0;
-      this.index = j; this.fait = false; this._absent = false; this._manuel = false; this._posVue = null;
+      this.index = j; this.fait = false; this.compris = false; this._absent = false; this._manuel = false; this._posVue = null;
       if (this._replieAuto && this.minimized) { this._replieAuto = false; try { await this.maximize(); } catch (er) {} }
       try {
         const rep = this.etape?.id?.startsWith("choix-") ? "ma-fiche" : this.etape?.id;
@@ -1816,9 +1823,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     if (this.fait) return;
     this.fait = true;
     this.arreterEtape({ garderCible: true });
-    this.render();
-    const i = this.index;
-    this._suite = setTimeout(() => { if (this.index === i && this.rendered) this.aller(i + 1); }, 1500);
+    this.render();   // plus de passage automatique : le joueur coche « OK, j'ai compris » puis Suivant
   }
   arreterEtape({ garderCible = false } = {}) {
     for (const [nom, id] of this._hooks) { try { Hooks.off(nom, id); } catch (e) {} }
@@ -1862,6 +1867,9 @@ Hooks.on("updateCombat", (c, chg) => { if ("started" in (chg ?? {}) && c?.starte
 async function lancerPanneau({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
   try {
     try { if (TUTO_EN_COURS) { TUTO_EN_COURS._teFini = true; TUTO_EN_COURS._fini = true; await TUTO_EN_COURS.exit(); } } catch (e) {}
+    // aucune visite guidée Foundry en cours, ni sa couche qui capte les clics : le panneau ne bloque rien
+    try { const T = foundry.nue?.Tour; const t = T?.activeTour; if (t) t.exit?.(); } catch (e) {}
+    try { if (!foundry.nue?.Tour?.activeTour) document.querySelectorAll(".tour-overlay, .tour-fadeout").forEach(x => x.remove()); } catch (e) {}
     const sansPerso = !game.user.isGM && !game.user.character;
     const etapes = construireParcours({ chapitre, depuis, essentiel, sansPerso });
     try { if (sansPerso && !chapitre && !depuis) localStorage.setItem(`${MOD}.tutoApresChoix`, "1"); } catch (e) {}
