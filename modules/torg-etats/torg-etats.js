@@ -1544,6 +1544,8 @@ function messageTest(m, types) {
   return auteurDe(m) === game.user.id && m?.type === "action" && types.includes(m?.system?.testType);
 }
 const ongletDroite = (tab) => ({ poll: () => ui.sidebar?.tabGroups?.primary === tab && ui.sidebar?.expanded !== false });
+// le groupe d'onglets de la fiche porte le nom du type d'acteur (« stormknight ») dans le système
+const ongletDeFiche = (s) => { if (!s) return null; const g = s.tabGroups ?? {}; return g[monPerso()?.type] ?? Object.values(g)[0] ?? null; };
 const lireAjust = () => document.querySelector("#te-ajust .te-aj-val")?.textContent?.trim() ?? null;
 const DECLENCHEURS = {
   sos: { hooks: { renderApplicationV2: (app) => app?.id === "te-ou-est" } },
@@ -1565,8 +1567,8 @@ const DECLENCHEURS = {
   multiAction: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && m?.type === "action" && Number(m?.system?.multiModifier) < 0 } },
   multiCible: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && m?.type === "action" && (Number(m?.system?.targetsModifier) < 0 || (m?.system?.targets?.length ?? 0) > 1) } },
   cibler: { hooks: { targetToken: (u, t, on) => u?.id === game.user.id && !!on && !t?.document?.isOwner } },
-  ongletFiche: { init: () => ({ t: monPerso()?.sheet?.tabGroups?.primary ?? null }), poll: (e) => {
-    const s = monPerso()?.sheet; const t = s?.rendered ? s.tabGroups?.primary : null;
+  ongletFiche: { init: () => ({ t: ongletDeFiche(monPerso()?.sheet) }), poll: (e) => {
+    const s = monPerso()?.sheet; const t = s?.rendered ? ongletDeFiche(s) : null;
     if (!e.t) { e.t = t; return false; }
     return !!t && t !== e.t; } },
   aideFiche: { poll: () => !!document.querySelector(".te-aide-fenetre") },
@@ -1589,14 +1591,19 @@ function ennemiVisible() {
 const TYPES_AXIOMES = new Set(["armor", "shield", "gear", "implant", "firearm", "meleeweapon", "missileweapon", "heavyweapon", "ammunition", "spell", "miracle", "psionicpower"]);
 function rapportFiche(a = monPerso()) {
   if (!a) return { ok: false, lignes: ["Tu n'as pas encore de personnage."], html: "<p class='te-tp-note'>Tu n'as pas encore de personnage.</p>", texte: "pas de personnage" };
-  const pb = [], infos = [];
+  const pb = [], infos = [], aVoir = [];
   const cosm = a.system?.other?.cosm;
   if (!cosm || cosm === "none") pb.push("Aucun <b>cosm</b> (réalité d'origine) n'est choisi sur ta fiche.");
   for (const it of a.items ?? []) {
     if (!TYPES_AXIOMES.has(it.type)) continue;
-    const ax = it.system?.axioms ?? {};
-    const vals = ["tech", "magic", "social", "spirit"].map(k => Number(ax[k]) || 0);
-    if (vals.every(v => v === 0)) pb.push(`<b>${echapper(it.name)}</b> : aucun axiome renseigné (Tech, Magie, Social, Esprit à 0).`);
+    const ax = it.system?.axioms ?? {}, n = (k) => Number(ax[k]) || 0, nom = `<b>${echapper(it.name)}</b>`;
+    const pouvoir = { spell: ["magic", "Magie"], miracle: ["spirit", "Esprit"], psionicpower: ["social", "Social"] }[it.type];
+    if (pouvoir) { if (n(pouvoir[0]) <= 0) pb.push(`${nom} : axiome ${pouvoir[1]} manquant (à 0).`); }
+    else if (["tech", "magic", "social", "spirit"].every(k => n(k) === 0)) {
+      if (it.type === "ammunition" || /mains nues|unarmed|morsure|griff|bite|claw|souffle|breath|corne|queue|poing/i.test(it.name ?? ""))
+        aVoir.push(`${nom} : aucun axiome (normal pour une arme naturelle ou des munitions ? à voir avec le MJ).`);
+      else pb.push(`${nom} : aucun axiome renseigné (Tech, Magie, Social, Esprit à 0).`);
+    }
     const c = casContra(it);
     if (c) infos.push(`<b>${echapper(it.name)}</b> : en contradiction (cas ${echapper(c)}) avec la réalité où tu es.`);
   }
@@ -1605,11 +1612,12 @@ function rapportFiche(a = monPerso()) {
   const html = pb.length
     ? `<div class="te-verif te-verif-ko"><p><b>⚠ À corriger :</b></p><ul>${pb.map(x => `<li>${x}</li>`).join("")}</ul><p>👉 <b>Montre ta fiche au MJ</b> : il a reçu ce rapport.</p></div>`
     : `<div class="te-verif te-verif-ok"><p><b>✓ Ta fiche est prête</b> (cosm : ${echapper(nomCosm)}).</p></div>`;
+  const htmlVoir = aVoir.length ? `<div class="te-verif"><p><b>À vérifier :</b></p><ul>${aVoir.map(x => `<li>${x}</li>`).join("")}</ul></div>` : "";
   const htmlInfos = infos.length ? `<div class="te-verif"><p>À savoir (le système le signale, rien à corriger forcément) :</p><ul>${infos.map(x => `<li>${x}</li>`).join("")}</ul></div>` : "";
   const brut = (t) => t.replace(/<[^>]+>/g, "");
-  return { ok: !pb.length, html: html + htmlInfos, texte: pb.length ? `fiche de ${a.name} : ${pb.map(brut).join(" ; ")}` : `fiche de ${a.name} prête (cosm : ${nomCosm})` };
+  return { ok: !pb.length, html: html + htmlVoir + htmlInfos, texte: pb.length ? `fiche de ${a.name} : ${pb.map(brut).join(" ; ")}` : `fiche de ${a.name} prête (cosm : ${nomCosm})` };
 }
-function envoyerRapportFiche(r) { try { if (!game.user.isGM) remonterAuMJ(`🩺 ${r.texte}`, { type: "warning" }); } catch (e) {} }
+function envoyerRapportFiche(r) { try { if (!game.user.isGM) remonterAuMJ(`🩺 ${r.texte}`, { type: "warning", forcer: true }); } catch (e) {} }
 async function verifierMaFiche() {
   const r = rapportFiche();
   envoyerRapportFiche(r);
@@ -1734,6 +1742,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
         const rep = this.etape?.id?.startsWith("choix-") ? "ma-fiche" : this.etape?.id;
         if (rep && rep !== "bienvenue" && rep !== "fin") localStorage.setItem(CLE_REPRISE, JSON.stringify({ id: rep, essentiel: this.essentiel }));
       } catch (er) {}
+      if (this._fini || this._ferme) return;
       await this.render({ force: true });
       this.demarrerEtape();
     } finally { this._occupe = false; }
@@ -1774,6 +1783,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
   eviterCible(el) {
     try {
       if (!el || !this.rendered || this.minimized) return;
+      if (this._replieAuto) { this._manuel = true; this._replieAuto = false; return; }
       const pos = this.position ?? {};
       const ici = `${Math.round(pos.left)}|${Math.round(pos.top)}`;
       if (this._posVue && ici !== this._posVue) { this._manuel = true; }
@@ -1786,14 +1796,20 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       const side = document.getElementById("sidebar")?.getBoundingClientRect();
       const droite = (side && side.width && side.left > W / 2) ? side.left - m : W - m;
       const coins = [[droite - w, H - h - 90], [70, H - h - 90], [droite - w, m + 40], [70, m + 40]];
-      for (const [left, top] of coins) {
-        const r = { left, top, right: left + w, bottom: top + h };
-        if (left < 0 || top < 0 || r.right > W || r.bottom > H || chevauche(r, zone)) continue;
-        this.setPosition({ left: Math.round(left), top: Math.round(top) });
-        this._posVue = `${Math.round(this.position.left)}|${Math.round(this.position.top)}`;
-        return;
+      // coin libre, sinon le coin qui chevauche le moins la cible (petit écran : jamais de repli en boucle)
+      const surface = (r) => Math.max(0, Math.min(r.right, zone.right) - Math.max(r.left, zone.left)) * Math.max(0, Math.min(r.bottom, zone.bottom) - Math.max(r.top, zone.top));
+      let meilleur = null;
+      for (const [l0, t0] of coins) {
+        const left = Math.max(0, Math.min(W - w, l0)), top = Math.max(0, Math.min(H - h, t0));
+        const r = { left, top, right: left + w, bottom: top + h }, s2 = surface(r);
+        if (!meilleur || s2 < meilleur.s) meilleur = { left, top, s: s2 };
+        if (s2 === 0) break;
       }
-      this._replieAuto = true; this.minimize();
+      if (meilleur) {
+        this.setPosition({ left: Math.round(meilleur.left), top: Math.round(meilleur.top) });
+        this._posVue = `${Math.round(this.position.left)}|${Math.round(this.position.top)}`;
+        if (meilleur.s > 0) this._manuel = true;   // pas mieux possible : on ne bouge plus jusqu'à l'étape suivante
+      }
     } catch (e) {}
   }
   reussi() {
@@ -1831,8 +1847,15 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     this._fini = true;
     return this.close();
   }
-  async close(options) { this.nettoyer(); return super.close(options); }
+  async close(options) { this._ferme = true; this.nettoyer(); return super.close(options); }
 }
+// Le MJ coupe le tuto (case « tuto » des Fonctions, ou le réglage du monde) : un panneau ouvert se ferme
+Hooks.on("updateSetting", (reglage) => {
+  try {
+    if (![`${MOD}.fonctions`, `${MOD}.visiteGuidee`].includes(reglage?.key)) return;
+    if (!tutoActif() && TUTO_EN_COURS) { TUTO_EN_COURS._teFini = true; TUTO_EN_COURS._fini = true; TUTO_EN_COURS.exit(); }
+  } catch (e) {}
+});
 // Combat qui démarre : le panneau se replie (il reste là, le joueur le rouvre d'un clic)
 Hooks.on("updateCombat", (c, chg) => { if ("started" in (chg ?? {}) && c?.started && TUTO_EN_COURS instanceof PanneauTuto && !TUTO_EN_COURS.minimized) { try { TUTO_EN_COURS.minimize(); } catch (e) {} } });
 
