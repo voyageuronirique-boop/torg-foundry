@@ -1762,9 +1762,9 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       if (v) bloc = `<p class="te-tp-valeur">${v()}</p>`;
     }
     const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi)).replace(/⟪competence⟫/g, echapper(_teNomCompetence || "celle que tu veux"))}</p>` : "";
-    const essai = !ETAPES_ENNEMI.has(e.id) ? "" : surSceneEssai()
-      ? `<p class="te-tp-note">🎯 Tu es sur la <b>scène d'essai</b> : les ennemis encaissent beaucoup, vas-y, tape !</p>`
-      : `<p class="te-tp-note">🎯 Sur la scène d'essai du MJ, les ennemis encaissent beaucoup : vas-y, tape !</p>`;
+    const essai = !(ETAPES_ENNEMI.has(e.id) || e.id === "action-multiple") ? "" : surSceneEssai()
+      ? `<p class="te-tp-note">🎯 Ici, on est sur une <b>scène d'entraînement</b> : elle n'a rien à voir avec l'histoire ni l'aventure, les ennemis sont là pour t'entraîner (ils encaissent beaucoup exprès). Vas-y, tape !</p>`
+      : `<p class="te-tp-note">🎯 Pour t'entraîner, le MJ a une <b>scène d'entraînement</b> : elle n'a rien à voir avec l'histoire ni l'aventure, les ennemis y encaissent beaucoup exprès.</p>`;
     const requis = ENNEMIS_REQUIS[e.id] ?? 1;
     const sansEnnemi = (ETAPES_ENNEMI.has(e.id) && ennemisVisibles().length < requis
       ? `<p class="te-tp-note">${requis > 1 ? `Il faut ${requis} ennemis visibles sur la carte` : "Pas d'ennemi visible sur la carte"} : demande au MJ d'en poser, ou clique <b>passer cette étape</b> (en bas du panneau).</p>` : "") + essai;

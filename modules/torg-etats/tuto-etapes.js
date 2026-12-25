@@ -30,7 +30,7 @@ export const ETAPES_TUTO = [
   /* ---------- Les repères ---------- */
   { id: "bienvenue", chap: "reperes", titre: "Bienvenue ! Le tuto de la première heure",
     aToi: "Ici, rien à faire : coche <b>OK, j'ai compris</b>, puis clique <b>Suivant</b>.",
-    texte: "Je te montre <b>où est chaque chose</b>, une chose à la fois. À chaque étape : fais ce qui est marqué <b>👉 À toi</b> (un ✓ apparaît), coche <b>OK, j'ai compris</b>, puis clique <b>Suivant</b>. <b>Fermer</b>, en bas du panneau, arrête le tuto. Rien sur l'histoire : ça, c'est le MJ." },
+    texte: "Je te montre <b>où est chaque chose</b>, une chose à la fois. À chaque étape : fais ce qui est marqué <b>👉 À toi</b> (un ✓ apparaît), coche <b>OK, j'ai compris</b>, puis clique <b>Suivant</b>. <b>Fermer</b>, en bas du panneau, arrête le tuto. Le tuto t'apprend l'interface et les règles, jamais l'histoire : ça, c'est le MJ." },
   { id: "bouton-tuto", dir: "UP", chap: "reperes", requis: true, cibles: ["#te-tuto-boutons .te-tuto-btn", "#te-tuto-boutons"], titre: "Le bouton 🎓 Tuto",
     aToi: "Repère le bouton <b>🎓 Tuto</b> que montre la flèche, en haut à gauche (ne clique pas maintenant), puis coche la case.",
     texte: "<b>En haut à gauche de l'écran</b>, sous la barre des scènes, juste au-dessus de la liste des joueurs : <b>🎓 Tuto</b> rouvre ce guide quand tu veux (ou tape <b>/tuto</b> dans le chat)." },
