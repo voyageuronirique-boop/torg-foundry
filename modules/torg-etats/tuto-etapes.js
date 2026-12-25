@@ -46,6 +46,9 @@ export const ETAPES_TUTO = [
   /* ---------- Ma fiche et mes jets ---------- */
   { id: "ma-fiche", action: "ouvrirFiche", aToi: "Clique le bouton <i class='fa-solid fa-id-card'></i>, en bas à gauche (ou <b>Maj+F</b>).", dir: "UP", chap: "fiche", requis: true, cibles: ["#te-boutons-joueur .te-ma-fiche"], titre: "Ouvrir ma fiche",
     texte: "Le bouton <i class='fa-solid fa-id-card'></i> <b>Ma fiche</b>, en bas à gauche, dans la <b>rangée de boutons dorés</b> juste au-dessus de la liste des joueurs (ou <b>Maj+F</b>), ouvre ta fiche de personnage. Je l'ouvre pour toi à l'étape suivante.", textePanneau: "Le bouton <i class='fa-solid fa-id-card'></i> <b>Ma fiche</b>, en bas à gauche, dans la <b>rangée de boutons dorés</b> juste au-dessus de la liste des joueurs (ou <b>Maj+F</b>), ouvre ta fiche de personnage." },
+  { id: "verif-fiche", chap: "fiche", si: (c) => c.aPerso, verif: true, titre: "Ta fiche est-elle prête ?",
+    aToi: "Lis le résultat. S'il y a un problème, montre ta fiche au MJ (il a reçu le même rapport), puis « J'ai compris ».",
+    texte: "Je vérifie ta fiche : ta réalité d'origine (cosm) et les axiomes de ton équipement. Pour revoir ce contrôle : <b>🆘 → Vérifier ma fiche</b>." },
   { id: "fiche", action: "reduireFiche", aToi: "Réduis ta fiche : <b>double-clic sur sa barre de titre</b>, puis encore un double-clic pour la rouvrir.", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true, cibles: [(c) => c.fiche], titre: "Ta fiche",
     texte: "La voici. Coupée ou trop petite ? Appuie sur <b>F11</b> (plein écran), puis <b>Ctrl et −</b> une ou deux fois ; <b>tire le coin en bas à droite</b> pour l'agrandir. <b>Ctrl+0</b> seulement si tu avais trop zoomé. Si ta fiche est <b>en anglais</b>, accepte la question « Passer en français ? » (ou 🆘 → 🇫🇷 Passer en français), ou demande au MJ." },
   { id: "attributs", action: "jetAttribut", aToi: "Clique sur un attribut (par exemple <b>Esprit</b>), puis <b>⟦roll⟧</b> en bas de la fenêtre qui s'ouvre.", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
@@ -66,6 +69,14 @@ export const ETAPES_TUTO = [
   { id: "icones-attaque", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
     cibles: [F(".weapons-list.block .item-attackRoll"), F(".weapons-list.block .item-powerRoll"), F(".weapons-list.block")], titre: "Les icônes de tes attaques",
     texte: "Au bout de chaque ligne, <b>une seule icône lance l'attaque</b> (surlignée ici, sur ta première arme) :<br><i class='fa-solid fa-gun'></i> arme à feu ou arme lourde · <i class='fa-solid fa-crosshairs'></i> arme de jet (arc, fronde…) · <i class='fa-solid fa-khanda'></i> arme de mêlée · <i class='fa-solid fa-hand-fist'></i> autre attaque · <i class='fas fa-dice-d20'></i> sort, miracle ou pouvoir psi (un <i class='fas fa-dice-d20'></i> à la place d'une arme, c'est aussi le bouton d'attaque).<br><b>À mains nues</b> : le mot <b>⟦unarmed⟧</b>, en haut de la liste des attaques, ou le poing <i class='fa-solid fa-hand-fist'></i> au bout de la ligne « Attaque à mains nues » si ta fiche en a une.<br>Les autres icônes <b>ne lancent rien</b> : <i class='fa-solid fa-bolt'></i> test de contradiction (seulement si le MJ le demande) · <i class='fas fa-edit'></i> modifier · <i class='fa-solid fa-rotate-right'></i> recharger · <i class='fas fa-trash'></i> supprimer (n'y touche pas)." },
+  { id: "action-multiple", action: "multiAction", chap: "combat", si: (c) => c.aPerso, prep: "fiche",
+    cibles: [".test-dialog label.checkbox:has(input[name=multiModifier][value='-2'])", ".test-dialog input[name=multiModifier][value='-2']", F(".skills.block .skill-roll"), F(".skill-roll")], titre: "Essaie : une action multiple",
+    aToi: "Clique une compétence pour ouvrir la fenêtre de jet, clique <b>2</b> dans <b>Actions</b> (malus d'actions multiples), puis <b>⟦roll⟧</b>. Pour l'essai, pas besoin de finir le round.",
+    texte: "Faire <b>deux actions</b> dans le même tour est permis, avec un malus sur chacune : 2 actions −2, 3 actions −4, 4 actions −6. Dans la fenêtre de jet, bloc <b>Malus d'actions multiples</b> (la flèche le montre quand la fenêtre est ouverte)." },
+  { id: "cible-multiple", action: "multiCible", chap: "combat", si: (c) => c.aPerso && c.aScene, prep: "fiche",
+    cibles: [".test-dialog label.checkbox:has(input[name=targetsModifier][value='-2'])", ".test-dialog input[name=targetsModifier][value='-2']", F(".weapons-list.block .item-attackRoll"), F(".interaction-attack")], titre: "Essaie : deux cibles d'un coup",
+    aToi: "Cible <b>deux</b> ennemis (Ctrl + clic sur l'un, puis Ctrl + clic sur l'autre : les deux ont des flèches), clique l'icône d'attaque de ton arme, vérifie <b>2</b> dans <b>Cibles</b>, puis <b>⟦roll⟧</b>. Pas besoin de finir le round.",
+    texte: "Une seule action contre <b>plusieurs cibles</b> : malus de 2 cibles −2, 3 −4, 4 −6, 5 −8, 6 −10 (la case se règle seule d'après tes cibles ; une arme à Explosion compte pour une). <b>Les deux malus se cumulent</b> : deux actions, chacune sur deux cibles = −4." },
   /* ---------- Interactions ---------- */
   { id: "interactions", chap: "interactions", si: (c) => c.aPerso, prep: "fiche",
     cibles: [F(".interaction-attack-list")], titre: "Les interactions : aussi fortes qu'une attaque",
@@ -139,7 +150,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "icones-attaque", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "verif-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "icones-attaque", "action-multiple", "cible-multiple", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [
@@ -159,6 +170,7 @@ export const ETAPES_CHOIX_PERSO = [
 // Liste « 🆘 Où est… ? » : chaque entrée dit quoi faire (ouvrir, centrer) et quoi surligner
 export const OU_EST = [
   { id: "heros", label: "🦸 Choisir mon héros", icone: "fa-user-plus", faire: "heros", cibles: [] },
+  { id: "verif", label: "🩺 Vérifier ma fiche", icone: "fa-stethoscope", faire: "verif", cibles: [] },
   { id: "fiche", label: "Ma fiche", icone: "fa-id-card", faire: "fiche", cibles: [(c) => c.fiche] },
   { id: "jeton", label: "Mon jeton", icone: "fa-chess-pawn", faire: "jeton", cibles: [(c) => c.pastille] },
   { id: "cartes", label: "Mes cartes", icone: "fa-layer-group", faire: "main", cibles: [] },

@@ -1561,6 +1561,9 @@ const DECLENCHEURS = {
   jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) } },
   attaque: { hooks: { createChatMessage: (m) => messageTest(m, ["attack", "power", "interactionAttack"]) } },
   interaction: { hooks: { createChatMessage: (m) => messageTest(m, ["interactionAttack"]) } },
+  // champs du message de test du système : system.multiModifier (actions) et system.targetsModifier (cibles), négatifs si malus
+  multiAction: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && m?.type === "action" && Number(m?.system?.multiModifier) < 0 } },
+  multiCible: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && m?.type === "action" && (Number(m?.system?.targetsModifier) < 0 || (m?.system?.targets?.length ?? 0) > 1) } },
   cibler: { hooks: { targetToken: (u, t, on) => u?.id === game.user.id && !!on && !t?.document?.isOwner } },
   ongletFiche: { init: () => ({ t: monPerso()?.sheet?.tabGroups?.primary ?? null }), poll: (e) => {
     const s = monPerso()?.sheet; const t = s?.rendered ? s.tabGroups?.primary : null;
@@ -1580,7 +1583,39 @@ const DECLENCHEURS = {
 function ennemiVisible() {
   try { return (canvas?.tokens?.placeables ?? []).some(t => t.visible && !t.document.hidden && !t.document.isOwner); } catch (e) { return false; }
 }
-const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "interaction-cibler", "interaction-faire"]);
+/* ===== Contrôle de la fiche (lecture seule) : cosm choisi, axiomes de l'équipement renseignés =====
+   Champs du système torgeternity : acteur system.other.cosm (« none » = aucun) ; objet system.axioms.{tech, magic,
+   social, spirit} (0 par défaut) ; contradictionCase = contradiction que le système calcule lui-même. */
+const TYPES_AXIOMES = new Set(["armor", "shield", "gear", "implant", "firearm", "meleeweapon", "missileweapon", "heavyweapon", "ammunition", "spell", "miracle", "psionicpower"]);
+function rapportFiche(a = monPerso()) {
+  if (!a) return { ok: false, lignes: ["Tu n'as pas encore de personnage."], html: "<p class='te-tp-note'>Tu n'as pas encore de personnage.</p>", texte: "pas de personnage" };
+  const pb = [], infos = [];
+  const cosm = a.system?.other?.cosm;
+  if (!cosm || cosm === "none") pb.push("Aucun <b>cosm</b> (réalité d'origine) n'est choisi sur ta fiche.");
+  for (const it of a.items ?? []) {
+    if (!TYPES_AXIOMES.has(it.type)) continue;
+    const ax = it.system?.axioms ?? {};
+    const vals = ["tech", "magic", "social", "spirit"].map(k => Number(ax[k]) || 0);
+    if (vals.every(v => v === 0)) pb.push(`<b>${echapper(it.name)}</b> : aucun axiome renseigné (Tech, Magie, Social, Esprit à 0).`);
+    const c = casContra(it);
+    if (c) infos.push(`<b>${echapper(it.name)}</b> : en contradiction (cas ${echapper(c)}) avec la réalité où tu es.`);
+  }
+  let nomCosm = cosm;
+  try { nomCosm = game.i18n.localize(CONFIG.torgeternity?.cosmTypes?.[cosm] ?? cosm); } catch (e) {}
+  const html = pb.length
+    ? `<div class="te-verif te-verif-ko"><p><b>⚠ À corriger :</b></p><ul>${pb.map(x => `<li>${x}</li>`).join("")}</ul><p>👉 <b>Montre ta fiche au MJ</b> : il a reçu ce rapport.</p></div>`
+    : `<div class="te-verif te-verif-ok"><p><b>✓ Ta fiche est prête</b> (cosm : ${echapper(nomCosm)}).</p></div>`;
+  const htmlInfos = infos.length ? `<div class="te-verif"><p>À savoir (le système le signale, rien à corriger forcément) :</p><ul>${infos.map(x => `<li>${x}</li>`).join("")}</ul></div>` : "";
+  const brut = (t) => t.replace(/<[^>]+>/g, "");
+  return { ok: !pb.length, html: html + htmlInfos, texte: pb.length ? `fiche de ${a.name} : ${pb.map(brut).join(" ; ")}` : `fiche de ${a.name} prête (cosm : ${nomCosm})` };
+}
+function envoyerRapportFiche(r) { try { if (!game.user.isGM) remonterAuMJ(`🩺 ${r.texte}`, { type: "warning" }); } catch (e) {} }
+async function verifierMaFiche() {
+  const r = rapportFiche();
+  envoyerRapportFiche(r);
+  try { await foundry.applications.api.DialogV2.prompt({ window: { title: "🩺 Vérifier ma fiche" }, content: r.html, ok: { label: "D'accord" }, rejectClose: false }); } catch (e) {}
+}
+const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "interaction-cibler", "interaction-faire", "cible-multiple"]);
 // La scène d'essai du MJ (« Remettre la scène d'essai ») : son nom, ou des copies d'essai posées dessus
 function surSceneEssai() {
   try { const sc = canvas?.scene; return !!sc && (/essai|d[ée]mo|entra[iî]nement|test/i.test(sc.name ?? "") || sc.tokens.some(t => t.getFlag(MOD, "copieEssai"))); } catch (e) { return false; }
@@ -1631,7 +1666,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const e = this.etape; if (!e) return "<p>Tuto terminé.</p>";
     const captures = capturesTuto();
     const img = captures[e.id] ? `<img class="te-tp-capture" data-agrandir src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="" data-tooltip="Clic : agrandir">` : "";
-    const texte = iconesEcran(libelles(e.textePanneau ?? e.texte));
+    let texte = iconesEcran(libelles(e.textePanneau ?? e.texte));
+    if (e.verif) { const r = rapportFiche(); texte += r.html; if (!this._verifEnvoyee) { this._verifEnvoyee = true; envoyerRapportFiche(r); } }
     const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi))}</p>` : "";
     const essai = !ETAPES_ENNEMI.has(e.id) ? "" : surSceneEssai()
       ? `<p class="te-tp-note">🎯 Tu es sur la <b>scène d'essai</b> : les ennemis encaissent beaucoup, vas-y, tape !</p>`
@@ -1868,6 +1904,7 @@ async function montrerOuEst(id) {
     case "info": return ui.notifications.info(libelles(ent.aide), { permanent: true });
     case "langue": return proposerFrancais({ manuel: true });
     case "heros": return ouvrirChoixHeros({ manuel: true });
+    case "verif": return verifierMaFiche();
   }
   const sel = resoudreCible(ent.cibles, ctxTuto(), aLEcran);
   if (sel) surligner(sel, "C'est ici !");
@@ -11158,3 +11195,31 @@ Hooks.on("deleteCombat", () => { RT.fermer(); _rtEval(); });
 Hooks.on("createActiveEffect", _rtEval); Hooks.on("deleteActiveEffect", _rtEval);   // statut « waiting »
 Hooks.once("ready", () => setTimeout(_rtEval, 2000));
 globalThis.TorgModeSimple = { actif: modeSimpleActif, appliquer: appliquerModeSimple, rappel: () => RT.evaluer(), reactiverRappels: () => RT.reactiver() };
+
+/* ===== Fenêtre de jet du système (TestDialog) : actions et cibles multiples expliquées aux 4 premières ouvertures =====
+   Valeurs lues dans le système torgeternity (config.js : multipleActions et targets ; test-dialog.js : MULTITARGET).
+   Joueurs seulement, coupé avec le tuto (case « tuto » ou « Tuto et bouton 🆘 pour moi »). Rien n'est modifié dans le jet. */
+const AIDE_MULTI_MAX = 4;
+const _teDialoguesVus = new WeakSet();
+Hooks.once("init", () => game.settings.register(MOD, "aideMultiVues", { scope: "client", config: false, type: Number, default: 0 }));
+Hooks.on("renderTestDialog", (app, element) => {
+  try {
+    if (game.user.isGM || !tutoVisible()) return;
+    const racine = element instanceof HTMLElement ? element : app.element;
+    const champ = racine?.querySelector('input[name="multiModifier"]'); if (!champ) return;
+    let vues = 0; try { vues = Number(game.settings.get(MOD, "aideMultiVues")) || 0; } catch (e) {}
+    if (!_teDialoguesVus.has(app)) {
+      if (vues >= AIDE_MULTI_MAX) return;
+      _teDialoguesVus.add(app);
+      vues += 1; game.settings.set(MOD, "aideMultiVues", vues).catch?.(() => {});
+    }
+    if (racine.querySelector(".te-aide-multi")) return;
+    const bloc = champ.closest("fieldset")?.parentElement?.parentElement; if (!bloc) return;
+    const d = document.createElement("div"); d.className = "te-aide-multi";
+    d.innerHTML = `<b>Actions et cibles multiples</b> (rappel ${Math.min(vues, AIDE_MULTI_MAX)}/${AIDE_MULTI_MAX}) :
+      <b>plusieurs actions</b> dans le même tour = malus sur chacune (2 → −2, 3 → −4, 4 → −6) ;
+      <b>plusieurs cibles</b> avec une seule action = malus (2 → −2, 3 → −4, 4 → −6, 5 → −8, 6 → −10 ; réglé seul d'après tes cibles, une arme à Explosion compte pour une).
+      <b>Les deux se cumulent</b> : 2 actions, chacune sur 2 cibles = −4.`;
+    bloc.before(d);
+  } catch (e) { console.warn("Torg-MJ | aide actions multiples", e); }
+});
