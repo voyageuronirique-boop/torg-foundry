@@ -590,6 +590,26 @@ async function lireDonnee(fichier) {
 // dans un compendium d'objets (« chercher » = nom, expression régulière), sinon créé d'après « creer ».
 async function depuisCompendium(motif, type) {
   const re = new RegExp(motif, "i");
+  const trouve = await depuisPacksObjets(re, type);
+  return trouve ?? await depuisArchetypes(re, type);
+}
+// Objet pris dans les archétypes des compendiums d'acteurs (le système n'a pas de compendium d'objets : ses miracles,
+// sorts et équipements sont rangés dans les archétypes)
+async function depuisArchetypes(re, type) {
+  for (const pack of game.packs.filter(p => p.documentName === "Actor")) {
+    try {
+      for (const doc of await pack.getDocuments()) {
+        const it = doc.items?.find(i => re.test(i.name) && (!type || i.type === type));
+        if (!it) continue;
+        const o = it.toObject(); delete o._id;
+        foundry.utils.setProperty(o, "_stats.compendiumSource", it.uuid);
+        return o;
+      }
+    } catch (err) { console.warn(`${MOD} | compendium ${pack.collection} illisible`, err); }
+  }
+  return null;
+}
+async function depuisPacksObjets(re, type) {
   for (const pack of game.packs.filter(p => p.documentName === "Item")) {
     try {
       const e = (await pack.getIndex()).find(x => re.test(x.name) && (!type || !x.type || x.type === type));
@@ -621,6 +641,14 @@ async function corrigerFiches(s, fiches) {
         if (o.maj) for (const [k, val] of Object.entries(o.maj)) foundry.utils.setProperty(data, k, val);
         await actor.createEmbeddedDocuments("Item", [data]);
       }
+      // Objets à retirer de la fiche (« retirer » : nom exact ou motif)
+      for (const r of f.retirer ?? []) {
+        const re = r.chercher ? new RegExp(r.chercher, "i") : null;
+        const ids = actor.items.filter(i => i.name === r.nom || (re && re.test(i.name))).map(i => i.id);
+        if (ids.length) await actor.deleteEmbeddedDocuments("Item", ids);
+      }
+      // Valeurs de la fiche elle-même (« maj » : chemin → valeur, ex. une compétence)
+      if (f.maj && Object.keys(f.maj).length) await actor.update(f.maj);
       // Personnalité du vilain (texte du journal) en tête de la description de la fiche, remplacée à chaque version
       if (f.personnalite) {
         const desc = String(actor.system?.details?.description ?? "").replace(/<div class="ts-perso"[^>]*>[\s\S]*?<\/div>(<!--ts-perso-->)?/g, "");
