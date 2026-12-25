@@ -1566,6 +1566,12 @@ const DECLENCHEURS = {
     updateToken: (d, chg, o, uid) => uid === game.user.id && !!d?.isOwner && ("x" in (chg ?? {}) || "y" in (chg ?? {})),
     moveToken: (d, mvt, o, u) => (u?.id ?? u) === game.user.id && !!d?.isOwner } },
   ouvrirFiche: { hooks: { renderActorSheetV2: (app) => !!monPerso() && app?.document?.id === monPerso().id } },
+  ficheReduite: { poll: () => !!monPerso()?.sheet?.rendered && !!monPerso().sheet.minimized },
+  ficheAgrandie: { poll: () => !!monPerso()?.sheet?.rendered && !monPerso().sheet.minimized },
+  ficheFermee: { hooks: { closeApplicationV2: (app) => !!monPerso() && app?.document?.id === monPerso().id }, poll: () => !!monPerso() && !monPerso().sheet?.rendered },
+  // fenêtre détachée hors du navigateur (Foundry v13+ : app.window.windowId est posé quand elle est détachée)
+  ficheDetachee: { poll: () => !!monPerso()?.sheet?.window?.windowId },
+  ficheDeCote: { poll: () => { const sh = monPerso()?.sheet; return !sh?.rendered || !!sh.minimized; } },
   reduireFiche: { init: () => ({ vu: false }), poll: (e) => {
     const s = monPerso()?.sheet; if (!s?.rendered) return false;
     if (s.minimized) e.vu = true;
@@ -1635,6 +1641,17 @@ async function verifierMaFiche() {
   envoyerRapportFiche(r);
   try { await foundry.applications.api.DialogV2.prompt({ window: { title: "🩺 Vérifier ma fiche" }, content: r.html, ok: { label: "D'accord" }, rejectClose: false }); } catch (e) {}
 }
+// La fiche ouverte (en grand) couvre-t-elle tous les ennemis visibles ? (alors on ne peut pas cibler)
+const ETAPES_CIBLAGE = new Set(["cibler", "interaction-cibler", "cible-multiple"]);
+function ficheCouvreEnnemis() {
+  try {
+    const sh = monPerso()?.sheet; if (!sh?.rendered || sh.minimized || !sh.element) return false;
+    const r = sh.element.getBoundingClientRect();
+    const ennemis = (canvas?.tokens?.placeables ?? []).filter(t => t.visible && !t.document.hidden && !t.document.isOwner);
+    if (!ennemis.length) return false;
+    return ennemis.every(t => { const p = canvas.clientCoordinatesFromCanvas(t.center); return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom; });
+  } catch (e) { return false; }
+}
 const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "interaction-cibler", "interaction-faire", "cible-multiple"]);
 // La scène d'essai du MJ (« Remettre la scène d'essai ») : son nom, ou des copies d'essai posées dessus
 function surSceneEssai() {
@@ -1694,6 +1711,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       : `<p class="te-tp-note">🎯 Sur la scène d'essai du MJ, les ennemis encaissent beaucoup : vas-y, tape !</p>`;
     const sansEnnemi = (ETAPES_ENNEMI.has(e.id) && !ennemiVisible()
       ? `<p class="te-tp-note">Pas d'ennemi visible sur la carte : demande au MJ de poser un mannequin, ou clique <b>Suivant</b>.</p>` : "") + essai;
+    const couvre = this._couvre ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> réduis ta fiche (double-clic sur sa barre de titre) ou ferme-la : elle cache les ennemis.</p>` : "";
     const absent = this._absent
       ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ${iconesEcran(libelles(e.siAbsent ?? (e.prep === "fiche"
         ? "ouvre ta fiche : bouton <i class='fa-solid fa-id-card'></i>, en bas à gauche (ou <b>Maj+F</b>), onglet <b>⟦stats⟧</b>." : "fais apparaître l'élément dont parle l'étape.")))}</p>` : "";
@@ -1705,7 +1723,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const principal = `<button type="button" data-tp="suivant" class="te-tp-principal" ${this.compris ? "" : "disabled"}><i class="fa-solid fa-forward"></i> ${dernier ? "Terminer" : "Suivant"}</button>`;
     return `<div class="te-tp">
       <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.index + 1} / ${this.etapes.length}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
-      ${img}<p class="te-tp-texte">${texte}</p>${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
+      ${img}<p class="te-tp-texte">${texte}</p>${couvre}${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
       <div class="te-tp-boutons">
         <button type="button" data-tp="precedent" ${this.index === 0 ? "disabled" : ""}><i class="fa-solid fa-backward"></i> Précédent</button>
         ${principal}
@@ -1715,7 +1733,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
         <button type="button" data-tp="replier"><i class="fa-solid fa-window-minimize"></i> Replier</button>
         <button type="button" data-tp="fermer"><i class="fa-solid fa-xmark"></i> Fermer</button>
       </div>
-      <a class="te-tp-passer" data-tp="passer">passer cette étape</a></div>`;
+      ${e.passer ? `<button type="button" data-tp="passer" class="te-tp-passer-gros"><i class="fa-solid fa-forward"></i> ${echapper(e.passer)}</button>` : `<a class="te-tp-passer" data-tp="passer">passer cette étape</a>`}</div>`;
   }
   _replaceHTML(result, content) {
     content.innerHTML = result;
@@ -1755,7 +1773,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       }
       if (j >= this.etapes.length) return this.terminer();
       if (j < 0) j = 0;
-      this.index = j; this.fait = false; this.compris = false; this._absent = false; this._manuel = false; this._posVue = null;
+      this.index = j; this.fait = false; this.compris = false; this._absent = false; this._couvre = false; this._manuel = false; this._posVue = null;
       if (this._replieAuto && this.minimized) { this._replieAuto = false; try { await this.maximize(); } catch (er) {} }
       try {
         const rep = this.etape?.id?.startsWith("choix-") ? "ma-fiche" : this.etape?.id;
@@ -1793,7 +1811,9 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     if (this.fait) cacherFleche(); else placerFleche(el);
     // élément introuvable alors que l'étape en vise un : le panneau dit d'abord comment le faire apparaître
     const absent = !el && !this.fait && (e?.cibles?.length ?? 0) > 0;
-    if (absent !== !!this._absent) { this._absent = absent; this.render(); }
+    // seulement tant que les cibles ne sont pas posées (ensuite on rouvre la fiche pour attaquer)
+    const couvre = ETAPES_CIBLAGE.has(e?.id) && !this.fait && (game.user.targets?.size ?? 0) < (e.id === "cible-multiple" ? 2 : 1) && ficheCouvreEnnemis();
+    if (absent !== !!this._absent || couvre !== !!this._couvre) { this._absent = absent; this._couvre = couvre; this.render(); }
     this.eviterCible(el);
   }
   /* Le panneau ne cache jamais ce qu'il montre : s'il chevauche la cible (ou la fiche qui la contient), il part dans

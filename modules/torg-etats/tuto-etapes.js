@@ -15,6 +15,7 @@
 export const CHAPITRES = [
   { id: "reperes", titre: "Les repères", icone: "fa-compass" },
   { id: "fiche", titre: "Ma fiche et mes jets", icone: "fa-id-card" },
+  { id: "gerer-fiche", titre: "Gérer ta fiche (réduire, fermer…)", icone: "fa-window-restore" },
   { id: "combat", titre: "Attaquer et mon tour", icone: "fa-khanda" },
   { id: "interactions", titre: "Interactions (faire peur, feinter…)", icone: "fa-masks-theater" },
   { id: "survie", titre: "Possibilités, Choc, Blessures", icone: "fa-heart-pulse" },
@@ -49,7 +50,7 @@ export const ETAPES_TUTO = [
   { id: "verif-fiche", chap: "fiche", si: (c) => c.aPerso, verif: true, titre: "Ta fiche est-elle prête ?",
     aToi: "Lis le résultat. S'il y a un problème, montre ta fiche au MJ (il a reçu le même rapport), puis « J'ai compris ».",
     texte: "Je vérifie ta fiche : ta réalité d'origine (cosm) et les axiomes de ton équipement. Pour revoir ce contrôle : <b>🆘 → Vérifier ma fiche</b>." },
-  { id: "fiche", action: "reduireFiche", aToi: "Réduis ta fiche : <b>double-clic sur sa barre de titre</b>, puis encore un double-clic pour la rouvrir.", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true, cibles: [(c) => c.fiche], titre: "Ta fiche",
+  { id: "fiche", aToi: "Regarde ta fiche ; si elle est coupée, agrandis-la (coin en bas à droite).", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true, cibles: [(c) => c.fiche], titre: "Ta fiche",
     texte: "La voici. Coupée ou trop petite ? Appuie sur <b>F11</b> (plein écran), puis <b>Ctrl et −</b> une ou deux fois ; <b>tire le coin en bas à droite</b> pour l'agrandir. <b>Ctrl+0</b> seulement si tu avais trop zoomé. Si ta fiche est <b>en anglais</b>, accepte la question « Passer en français ? » (ou 🆘 → 🇫🇷 Passer en français), ou demande au MJ." },
   { id: "attributs", action: "jetAttribut", aToi: "Clique sur un attribut (par exemple <b>Esprit</b>), puis <b>⟦roll⟧</b> en bas de la fenêtre qui s'ouvre.", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".attributes.block"), F(".attribut-list")], titre: "Tes attributs",
@@ -66,6 +67,32 @@ export const ETAPES_TUTO = [
     siAbsent: "clique d'abord le <b>nom</b> d'une compétence sur ta fiche : la fenêtre de jet s'ouvre.",
     aToi: "Ne change rien, clique <b>⟦roll⟧</b> en bas de la fenêtre de jet.",
     texte: "Le résultat s'affiche dans le chat (onglet ⟪ico:#sidebar-tabs [data-tab=chat]|fa-solid fa-comments⟫ à droite) : réussi ou raté. Un 10 ou un 20 se relance tout seul." },
+  /* ---------- Gérer ta fiche ---------- */
+  { id: "fiche-reduire", action: "ficheReduite", chap: "gerer-fiche", si: (c) => c.aPerso,
+    cibles: [F(".window-header .window-title"), F(".window-header")], titre: "Réduis ta fiche",
+    siAbsent: "ouvre ta fiche : bouton <i class='fa-solid fa-id-card'></i>, en bas à gauche (ou <b>Maj+F</b>).",
+    aToi: "<b>Double-clic sur la barre de titre</b> de ta fiche (la flèche la montre) : elle se réduit à sa barre.",
+    texte: "Ta fiche cache souvent la carte. Réduite, elle reste là, en petit, prête à resservir." },
+  { id: "fiche-agrandir", action: "ficheAgrandie", chap: "gerer-fiche", si: (c) => c.aPerso,
+    cibles: [F(".window-header .window-title"), F(".window-header")], titre: "Ré-agrandis-la",
+    aToi: "Encore un <b>double-clic sur sa barre de titre</b> : la fiche revient en grand.",
+    texte: "Même geste pour la rouvrir en grand." },
+  { id: "fiche-fermer", action: "ficheFermee", chap: "gerer-fiche", si: (c) => c.aPerso,
+    cibles: [F(".window-header [data-action=close]")], titre: "Ferme ta fiche",
+    aToi: "Clique la croix <i class='fa-solid fa-xmark'></i>, à droite de la barre de titre de ta fiche.",
+    texte: "Fermer ne perd rien : tout est enregistré." },
+  { id: "fiche-rouvrir", action: "ouvrirFiche", chap: "gerer-fiche", si: (c) => c.aPerso,
+    cibles: ["#te-boutons-joueur .te-ma-fiche"], dir: "UP", titre: "Rouvre-la",
+    aToi: "Clique le bouton <i class='fa-solid fa-id-card'></i> <b>Ma fiche</b>, en bas à gauche (ou <b>Maj+F</b>).",
+    texte: "Ta fiche se rouvre à la même place." },
+  { id: "fiche-detacher", action: "ficheDetachee", chap: "gerer-fiche", si: (c) => c.aPerso, passer: "Je n'ai qu'un écran, passer",
+    cibles: [F(".window-header [data-action=toggleControls]"), F(".window-header")], titre: "(Facultatif) Détache ta fiche",
+    aToi: "Menu <i class='fa-solid fa-ellipsis-vertical'></i> de la barre de titre de ta fiche → l'entrée qui la <b>détache</b> dans une fenêtre à part, si ta version de Foundry la propose.",
+    texte: "<b>Utile seulement si tu as deux écrans</b> : la fiche part dans sa propre fenêtre, que tu poses sur l'autre écran. <b>Un seul écran ? Passe cette étape</b> (le bouton juste en dessous) : une fenêtre détachée ne te servirait pas." },
+  { id: "fiche-de-cote", action: "ficheDeCote", chap: "gerer-fiche", si: (c) => c.aPerso && c.aScene,
+    cibles: [F(".window-header .window-title"), F(".window-header")], titre: "Mets ta fiche de côté",
+    aToi: "Réduis-la (double-clic sur sa barre de titre) ou ferme-la (✕) : il faut voir la carte pour cibler.",
+    texte: "Pour cibler et attaquer, il faut voir les ennemis sur la carte. Ta fiche se rouvre d'un clic quand tu en as besoin." },
   /* ---------- Attaquer et mon tour ---------- */
   { id: "cibler", action: "cibler", aToi: "Garde <b>Ctrl</b> enfoncé et clique sur un ennemi : des flèches l'entourent.", chap: "combat", si: (c) => c.aScene, titre: "Cibler un ennemi",
     texte: "Ta fiche cache la carte ? <b>Double-clic sur sa barre de titre</b> pour la réduire (encore un double-clic pour la rouvrir). Avant d'attaquer, choisis ta cible : garde <b>Ctrl</b> enfoncé et clique sur le jeton de l'ennemi ; des <b>petites flèches</b> l'entourent : c'est ta cible. (Ou passe la souris dessus et appuie sur <b>T</b>.) Ctrl + clic à nouveau = l'enlever. La <b>colonne d'icônes à gauche</b> (Déstabilisé, Vulnérable, Au sol…) ne sert <b>pas</b> à cibler ni à attaquer : n'y touche pas." },
@@ -156,7 +183,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "verif-fiche", "fiche", "jeton", "choisir-competence", "jet", "cibler", "attaquer", "icones-attaque", "action-multiple", "cible-multiple", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "verif-fiche", "fiche", "jeton", "choisir-competence", "jet", "fiche-reduire", "fiche-agrandir", "fiche-fermer", "fiche-rouvrir", "fiche-de-cote", "cibler", "attaquer", "icones-attaque", "action-multiple", "cible-multiple", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [

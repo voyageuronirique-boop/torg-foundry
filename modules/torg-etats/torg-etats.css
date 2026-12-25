@@ -703,3 +703,4 @@ body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
 .te-tp-compris input { margin: 0; }
 .te-tp-passer { align-self: flex-end; font-size: 11px; opacity: .7; cursor: pointer; text-decoration: underline; }
 .te-tp-boutons button[disabled] { opacity: .45; }
+.te-tp-passer-gros { font-weight: bold; border: 2px solid #e8c66a; }
