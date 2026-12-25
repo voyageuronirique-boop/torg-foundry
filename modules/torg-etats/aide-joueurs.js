@@ -19,10 +19,10 @@ const fig = (img, legende) => ({ img, legende });
 /* Chaque page : titre, icône, images (nom sans extension), texte HTML. */
 export const PAGES_AIDE = [
   { n: 1, titre: "Bienvenue (lis-moi d'abord)", icone: "fa-door-open",
-    figs: [fig("01-ecran", "L'écran de jeu : la carte au centre, la barre latérale à droite (chat, combat, acteurs, journaux), tes boutons en bas à gauche.")],
+    figs: [fig("01-ecran", "L'écran de jeu : la carte au centre, la barre latérale à droite (chat, combat, acteurs, journaux), tes boutons en haut à gauche.")],
     html: `
 <p class="te-tuto-intro">Cinq minutes pour savoir jouer. Chaque page = un sujet, une image, l'essentiel. Clique sur un titre du sommaire pour y aller.</p>
-<h3>Tes boutons (en bas à gauche, au-dessus des joueurs)</h3>
+<h3>Tes boutons (en haut à gauche, au-dessus des joueurs)</h3>
 <ul>
   <li><i class="fa-solid fa-id-card"></i> <b>Ma fiche</b> (ou <kbd>Maj</kbd>+<kbd>F</kbd>) : ouvre ton personnage.</li>
   <li><b>🎓 Tuto</b> : le tuto de la première heure te montre les vrais boutons, un par un (ou tape <b>/tuto</b>). <b>🆘 Où est… ?</b> (ou <kbd>Maj</kbd>+<kbd>O</kbd>) : un clic et je te montre où c'est.</li>
@@ -58,7 +58,7 @@ export const PAGES_AIDE = [
     html: `
 <ol>
   <li>Clique sur une compétence (fiche ou barre de raccourcis). La fenêtre s'ouvre : vérifie le <b>ND</b> et les modificateurs, puis clique <b>⟦roll⟧</b> en bas.</li>
-  <li>Le d20 est lancé. Sur <b>10 ou 20</b>, il est relancé et s'additionne. Le total du dé donne un <b>bonus</b>, ajouté à ta compétence : la ligne <b>🎲 Dé → bonus</b> sous chaque jet le montre, et le bouton <i class="fa-solid fa-dice-d20"></i> en bas à gauche (ou <kbd>Maj</kbd>+<kbd>B</kbd>) affiche la table en permanence.</li>
+  <li>Le d20 est lancé. Sur <b>10 ou 20</b>, il est relancé et s'additionne. Le total du dé donne un <b>bonus</b>, ajouté à ta compétence : la ligne <b>🎲 Dé → bonus</b> sous chaque jet le montre, et le bouton <i class="fa-solid fa-dice-d20"></i> doré en haut à gauche (ou <kbd>Maj</kbd>+<kbd>B</kbd>) affiche la table en permanence.</li>
   <li>Le chat affiche le résultat : <b>Échec</b>, <b>Simple</b> (atteint le ND), <b>Supérieur</b> (+5), <b>Spectaculaire</b> (+10).</li>
 </ol>
 <p><b>Pas satisfait ?</b> Sous le résultat, tu peux encore cliquer <b>⟦poss⟧</b> (dépenser une Possibilité), jouer une carte <b>Héros</b> ou <b>Drame</b>, ou ajouter un bonus : le total est recalculé.</p>
@@ -186,7 +186,7 @@ export const PAGES_AIDE = [
 <ul>
   <li>Sur <b>10 ou 20</b>, le dé est relancé et s'ajoute (d'où les totaux comme 41).</li>
   <li>Sous chaque jet, la ligne <b>🎲 Dé 41 → bonus +12</b> fait le calcul pour toi.</li>
-  <li>Bouton <i class="fa-solid fa-dice-d20"></i> en bas à gauche, ou <kbd>Maj</kbd>+<kbd>B</kbd> : la table reste affichée, ton dernier dé est surligné. Tu peux la déplacer par son titre.</li>
+  <li>Bouton <i class="fa-solid fa-dice-d20"></i> doré en haut à gauche, ou <kbd>Maj</kbd>+<kbd>B</kbd> : la table reste affichée, ton dernier dé est surligné. Tu peux la déplacer par son titre.</li>
 </ul>
 <p class="te-tuto-regle">Règles p.109 (table des bonus). Les modificateurs s'appliquent au bonus, jamais au dé.</p>` },
 
@@ -234,7 +234,7 @@ export const PAGES_AIDE = [
   <li><b>Les dés 3D</b> : Paramètres → Dice So Nice → couleurs, taille, vitesse, ou les couper.</li>
   <li><b>Barre de droite</b> : la flèche en haut la replie ; tire son bord gauche pour l'élargir ou la rétrécir.</li>
   <li><b>Barre de raccourcis</b> : Paramètres → Torg – États lisibles → taille de la barre (60 à 100 %).</li>
-  <li><b>Plein écran</b> : bouton <i class="fa-solid fa-expand"></i> en bas à gauche, ou <kbd>F11</kbd>.</li>
+  <li><b>Plein écran</b> : bouton <i class="fa-solid fa-expand"></i> en haut à gauche, ou <kbd>F11</kbd>.</li>
   <li><b>Fenêtres</b> (fiche, journal) : tire le coin en bas à droite pour la taille, la barre de titre pour la déplacer, double-clic sur la barre de titre pour la réduire. Elles se <b>rouvrent à la même place</b>.</li>
   <li><b>La carte</b> : molette pour zoomer, clic droit maintenu pour se déplacer. En haut : <b>Masquer la carte</b> (voir le décor), ou <b>Carte en fenêtre</b> (un cadre que tu places et redimensionnes, le décor autour ; il devient invisible ensuite : bouton <b>Régler la carte</b> en haut, ou <kbd>Maj</kbd>+<kbd>V</kbd>, pour le régler de nouveau). La bulle ou <kbd>Maj</kbd>+<kbd>M</kbd> la rappelle.</li>
   <li><b>Une carte de menace</b> envoyée par le MJ s'affiche en petit : déplace-la, ou ferme-la avec ✕.</li>
@@ -245,7 +245,7 @@ export const PAGES_AIDE = [
     html: `
 <ul>
   <li><b>Choisir ton personnage</b> : onglet Acteurs, bouton <b>+</b> au bout de la ligne, ou clic droit → <b>M'attribuer ce personnage</b>. Un archétype te donne une <b>copie à ton nom</b>.</li>
-  <li><b>Jouer pour un absent</b> : bouton <i class="fa-solid fa-masks-theater"></i> en bas à gauche, ou clic droit sur le combattant dans l'onglet Combat. Tu peux prendre le personnage d'un joueur <b>déconnecté</b> ou un <b>PNJ allié</b> du combat (jamais un neutre ni un ennemi). Le MJ accepte la demande. Tu le joues en plus du tien.</li>
+  <li><b>Jouer pour un absent</b> : bouton <i class="fa-solid fa-masks-theater"></i> en haut à gauche, ou clic droit sur le combattant dans l'onglet Combat. Tu peux prendre le personnage d'un joueur <b>déconnecté</b> ou un <b>PNJ allié</b> du combat (jamais un neutre ni un ennemi). Le MJ accepte la demande. Tu le joues en plus du tien.</li>
   <li><b>Le rendre</b> : même bouton, ou menu ⋮ de sa fiche → Rendre. Il revient aussi tout seul quand son joueur se connecte.</li>
   <li><b>Arrêter ton personnage</b> : menu ⋮ de ta fiche → <b>Abandonner</b>. Il part dans « Anciens PJ » ; ses XP ne passent au suivant que si le MJ le décide.</li>
 </ul>` },
@@ -293,7 +293,7 @@ function htmlSommaire(journalId) {
   const lien = (p) => `@UUID[JournalEntry.${journalId}.JournalEntryPage.${id(p.n)}]{${p.titre}}`;
   return `<div class="te-tuto te-tuto-sommaire">
 <h2><i class="fa-solid fa-book-open"></i> Sommaire</h2>
-<p class="te-tuto-intro">Une page par sujet, environ 30 secondes chacune. Le bouton <b>🎓 Tuto</b> (en bas à gauche) te montre les vrais boutons à l'écran ; <b>🆘 Où est… ?</b> retrouve un bouton en un clic.</p>
+<p class="te-tuto-intro">Une page par sujet, environ 30 secondes chacune. Le bouton <b>🎓 Tuto</b> (en haut à gauche) te montre les vrais boutons à l'écran ; <b>🆘 Où est… ?</b> retrouve un bouton en un clic.</p>
 <ol class="te-tuto-liste">${PAGES_AIDE.map(p => `<li><i class="fa-solid ${p.icone}"></i> ${lien(p)}</li>`).join("")}</ol></div>`;
 }
 

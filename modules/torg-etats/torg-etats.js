@@ -1480,7 +1480,7 @@ function classeTuto() {
       this._teFerme = true;
       document.body.classList.remove("te-tuto-sans-palette");
       const r = super.exit();
-      if (!this._teFini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en bas à gauche, ou tape /tuto dans le chat.");
+      if (!this._teFini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en haut à gauche, ou tape /tuto dans le chat.");
       TUTO_EN_COURS = null;
       return r;
     }
@@ -1552,7 +1552,7 @@ async function lancerVisiteGuidee({ chapitre = null, depuis = null, auto = false
     if (auto) { try { await game.user.setFlag(MOD, "tutoPremiereHeure", Date.now()); } catch (e) {} }
   } catch (e) {
     console.warn("Torg-MJ | tuto", e);
-    ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en bas à gauche) reste disponible.");
+    ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en haut à gauche) reste disponible.");
   }
 }
 
@@ -1771,7 +1771,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const couvre = this._couvre ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> réduis ta fiche (double-clic sur sa barre de titre) ou ferme-la : elle cache les ennemis.</p>` : "";
     const absent = this._absent
       ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ${iconesEcran(libelles(e.siAbsent ?? (e.prep === "fiche"
-        ? "ouvre ta fiche : bouton <i class='fa-solid fa-id-card'></i>, en bas à gauche (ou <b>Maj+F</b>), onglet <b>⟦stats⟧</b>." : "fais apparaître l'élément dont parle l'étape.")))}</p>` : "";
+        ? "ouvre ta fiche : bouton <i class='fa-solid fa-id-card'></i>, en haut à gauche (ou <b>Maj+F</b>), onglet <b>⟦stats⟧</b>." : "fais apparaître l'élément dont parle l'étape.")))}</p>` : "";
     // déroulé : le joueur fait l'action (✓ détecté), coche lui-même « OK, j'ai compris », puis clique Suivant
     const etat = !e.action ? "" : this.fait ? `<p class="te-tp-etat te-ok">✓ Bravo, c'est fait !</p>` : `<p class="te-tp-etat">⏳ À toi de le faire…</p>`;
     const caseCompris = (!e.action || this.fait)
@@ -1900,7 +1900,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       const zone = (el.closest(".window-app, .application") ?? el).getBoundingClientRect();
       const p = this.element.getBoundingClientRect();
       const chevauche = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      const boutons = document.getElementById("te-tuto-boutons")?.getBoundingClientRect();
+      // la rangée de boutons dorés (🎓, 🆘, Ma fiche…) n'est jamais couverte
+      const boutons = (document.getElementById("te-boutons-joueur") ?? document.getElementById("te-tuto-boutons"))?.getBoundingClientRect();
       if (!chevauche(p, zone) && !(boutons?.width && chevauche(p, boutons))) { this._posVue = ici; return; }
       const W = window.innerWidth, H = window.innerHeight, w = p.width, h = p.height, m = 10;
       const side = document.getElementById("sidebar")?.getBoundingClientRect();
@@ -1948,11 +1949,11 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     this._fini = true;
     const choix = String(this.etapes.at(-1)?.id ?? "").startsWith("choix-");   // il reprendra tout seul à la fiche
     try { if (!choix) localStorage.removeItem(CLE_REPRISE); } catch (e) {}
-    if (!choix) ui.notifications.info("Tuto terminé. 🎓 Tuto (en bas à gauche) le rouvre quand tu veux.");
+    if (!choix) ui.notifications.info("Tuto terminé. 🎓 Tuto (en haut à gauche) le rouvre quand tu veux.");
     return this.close();
   }
   exit() {
-    if (!this._fini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en bas à gauche, ou tape /tuto dans le chat.");
+    if (!this._fini) ui.notifications.info("Tuto fermé. Pour le rouvrir : bouton « 🎓 Tuto » en haut à gauche, ou tape /tuto dans le chat.");
     this._fini = true;
     return this.close();
   }
@@ -1987,7 +1988,7 @@ async function lancerPanneau({ chapitre = null, depuis = null, auto = false, ess
     if (auto) { try { await game.user.setFlag(MOD, "tutoPremiereHeure", Date.now()); } catch (e) {} }
   } catch (e) {
     console.warn("Torg-MJ | tuto (panneau)", e);
-    ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en bas à gauche) reste disponible.");
+    ui.notifications.warn("Le tuto n'a pas pu démarrer. Le livre d'aide (bouton livre en haut à gauche) reste disponible.");
   }
 }
 const ancienTuto = () => { try { return !!game.settings.get(MOD, "ancienTuto"); } catch (e) { return false; } };
@@ -2154,12 +2155,13 @@ function ouvrirMenuTuto() {
   try { foundry.applications.instances?.get("te-menu-tuto")?.close(); } catch (e) {}
   // compact, juste à droite des boutons 🎓 / 🆘 (sans les couvrir), au-dessus de la liste des joueurs
   const r = document.getElementById("te-tuto-boutons")?.getBoundingClientRect();
-  const position = r?.width ? { left: Math.round(Math.min(window.innerWidth - 310, r.right + 12)), top: Math.round(Math.max(10, r.bottom - 260)) } : {};
+  // v14 : les boutons sont en haut à gauche, sous la barre des scènes : le menu s'ouvre à leur droite, à leur hauteur
+  const position = r?.width ? { left: Math.round(Math.min(window.innerWidth - 310, r.right + 12)), top: Math.round(Math.max(10, Math.min(window.innerHeight - 420, r.top))) } : {};
   new MenuTuto({ position }).render({ force: true });
 }
 globalThis.TorgTuto = { ouvrir: ouvrirMenuTuto, lancer: lancerTuto, ouEst: ouvrirOuEst, montrer: montrerOuEst, parlerAuMJ };
 
-/* --- Boutons du joueur, rangés dans la liste des joueurs (en bas à gauche) --- */
+/* --- Boutons du joueur, rangés en tête de la liste des joueurs (v14 : en haut à gauche, sous la barre des scènes) --- */
 function ouvrirMaFiche() {
   const perso = game.user.character;
   if (perso) { const sh = perso.sheet; if (sh?.rendered && sh.minimized) { try { sh.maximize(); } catch (e) {} } return sh.render(true); }
@@ -2168,20 +2170,20 @@ function ouvrirMaFiche() {
 function boutonsTuto(barre) {
   let z = barre.querySelector("#te-tuto-boutons");
   if (!tutoVisible()) { z?.remove(); return; }
-  if (z) return;
+  if (z?.querySelector(".te-tuto-btn") && z.querySelector(".te-sos-btn")) return;
+  z?.remove();   // ancienne rangée incomplète (sans 🆘) : refaite
   z = document.createElement("div"); z.id = "te-tuto-boutons";
   const t = document.createElement("button");
   t.type = "button"; t.className = "te-tuto-pastille te-tuto-btn";
   t.dataset.tooltip = "Tuto de la première heure : où est chaque chose (ou /tuto)";
   t.innerHTML = "🎓 Tuto"; t.addEventListener("click", ouvrirMenuTuto);
   z.append(t);
-  if (!game.user.isGM) {
-    const s = document.createElement("button");
-    s.type = "button"; s.className = "te-tuto-pastille te-sos-btn";
-    s.dataset.tooltip = "Je ne sais pas où c'est : je te le montre (Maj+O)";
-    s.innerHTML = "🆘 Où est… ?"; s.addEventListener("click", ouvrirOuEst);
-    z.append(s);
-  }
+  // 🆘 pour tout le monde (le MJ aussi, pour essayer le tuto comme un joueur)
+  const s = document.createElement("button");
+  s.type = "button"; s.className = "te-tuto-pastille te-sos-btn";
+  s.dataset.tooltip = "Je ne sais pas où c'est : je te le montre (Maj+O)";
+  s.innerHTML = "🆘 Où est… ?"; s.addEventListener("click", ouvrirOuEst);
+  z.append(s);
   barre.prepend(z);
 }
 function boutonVisite() {
@@ -2221,7 +2223,7 @@ function boutonVisite() {
     q.addEventListener("click", () => ouvrirPerf());
     barre.append(q);
   }
-  // Dans la liste des joueurs (en bas à gauche, à l'écart des outils du MJ) ; sinon en haut à droite
+  // En tête de la liste des joueurs (v14 : en haut à gauche, sous la barre des scènes) ; sinon en haut à droite
   const joueurs = document.getElementById("players");
   if (joueurs) { if (barre.parentElement !== joueurs) joueurs.prepend(barre); barre.classList.remove("te-flottant"); }
   else { if (!barre.parentElement) document.body.appendChild(barre); barre.classList.add("te-flottant"); }
@@ -2249,7 +2251,7 @@ Hooks.once("init", () => {
   });
   game.settings.register(MOD, "visiteGuidee", {
     name: "Tuto de la première heure (joueurs)",
-    hint: "Visite pas à pas de l'écran, lancée seule à la première connexion de chaque joueur, et boutons « 🎓 Tuto » et « 🆘 Où est… ? » en bas à gauche. Décoché : rien de tout ça, ni la rangée de boutons dorés.",
+    hint: "Visite pas à pas de l'écran, lancée seule à la première connexion de chaque joueur, et boutons « 🎓 Tuto » et « 🆘 Où est… ? » en haut à gauche. Décoché : rien de tout ça, ni la rangée de boutons dorés.",
     scope: "world", config: true, type: Boolean, default: true, requiresReload: true
   });
   game.settings.register(MOD, "tutoPerso", {
@@ -8068,7 +8070,7 @@ async function executerEmprunt(user, a) {
   const avant = a.ownership?.[user.id] ?? null;
   await a.update({ [`ownership.${user.id}`]: OWNER, [`flags.${MOD}.emprunt`]: { userId: user.id, nom: user.name, avant, depuis: Date.now() } });
   ChatMessage.create({ whisper: game.users.filter(u => u.isGM || u.id === user.id).map(u => u.id),
-    content: `<p>🎭 <b>${user.name}</b> joue <b>${a.name}</b> pour cette séance (son joueur est absent). Pour le rendre : bouton <i class="fa-solid fa-masks-theater"></i> en bas à gauche.</p>` });
+    content: `<p>🎭 <b>${user.name}</b> joue <b>${a.name}</b> pour cette séance (son joueur est absent). Pour le rendre : bouton <i class="fa-solid fa-masks-theater"></i> en haut à gauche.</p>` });
   return null;
 }
 async function executerRendre(a, motif = "") {
@@ -10922,7 +10924,7 @@ class FenetrePerf extends foundry.applications.api.ApplicationV2 {
   async _renderHTML() {
     let choisi = ""; try { choisi = game.settings.get(MOD, "perfProfil"); } catch (e) {}
     const inf = infosPoste();
-    const premiere = this.options.premiere ? `<p class="te-perf-intro"><b>Choisis une des trois cases.</b> Tu ne sais pas ? Prends celle marquée « conseillé ». Tu pourras changer quand tu veux (bouton <i class="fa-solid fa-gauge-simple"></i> en bas à gauche, 🆘 → « Mon ordinateur rame », ou <b>/pc</b> dans le chat).</p>` : "";
+    const premiere = this.options.premiere ? `<p class="te-perf-intro"><b>Choisis une des trois cases.</b> Tu ne sais pas ? Prends celle marquée « conseillé ». Tu pourras changer quand tu veux (bouton <i class="fa-solid fa-gauge-simple"></i> en haut à gauche, 🆘 → « Mon ordinateur rame », ou <b>/pc</b> dans le chat).</p>` : "";
     const cartes = Object.entries(PERF_TEXTES).map(([k, t]) => `
       <button type="button" class="te-perf-carte ${choisi === k ? "choisi" : ""}" data-profil="${k}">
         <span class="te-perf-titre"><i class="fa-solid ${t.icone}"></i> ${t.titre}

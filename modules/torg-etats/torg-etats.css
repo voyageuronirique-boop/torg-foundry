@@ -554,9 +554,9 @@ body.te-sans-nav #scene-navigation, body.te-sans-nav #navigation { display: none
 
 /* ===== Tuto de la première heure : boutons « 🎓 Tuto » et « 🆘 Où est… ? », halo « C'est ici ! » ===== */
 #te-boutons-joueur { flex-wrap: wrap; }
-#te-tuto-boutons { flex: 1 0 100%; display: flex; gap: 6px; }
+#te-tuto-boutons { flex: 1 0 100%; display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 #te-tuto-boutons .te-tuto-pastille {
-  flex: 1 1 auto; height: 28px; padding: 0 10px; border-radius: 14px; cursor: pointer; white-space: nowrap;
+  flex: 0 1 auto; min-width: 0; height: 28px; padding: 0 10px; border-radius: 14px; cursor: pointer; white-space: nowrap;
   font-size: 13px; font-weight: bold; line-height: 24px; color: #1a1a2a;
   background: linear-gradient(#ffe9a6, #d4a937); border: 2px solid #1a1a2a; box-shadow: 0 0 6px rgba(0,0,0,.7);
 }
