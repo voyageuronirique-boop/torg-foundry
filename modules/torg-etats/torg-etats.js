@@ -1342,6 +1342,15 @@ function marquerPastille() {
   p.setAttribute("data-te-moi", "1");
   return "#scene-navigation [data-te-moi]";
 }
+// La case de la barre où le joueur a rangé une arme (macro du système « rollItemMacro »), jamais un raccourci du module
+function caseArmeBarre() {
+  try {
+    const e = Object.entries(game.user.hotbar ?? {}).find(([k, id]) => id && String(game.macros.get(id)?.command ?? "").includes("rollItemMacro"));
+    if (!e) return { caseArme: null, caseArme2: null };
+    const n = Number(e[0]), surPage = ((n - 1) % 10) + 1;
+    return { caseArme: `#hotbar [data-slot="${n}"]`, caseArme2: `#hotbar .slot:nth-child(${surPage})` };
+  } catch (er) { return { caseArme: null, caseArme2: null }; }
+}
 // Une compétence de la fiche ouverte : la première avec un rang (> 0), sinon la première ; son nom sert dans le texte
 let _teNomCompetence = "";
 function marquerCompetence(s) {
@@ -1383,7 +1392,9 @@ function ctxTuto() {
   const s = ficheOuverte();
   return {
     aPerso: !!game.user.character, aScene: !!sc, aJeton, modeSimple: modeSimpleActif(),
-    aCible: (game.user.targets?.size ?? 0) > 0, nbCibles: game.user.targets?.size ?? 0, herosDispo: (() => { try { return !!herosAffiches()?.size; } catch (e) { return false; } })(),
+    aCible: (game.user.targets?.size ?? 0) > 0, nbCibles: game.user.targets?.size ?? 0,
+    ...caseArmeBarre(),
+    carteAction: (game.combat?.started && foundry.utils.getProperty(game.combat, "flags.torgeternity.activeCard")) ? "#combat .combat-tracker-header img" : null, herosDispo: (() => { try { return !!herosAffiches()?.size; } catch (e) { return false; } })(),
     fiche: s ? `#${CSS.escape(s.id)}` : null,
     competence: marquerCompetence(s), pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss(), dernierSoak: marquerDernierSoak()
   };
@@ -1576,6 +1587,8 @@ const changement = (etat, voulu = true) => ({
   poll: (e) => { let v; try { v = etat(); } catch (er) { return false; } if (v !== voulu) e.vuAutre = true; return e.vuAutre && v === voulu; }
 });
 const sheetPerso = () => monPerso()?.sheet ?? null;
+let _teDernierJet = 0;
+Hooks.on("createChatMessage", (m) => { try { if (messageTest(m, ["skill", "attribute"])) _teDernierJet = Date.now(); } catch (e) {} });
 const jetonsControles = () => { try { return (canvas?.tokens?.controlled ?? []).some(t => t.document?.isOwner); } catch (e) { return false; } };
 const nbCibles = () => game.user.targets?.size ?? 0;
 const DECLENCHEURS = {
@@ -1596,7 +1609,8 @@ const DECLENCHEURS = {
   ficheDeCote: changement(() => { const sh = sheetPerso(); return !sh?.rendered || !!sh.minimized || !!sh.window?.windowId; }),
   ouvrirJet: { hooks: { renderTestDialog: () => true } },   // fenêtre de jet du système, ouverte sur ce poste
   jetAttribut: { hooks: { createChatMessage: (m) => messageTest(m, ["attribute"]) } },
-  jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) } },
+  jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) },
+    poll: () => Date.now() - _teDernierJet < 30000 },   // lancé dans la foulée à l'étape précédente : ça compte
   attaque: { hooks: { createChatMessage: (m) => messageTest(m, ["attack", "power", "interactionAttack"]) } },
   interaction: { hooks: { createChatMessage: (m) => messageTest(m, ["interactionAttack"]) } },
   // champs du message de test du système : system.multiModifier (actions) et system.targetsModifier (cibles), négatifs si malus
@@ -1691,6 +1705,7 @@ function ficheCouvreEnnemis() {
     return ennemis.every(t => { const p = canvas.clientCoordinatesFromCanvas(t.center); return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom; });
   } catch (e) { return false; }
 }
+const ETAPES_JETON = new Set(["jeton", "outils", "etats"]);
 const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "barre-utiliser", "interaction-cibler", "interaction-faire", "cible-multiple-cibler", "cible-multiple"]);
 const ENNEMIS_REQUIS = { "cible-multiple-cibler": 2, "cible-multiple": 2 };
 // La scène d'essai du MJ (« Remettre la scène d'essai ») : son nom, ou des copies d'essai posées dessus
@@ -1716,6 +1731,7 @@ function placerFleche(el, id = "te-tuto-fleche") {
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
   let cote, x, y;
   if (r.left >= T + m) { cote = "gauche"; x = r.left - T - m; y = cy - T / 2; }
+  else if (r.width < 200 && H - r.bottom >= T + m) { cote = "bas"; x = cx - T / 2; y = r.bottom + m; }
   else if (W - r.right >= T + m) { cote = "droite"; x = r.right + m; y = cy - T / 2; }
   else if (r.top >= T + m) { cote = "haut"; x = cx - T / 2; y = r.top - T - m; }
   else { cote = "bas"; x = cx - T / 2; y = r.bottom + m; }
@@ -1739,10 +1755,20 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     this.fait = false; this._hooks = []; this._poll = null; this._suite = null; this._cible = null; this._prepare = -1;
   }
   get etape() { return this.etapes[this.index] ?? null; }
+  // toujours devant la fiche et la main (une fenêtre ouverte ensuite passe devant : on revient au premier plan)
+  auPremierPlan() { try { if (this.rendered) this.bringToFront(); } catch (e) {} }
+  // jamais coupé en bas de l'écran (la hauteur change à chaque étape)
+  resterALEcran() {
+    try {
+      const h = this.element.offsetHeight;
+      if (this.position.top + h > window.innerHeight - 8) this.setPosition({ top: Math.max(8, window.innerHeight - h - 8) });
+      this._posVue = `${Math.round(this.position.left)}|${Math.round(this.position.top)}`;
+    } catch (e) {}
+  }
   // « Étape n / N » compté sur les étapes qui s'afficheront vraiment (pas celles sautées faute de scène, de jeton…)
   numero() {
     try {
-      const c = ctxTuto();
+      const c = { ...ctxTuto(), nbCibles: 0, aCible: false };   // le total ne change pas quand on cible
       const dispo = this.etapes.map((x, i) => i === this.index || etapeDisponibleSansCible(x, c));
       return `${dispo.slice(0, this.index + 1).filter(Boolean).length} / ${dispo.filter(Boolean).length}`;
     } catch (e) { return `${this.index + 1} / ${this.etapes.length}`; }
@@ -1758,16 +1784,26 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       const sy = monPerso()?.system ?? {};
       const v = { poss: () => `Tu en as <b>${Number(sy.other?.possibilities?.value) || 0}</b>.`,
         choc: () => `Ton Choc : <b>${Number(sy.shock?.value) || 0}</b> (maximum ${Number(sy.shock?.max) || 0}).`,
-        blessures: () => `Tes Blessures : <b>${Number(sy.wounds?.value) || 0}</b> (maximum ${Number(sy.wounds?.max) || 0}).` }[e.valeur];
-      if (v) bloc = `<p class="te-tp-valeur">${v()}</p>`;
+        blessures: () => `Tes Blessures : <b>${Number(sy.wounds?.value) || 0}</b> (maximum ${Number(sy.wounds?.max) || 0}).`,
+        main: () => { let n = null; try { n = monPerso()?.getDefaultHand?.()?.cards?.size ?? null; } catch (er) {}
+          return n === 0 ? "Ta main est <b>vide</b> pour l'instant : c'est normal, elle se remplit quand le MJ distribue les cartes." : n ? `Tu as <b>${n}</b> carte(s) en main.` : ""; } }[e.valeur];
+      const t = v?.(); if (t) bloc = `<p class="te-tp-valeur">${t}</p>`;
     }
     const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi)).replace(/⟪competence⟫/g, echapper(_teNomCompetence || "celle que tu veux"))}</p>` : "";
     const essai = !(ETAPES_ENNEMI.has(e.id) || e.id === "action-multiple") ? "" : surSceneEssai()
       ? `<p class="te-tp-note">🎯 Ici, on est sur une <b>scène d'entraînement</b> : elle n'a rien à voir avec l'histoire ni l'aventure, les ennemis sont là pour t'entraîner (ils encaissent beaucoup exprès). Vas-y, tape !</p>`
       : `<p class="te-tp-note">🎯 Pour t'entraîner, le MJ a une <b>scène d'entraînement</b> : elle n'a rien à voir avec l'histoire ni l'aventure, les ennemis y encaissent beaucoup exprès.</p>`;
     const requis = ENNEMIS_REQUIS[e.id] ?? 1;
+    const cx = ctxTuto();
+    const sansMonJeton = cx.aScene && !cx.aJeton;
     const sansEnnemi = (ETAPES_ENNEMI.has(e.id) && ennemisVisibles().length < requis
-      ? `<p class="te-tp-note">${requis > 1 ? `Il faut ${requis} ennemis visibles sur la carte` : "Pas d'ennemi visible sur la carte"} : demande au MJ d'en poser, ou clique <b>passer cette étape</b> (en bas du panneau).</p>` : "") + essai;
+      ? `<p class="te-tp-note">${sansMonJeton && canvas?.scene?.tokenVision
+          ? "Ton jeton n'est pas sur cette carte, donc tu ne vois pas les ennemis : demande au MJ de poser ton jeton"
+          : requis > 1 ? `Il faut ${requis} ennemis visibles sur la carte : demande au MJ d'en poser` : "Aucun ennemi visible sur la carte : demande au MJ d'en poser"}, ou clique <b>passer cette étape</b> (en bas du panneau).</p>` : "") + essai;
+    const jetonAbsent = (ETAPES_JETON.has(e.id) && sansMonJeton)
+      ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ton jeton n'est pas encore sur cette carte : demande au MJ de le poser, ou clique <b>passer cette étape</b>.</p>` : "";
+    const accueil = e.id !== "bienvenue" ? "" : (surSceneEssai() ? `<p class="te-tp-note">🎯 Tu es sur une <b>scène d'entraînement</b> : elle n'a rien à voir avec l'histoire ni l'aventure.</p>` : "")
+      + (sansMonJeton ? `<p class="te-tp-note">Ton jeton n'est pas encore sur la carte : le MJ le posera.</p>` : "");
     const couvre = this._couvre ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> réduis ta fiche (double-clic sur sa barre de titre) ou ferme-la : elle cache les ennemis.</p>` : "";
     const absent = this._absent
       ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ${iconesEcran(libelles(e.siAbsent ?? (e.prep === "fiche"
@@ -1780,7 +1816,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const principal = `<button type="button" data-tp="suivant" class="te-tp-principal" ${this.compris ? "" : "disabled"}><i class="fa-solid fa-forward"></i> ${dernier ? "Terminer" : "Suivant"}</button>`;
     return `<div class="te-tp">
       <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.numero()}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
-      ${img}<div class="te-tp-texte">${texte}</div>${bloc}${couvre}${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
+      ${img}<div class="te-tp-texte">${texte}</div>${bloc}${accueil}${jetonAbsent}${couvre}${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
       <div class="te-tp-boutons">
         <button type="button" data-tp="precedent" ${this.index === 0 ? "disabled" : ""}><i class="fa-solid fa-backward"></i> Précédent</button>
         ${principal}
@@ -1838,6 +1874,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       } catch (er) {}
       if (this._fini || this._ferme) return;
       await this.render({ force: true });
+      this.auPremierPlan(); this.resterALEcran();
       this.demarrerEtape();
     } finally { this._occupe = false; }
   }
@@ -1897,11 +1934,15 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       const ici = `${Math.round(pos.left)}|${Math.round(pos.top)}`;
       if (this._posVue && ici !== this._posVue) { this._manuel = true; }
       if (this._manuel) return;
-      const zone = (el.closest(".window-app, .application") ?? el).getBoundingClientRect();
+      const z0 = (el.closest(".window-app, .application") ?? el).getBoundingClientRect();
+      const zone = { left: z0.left, top: z0.top, right: z0.right, bottom: z0.bottom };
       const p = this.element.getBoundingClientRect();
       const chevauche = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
       // la rangée de boutons dorés (🎓, 🆘, Ma fiche…) n'est jamais couverte
       const boutons = (document.getElementById("te-boutons-joueur") ?? document.getElementById("te-tuto-boutons"))?.getBoundingClientRect();
+      // la fiche ouverte en grand compte aussi (on ne cache pas sa case « OK » derrière elle, ni elle derrière nous)
+      const sh = sheetPerso(); const fiche = (sh?.rendered && !sh.minimized && sh.element) ? sh.element.getBoundingClientRect() : null;
+      if (fiche && !chevauche(fiche, zone)) { zone.left = Math.min(zone.left, fiche.left); zone.top = Math.min(zone.top, fiche.top); zone.right = Math.max(zone.right, fiche.right); zone.bottom = Math.max(zone.bottom, fiche.bottom); }
       if (!chevauche(p, zone) && !(boutons?.width && chevauche(p, boutons))) { this._posVue = ici; return; }
       const W = window.innerWidth, H = window.innerHeight, w = p.width, h = p.height, m = 10;
       const side = document.getElementById("sidebar")?.getBoundingClientRect();
@@ -1929,6 +1970,11 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     this.fait = true;
     this.arreterEtape({ garderCible: true });
     this.render();   // plus de passage automatique : le joueur coche « OK, j'ai compris » puis Suivant
+    this.auPremierPlan();
+    // personnage reçu pendant le parcours « sans personnage » : le tuto reprend tout seul à « Ouvrir ma fiche »
+    if (String(this.etape?.id ?? "").startsWith("choix-") && persoActuel()) {
+      setTimeout(async () => { this._fini = true; await this.close(); lancerTuto({ depuis: "ma-fiche", essentiel: true }); }, 1500);
+    }
   }
   arreterEtape({ garderCible = false } = {}) {
     for (const [nom, id] of this._hooks) { try { Hooks.off(nom, id); } catch (e) {} }
@@ -1966,6 +2012,9 @@ Hooks.on("updateSetting", (reglage) => {
     if (![`${MOD}.fonctions`, `${MOD}.visiteGuidee`].includes(reglage?.key)) return;
     if (!tutoActif() && TUTO_EN_COURS) { TUTO_EN_COURS._teFini = true; TUTO_EN_COURS._fini = true; TUTO_EN_COURS.exit(); }
   } catch (e) {}
+});
+Hooks.on("renderApplicationV2", (app) => {
+  try { if (TUTO_EN_COURS instanceof PanneauTuto && app !== TUTO_EN_COURS && !TUTO_EN_COURS._ferme) setTimeout(() => TUTO_EN_COURS?.auPremierPlan?.(), 50); } catch (e) {}
 });
 // Combat qui démarre : le panneau se replie (il reste là, le joueur le rouvre d'un clic)
 Hooks.on("updateCombat", (c, chg) => { if ("started" in (chg ?? {}) && c?.started && TUTO_EN_COURS instanceof PanneauTuto && !TUTO_EN_COURS.minimized) { try { TUTO_EN_COURS.minimize(); } catch (e) {} } });
@@ -2272,7 +2321,12 @@ let _teTutoApresCombat = false;
 function lancerTutoApresChoix() {
   if (game.combat?.started) { _teTutoApresCombat = true; ui.notifications.info("Le tuto démarrera à la fin du combat (ou tape /tuto)."); return; }
   if (TUTO_EN_COURS) return;
-  setTimeout(() => lancerTuto({ depuis: "ma-fiche", essentiel: true }), 1500);
+  setTimeout(() => {
+    if (TUTO_EN_COURS) return;   // l'autre chemin (lancement automatique) est passé entre-temps : un seul panneau
+    // jamais vu « Bienvenue » (le tuto automatique n'a pas encore tourné) : L'essentiel depuis le début
+    if (!game.user.getFlag(MOD, "tutoPremiereHeure")) { _teTutoAutoFait = true; return lancerTuto({ auto: true, essentiel: true }); }
+    lancerTuto({ depuis: "ma-fiche", essentiel: true });
+  }, 1500);
 }
 Hooks.on("updateUser", (u, chg) => {
   if (!u.isSelf || !("character" in chg) || !chg.character || !tutoVisible() || game.user.isGM) return;
@@ -2288,6 +2342,7 @@ const FENETRES_AVANT_TUTO = ["te-ecran", "te-perf", "te-heros"];
 let _teTutoAutoFait = false;
 function essayerTutoAuto() {
   if (_teTutoAutoFait || game.user.isGM || !tutoVisible() || game.user.getFlag(MOD, "tutoPremiereHeure")) return;
+  if (TUTO_EN_COURS) return;   // un panneau est déjà là (lancé après le choix du héros)
   if (game.combat?.started) return;
   if (_teLangueEnCours || Date.now() - _teLangueFiniA < 4000) { setTimeout(essayerTutoAuto, 2500); return; }   // laisser passer l'écran juste après la question de langue
   if (_teHerosEnCours) { setTimeout(essayerTutoAuto, 2500); return; }   // la fenêtre « Choisis ton héros » passe avant le tuto

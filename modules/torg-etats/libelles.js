@@ -16,7 +16,8 @@ export const LIBELLES = {
   powers: ["torgeternity.sheetLabels.powers", "Powers"],
   effects: ["torgeternity.sheetLabels.effects", "Effects"],
   notes: ["torgeternity.sheetLabels.notes", "Notes"],
-  unarmed: ["torgeternity.sheetLabels.unarmed", "Unarmed"]
+  unarmed: ["torgeternity.sheetLabels.unarmed", "Unarmed"],
+  drawDestiny: ["torgeternity.dialogPrompts.drawDestiny", "Draw Destiny"]
 };
 // traduction française du système lue dans son fichier (pour le journal d'aide, écrit une fois quelle que soit la langue du MJ)
 export async function i18nFrancais() {
