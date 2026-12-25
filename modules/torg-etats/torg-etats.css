@@ -682,13 +682,13 @@ body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
 @keyframes te-tuto-pulse { 0%, 100% { outline-color: #ffd36b; box-shadow: 0 0 4px 1px #ffd36b88; } 50% { outline-color: #fff2b8; box-shadow: 0 0 14px 5px #ffd36bcc; } }
 
 /* Flèche du tuto : pointe exactement sur l'élément à cliquer, ne gêne aucun clic */
-#te-tuto-fleche { position: fixed; z-index: 10000; width: 46px; height: 46px; display: none; pointer-events: none; }
-#te-tuto-fleche.visible { display: block; }
-#te-tuto-fleche .te-fl-rot { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; }
-#te-tuto-fleche[data-cote="droite"] .te-fl-rot { transform: rotate(180deg); }
-#te-tuto-fleche[data-cote="haut"] .te-fl-rot { transform: rotate(90deg); }
-#te-tuto-fleche[data-cote="bas"] .te-fl-rot { transform: rotate(-90deg); }
-#te-tuto-fleche .te-fl-anim { font-size: 40px; color: #ffd36b; filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ffd36baa); animation: te-fl-pousse .8s ease-in-out infinite; }
+#te-tuto-fleche, .te-tuto-fleche { position: fixed; z-index: 10000; width: 46px; height: 46px; display: none; pointer-events: none; }
+.te-tuto-fleche.visible { display: block; }
+.te-tuto-fleche .te-fl-rot { display: flex; width: 100%; height: 100%; align-items: center; justify-content: center; }
+.te-tuto-fleche[data-cote="droite"] .te-fl-rot { transform: rotate(180deg); }
+.te-tuto-fleche[data-cote="haut"] .te-fl-rot { transform: rotate(90deg); }
+.te-tuto-fleche[data-cote="bas"] .te-fl-rot { transform: rotate(-90deg); }
+.te-tuto-fleche .te-fl-anim { font-size: 40px; color: #ffd36b; filter: drop-shadow(0 0 3px #000) drop-shadow(0 0 6px #ffd36baa); animation: te-fl-pousse .8s ease-in-out infinite; }
 @keyframes te-fl-pousse { 0%, 100% { transform: translateX(-6px); } 50% { transform: translateX(4px); } }
 .te-tp-dabord { border-left-color: #ff9f43; background: rgba(255, 159, 67, .14); }
 
@@ -704,3 +704,7 @@ body.te-tuto-sans-palette #torg-palette { visibility: hidden; }
 .te-tp-passer { align-self: flex-end; font-size: 11px; opacity: .7; cursor: pointer; text-decoration: underline; }
 .te-tp-boutons button[disabled] { opacity: .45; }
 .te-tp-passer-gros { font-weight: bold; border: 2px solid #e8c66a; }
+.te-menu-chapitres summary { cursor: pointer; font-weight: bold; padding: 3px 0; }
+.te-menu-chapitres[open] { display: flex; flex-direction: column; gap: 4px; }
+.te-tp-valeur { margin: 0; font-size: 15px; }
+.te-tp-texte { margin: 0; }

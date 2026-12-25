@@ -1347,7 +1347,12 @@ let _teNomCompetence = "";
 function marquerCompetence(s) {
   document.querySelectorAll("[data-te-comp]").forEach(e => e.removeAttribute("data-te-comp"));
   const liens = s?.element ? [...s.element.querySelectorAll(".skills .skill-roll")].filter(x => x.getClientRects().length) : [];
-  const a = liens.find(x => Number(x.dataset.adds) > 0) ?? liens[0];
+  // pas une compétence de combat ni d'interaction (qui lancerait une attaque) : Perception ou Trouver d'abord
+  const COMBAT = new Set(["dodge", "fireCombat", "energyWeapons", "heavyWeapons", "meleeWeapons", "missileWeapons", "unarmedCombat", "intimidation", "maneuver", "taunt", "trick"]);
+  const simples = liens.filter(x => x.dataset.action === "skillRoll" && !COMBAT.has(x.dataset.name));
+  const prefere = ["perception", "find", "persuasion", "streetwise", "survival"];
+  const a = prefere.map(n => simples.find(x => x.dataset.name === n && Number(x.dataset.adds) > 0)).find(Boolean)
+    ?? simples.find(x => Number(x.dataset.adds) > 0) ?? prefere.map(n => simples.find(x => x.dataset.name === n)).find(Boolean) ?? simples[0];
   if (!a) return null;
   _teNomCompetence = a.textContent.replace(/\s+/g, " ").trim();
   a.setAttribute("data-te-comp", "1");
@@ -1378,7 +1383,7 @@ function ctxTuto() {
   const s = ficheOuverte();
   return {
     aPerso: !!game.user.character, aScene: !!sc, aJeton, modeSimple: modeSimpleActif(),
-    aCible: (game.user.targets?.size ?? 0) > 0, herosDispo: (() => { try { return !!herosAffiches()?.size; } catch (e) { return false; } })(),
+    aCible: (game.user.targets?.size ?? 0) > 0, nbCibles: game.user.targets?.size ?? 0, herosDispo: (() => { try { return !!herosAffiches()?.size; } catch (e) { return false; } })(),
     fiche: s ? `#${CSS.escape(s.id)}` : null,
     competence: marquerCompetence(s), pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss(), dernierSoak: marquerDernierSoak()
   };
@@ -1396,7 +1401,12 @@ async function ouvrirMaFicheEtAttendre() {
     s = ficheOuverte();
   }
   if (!s) return null;
-  try { if (s.element.querySelector('[data-group="primary"][data-tab="stats"]')) await s.changeTab?.("stats", "primary"); } catch (e) {}
+  try { if (s.minimized) await s.maximize(); } catch (e) {}
+  try {
+    const groupes = s.tabGroups ?? {};
+    const g = (a.type in groupes) ? a.type : Object.keys(groupes)[0];
+    if (g && groupes[g] !== "stats") await s.changeTab?.("stats", g);
+  } catch (e) {}
   try { s.bringToFront?.(); } catch (e) {}
   await attendre(150);
   return s;
@@ -1513,6 +1523,8 @@ function iconesEcran(texte) {
     return `<i class="${(cls || defaut).replace(/"/g, "")}"></i>`;
   });
 }
+// condition « si » seulement (la cible d'une étape à venir n'est pas encore à l'écran : on la compte quand même)
+function etapeDisponibleSansCible(e, c) { try { return !e?.si || !!e.si(c); } catch (er) { return false; } }
 const ETAPES_AVEC_PALETTE = new Set(["outils", "cibler", "etats"]);   // ailleurs la palette d'états est masquée pendant le tuto
 
 async function lancerVisiteGuidee({ chapitre = null, depuis = null, auto = false, essentiel = false } = {}) {
@@ -1554,28 +1566,34 @@ const auteurDe = (m) => m?.author?.id ?? m?.author ?? m?.user?.id ?? m?.user;
 function messageTest(m, types) {
   return auteurDe(m) === game.user.id && m?.type === "action" && types.includes(m?.system?.testType);
 }
-const ongletDroite = (tab) => ({ poll: () => ui.sidebar?.tabGroups?.primary === tab && ui.sidebar?.expanded !== false });
+const ongletDroite = (tab) => changement(() => ui.sidebar?.tabGroups?.primary === tab && ui.sidebar?.expanded !== false);
 // le groupe d'onglets de la fiche porte le nom du type d'acteur (« stormknight ») dans le système
 const ongletDeFiche = (s) => { if (!s) return null; const g = s.tabGroups ?? {}; return g[monPerso()?.type] ?? Object.values(g)[0] ?? null; };
 const lireAjust = () => document.querySelector("#te-ajust .te-aj-val")?.textContent?.trim() ?? null;
+// Valide un passage à l'état voulu : il faut avoir vu l'autre état après le début de l'étape (jamais un état déjà vrai)
+const changement = (etat, voulu = true) => ({
+  init: () => { let v; try { v = etat(); } catch (e) { v = !voulu; } return { vuAutre: v !== voulu }; },
+  poll: (e) => { let v; try { v = etat(); } catch (er) { return false; } if (v !== voulu) e.vuAutre = true; return e.vuAutre && v === voulu; }
+});
+const sheetPerso = () => monPerso()?.sheet ?? null;
+const jetonsControles = () => { try { return (canvas?.tokens?.controlled ?? []).some(t => t.document?.isOwner); } catch (e) { return false; } };
+const nbCibles = () => game.user.targets?.size ?? 0;
 const DECLENCHEURS = {
   sos: { hooks: { renderApplicationV2: (app) => app?.id === "te-ou-est" } },
   vue: { hooks: { canvasPan: () => true } },
-  selectionJeton: { hooks: { controlToken: (t, on) => !!on && !!t?.document?.isOwner } },
+  // jeton déjà sélectionné (il vient d'être glissé) : le tuto le désélectionne au début, sur ce poste seulement
+  selectionJeton: { init: () => { try { canvas?.tokens?.releaseAll?.(); } catch (e) {} return {}; },
+    hooks: { controlToken: (t, on) => !!on && !!t?.document?.isOwner }, poll: () => jetonsControles() },
   bougerJeton: { hooks: {
     updateToken: (d, chg, o, uid) => uid === game.user.id && !!d?.isOwner && ("x" in (chg ?? {}) || "y" in (chg ?? {})),
     moveToken: (d, mvt, o, u) => (u?.id ?? u) === game.user.id && !!d?.isOwner } },
   ouvrirFiche: { hooks: { renderActorSheetV2: (app) => !!monPerso() && app?.document?.id === monPerso().id } },
-  ficheReduite: { poll: () => !!monPerso()?.sheet?.rendered && !!monPerso().sheet.minimized },
-  ficheAgrandie: { poll: () => !!monPerso()?.sheet?.rendered && !monPerso().sheet.minimized },
-  ficheFermee: { hooks: { closeApplicationV2: (app) => !!monPerso() && app?.document?.id === monPerso().id }, poll: () => !!monPerso() && !monPerso().sheet?.rendered },
+  ficheReduite: changement(() => !!sheetPerso()?.rendered && !!sheetPerso().minimized),
+  ficheAgrandie: changement(() => !!sheetPerso()?.rendered && !sheetPerso().minimized),
+  ficheFermee: changement(() => !!sheetPerso()?.rendered, false),
   // fenêtre détachée hors du navigateur (Foundry v13+ : app.window.windowId est posé quand elle est détachée)
-  ficheDetachee: { poll: () => !!monPerso()?.sheet?.window?.windowId },
-  ficheDeCote: { poll: () => { const sh = monPerso()?.sheet; return !sh?.rendered || !!sh.minimized; } },
-  reduireFiche: { init: () => ({ vu: false }), poll: (e) => {
-    const s = monPerso()?.sheet; if (!s?.rendered) return false;
-    if (s.minimized) e.vu = true;
-    return e.vu && !s.minimized; } },
+  ficheDetachee: changement(() => !!sheetPerso()?.window?.windowId),
+  ficheDeCote: changement(() => { const sh = sheetPerso(); return !sh?.rendered || !!sh.minimized || !!sh.window?.windowId; }),
   ouvrirJet: { hooks: { renderTestDialog: () => true } },   // fenêtre de jet du système, ouverte sur ce poste
   jetAttribut: { hooks: { createChatMessage: (m) => messageTest(m, ["attribute"]) } },
   jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) } },
@@ -1585,23 +1603,44 @@ const DECLENCHEURS = {
   multiAction: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && m?.type === "action" && Number(m?.system?.multiModifier) < 0 } },
   multiCible: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && m?.type === "action" && (Number(m?.system?.targetsModifier) < 0 || (m?.system?.targets?.length ?? 0) > 1) } },
   cibler: { hooks: { targetToken: (u, t, on) => u?.id === game.user.id && !!on && !t?.document?.isOwner } },
+  deuxCibles: changement(() => nbCibles() >= 2),
+  uneCible: changement(() => nbCibles() === 1),
+  // arme glissée dans une case : la barre de raccourcis du joueur change (User#hotbar)
+  barreRangee: { hooks: { updateUser: (u, chg) => !!u?.isSelf && chg?.hotbar !== undefined } },
   ongletFiche: { init: () => ({ t: ongletDeFiche(monPerso()?.sheet) }), poll: (e) => {
     const s = monPerso()?.sheet; const t = s?.rendered ? ongletDeFiche(s) : null;
     if (!e.t) { e.t = t; return false; }
     return !!t && t !== e.t; } },
-  aideFiche: { poll: () => !!document.querySelector(".te-aide-fenetre") },
+  aideFiche: changement(() => !!document.querySelector(".te-aide-fenetre")),
   "onglet:combat": ongletDroite("combat"), "onglet:chat": ongletDroite("chat"), "onglet:actors": ongletDroite("actors"),
   main: { hooks: { renderApplicationV2: (app) => app?.document?.documentName === "Cards" && app.document.type === "hand" && !!app.document.isOwner } },
   ajust: { init: () => ({ v: lireAjust() }), poll: (e) => lireAjust() !== null && lireAjust() !== e.v },
-  tableBonus: { poll: () => aLEcran("#te-table-bonus") || aLEcran("#te-table-dommages") },
-  journalCombat: { poll: () => { try { return !!JC.estOuvert(); } catch (e) { return false; } } },
+  tableBonus: changement(() => aLEcran("#te-table-bonus") || aLEcran("#te-table-dommages")),
+  journalCombat: changement(() => { try { return !!JC.estOuvert(); } catch (e) { return false; } }),
   livre: { hooks: { renderApplicationV2: (app) => !!(app?.document?.getFlag?.(MOD, "aideJoueurs") || app?.document?.parent?.getFlag?.(MOD, "aideJoueurs")) } },
   chuchoterMJ: { hooks: { createChatMessage: (m) => auteurDe(m) === game.user.id && (m?.whisper ?? []).some(id => game.users.get(id)?.isGM) } },
   personnage: { hooks: { updateUser: (u, chg) => !!u?.isSelf && !!chg?.character } }
 };
 // Un ennemi (jeton qui n'est pas à moi) est-il visible sur la carte ?
-function ennemiVisible() {
-  try { return (canvas?.tokens?.placeables ?? []).some(t => t.visible && !t.document.hidden && !t.document.isOwner); } catch (e) { return false; }
+function ennemisVisibles() {
+  try { return (canvas?.tokens?.placeables ?? []).filter(t => t.visible && !t.document.hidden && !t.document.isOwner); } catch (e) { return []; }
+}
+function ennemiVisible() { return ennemisVisibles().length > 0; }
+// Rectangle à l'écran d'un jeton (pour pointer la flèche sur un jeton de la carte)
+function rectJeton(t) {
+  try {
+    const b = t.bounds ?? { x: t.x, y: t.y, width: t.w, height: t.h };
+    const p1 = canvas.clientCoordinatesFromCanvas({ x: b.x, y: b.y }), p2 = canvas.clientCoordinatesFromCanvas({ x: b.x + b.width, y: b.y + b.height });
+    return { left: p1.x, top: p1.y, right: p2.x, bottom: p2.y, width: p2.x - p1.x, height: p2.y - p1.y };
+  } catch (e) { return null; }
+}
+function jetonVise(type) {
+  try {
+    if (type === "moi") { const d = jetonsDuJoueur(game.user, canvas.scene)?.[0]; return d ? canvas.tokens.get(d.id) ?? d.object ?? null : null; }
+    const cibles = [...(game.user.targets ?? [])];
+    const libres = ennemisVisibles().filter(t => !cibles.includes(t));
+    return libres[0] ?? ennemisVisibles()[0] ?? null;
+  } catch (e) { return null; }
 }
 /* ===== Contrôle de la fiche (lecture seule) : cosm choisi, axiomes de l'équipement renseignés =====
    Champs du système torgeternity : acteur system.other.cosm (« none » = aucun) ; objet system.axioms.{tech, magic,
@@ -1642,7 +1681,7 @@ async function verifierMaFiche() {
   try { await foundry.applications.api.DialogV2.prompt({ window: { title: "🩺 Vérifier ma fiche" }, content: r.html, ok: { label: "D'accord" }, rejectClose: false }); } catch (e) {}
 }
 // La fiche ouverte (en grand) couvre-t-elle tous les ennemis visibles ? (alors on ne peut pas cibler)
-const ETAPES_CIBLAGE = new Set(["cibler", "interaction-cibler", "cible-multiple"]);
+const ETAPES_CIBLAGE = new Set(["cibler", "interaction-cibler", "cible-multiple-cibler", "barre-utiliser"]);
 function ficheCouvreEnnemis() {
   try {
     const sh = monPerso()?.sheet; if (!sh?.rendered || sh.minimized || !sh.element) return false;
@@ -1652,25 +1691,26 @@ function ficheCouvreEnnemis() {
     return ennemis.every(t => { const p = canvas.clientCoordinatesFromCanvas(t.center); return p.x >= r.left && p.x <= r.right && p.y >= r.top && p.y <= r.bottom; });
   } catch (e) { return false; }
 }
-const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "interaction-cibler", "interaction-faire", "cible-multiple"]);
+const ETAPES_ENNEMI = new Set(["cibler", "attaquer", "barre-utiliser", "interaction-cibler", "interaction-faire", "cible-multiple-cibler", "cible-multiple"]);
+const ENNEMIS_REQUIS = { "cible-multiple-cibler": 2, "cible-multiple": 2 };
 // La scène d'essai du MJ (« Remettre la scène d'essai ») : son nom, ou des copies d'essai posées dessus
 function surSceneEssai() {
   try { const sc = canvas?.scene; return !!sc && (/essai|d[ée]mo|entra[iî]nement|test/i.test(sc.name ?? "") || sc.tokens.some(t => t.getFlag(MOD, "copieEssai"))); } catch (e) { return false; }
 }
 /* Flèche dorée qui pointe EXACTEMENT sur l'élément à cliquer (pointer-events: none) : placée du côté où il y a de
    la place (à gauche de la cible de préférence, sinon à droite, au-dessus, en dessous), recalculée en continu. */
-function flecheTuto() {
-  let f = document.getElementById("te-tuto-fleche");
+function flecheTuto(id = "te-tuto-fleche") {
+  let f = document.getElementById(id);
   if (!f) {
-    f = document.createElement("div"); f.id = "te-tuto-fleche"; f.setAttribute("aria-hidden", "true");
+    f = document.createElement("div"); f.id = id; f.className = "te-tuto-fleche"; f.setAttribute("aria-hidden", "true");
     f.innerHTML = '<span class="te-fl-rot"><i class="fa-solid fa-arrow-right te-fl-anim"></i></span>';
     document.body.append(f);
   }
   return f;
 }
-function placerFleche(el) {
-  const f = flecheTuto();
-  const r = el?.getClientRects?.().length ? el.getBoundingClientRect() : null;
+function placerFleche(el, id = "te-tuto-fleche") {
+  const f = flecheTuto(id);
+  const r = el?.getClientRects ? (el.getClientRects().length ? el.getBoundingClientRect() : null) : (el && Number.isFinite(el.left) ? el : null);
   if (!r || (!r.width && !r.height)) { f.classList.remove("visible"); return; }
   const T = 46, m = 4, W = window.innerWidth, H = window.innerHeight;
   const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
@@ -1684,7 +1724,7 @@ function placerFleche(el) {
   f.style.top = `${Math.round(Math.max(0, Math.min(H - T, y)))}px`;
   f.classList.add("visible");
 }
-function cacherFleche() { document.getElementById("te-tuto-fleche")?.classList.remove("visible"); }
+function cacherFleche() { document.querySelectorAll(".te-tuto-fleche").forEach(f => f.classList.remove("visible")); }
 const CLASSE_PULSE = "te-tuto-pulse";
 
 class PanneauTuto extends foundry.applications.api.ApplicationV2 {
@@ -1699,18 +1739,35 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     this.fait = false; this._hooks = []; this._poll = null; this._suite = null; this._cible = null; this._prepare = -1;
   }
   get etape() { return this.etapes[this.index] ?? null; }
+  // « Étape n / N » compté sur les étapes qui s'afficheront vraiment (pas celles sautées faute de scène, de jeton…)
+  numero() {
+    try {
+      const c = ctxTuto();
+      const dispo = this.etapes.map((x, i) => i === this.index || etapeDisponibleSansCible(x, c));
+      return `${dispo.slice(0, this.index + 1).filter(Boolean).length} / ${dispo.filter(Boolean).length}`;
+    } catch (e) { return `${this.index + 1} / ${this.etapes.length}`; }
+  }
   async _renderHTML() {
     const e = this.etape; if (!e) return "<p>Tuto terminé.</p>";
     const captures = capturesTuto();
     const img = captures[e.id] ? `<img class="te-tp-capture" data-agrandir src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="" data-tooltip="Clic : agrandir">` : "";
     let texte = iconesEcran(libelles(e.textePanneau ?? e.texte));
-    if (e.verif) { const r = rapportFiche(); texte += r.html; if (!this._verifEnvoyee) { this._verifEnvoyee = true; envoyerRapportFiche(r); } }
+    let bloc = "";
+    if (e.verif) { const r = rapportFiche(); bloc = r.html; if (!this._verifEnvoyee) { this._verifEnvoyee = true; envoyerRapportFiche(r); } }
+    if (e.valeur) {
+      const sy = monPerso()?.system ?? {};
+      const v = { poss: () => `Tu en as <b>${Number(sy.other?.possibilities?.value) || 0}</b>.`,
+        choc: () => `Ton Choc : <b>${Number(sy.shock?.value) || 0}</b> (maximum ${Number(sy.shock?.max) || 0}).`,
+        blessures: () => `Tes Blessures : <b>${Number(sy.wounds?.value) || 0}</b> (maximum ${Number(sy.wounds?.max) || 0}).` }[e.valeur];
+      if (v) bloc = `<p class="te-tp-valeur">${v()}</p>`;
+    }
     const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi)).replace(/⟪competence⟫/g, echapper(_teNomCompetence || "celle que tu veux"))}</p>` : "";
     const essai = !ETAPES_ENNEMI.has(e.id) ? "" : surSceneEssai()
       ? `<p class="te-tp-note">🎯 Tu es sur la <b>scène d'essai</b> : les ennemis encaissent beaucoup, vas-y, tape !</p>`
       : `<p class="te-tp-note">🎯 Sur la scène d'essai du MJ, les ennemis encaissent beaucoup : vas-y, tape !</p>`;
-    const sansEnnemi = (ETAPES_ENNEMI.has(e.id) && !ennemiVisible()
-      ? `<p class="te-tp-note">Pas d'ennemi visible sur la carte : demande au MJ de poser un mannequin, ou clique <b>Suivant</b>.</p>` : "") + essai;
+    const requis = ENNEMIS_REQUIS[e.id] ?? 1;
+    const sansEnnemi = (ETAPES_ENNEMI.has(e.id) && ennemisVisibles().length < requis
+      ? `<p class="te-tp-note">${requis > 1 ? `Il faut ${requis} ennemis visibles sur la carte` : "Pas d'ennemi visible sur la carte"} : demande au MJ d'en poser, ou clique <b>passer cette étape</b> (en bas du panneau).</p>` : "") + essai;
     const couvre = this._couvre ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> réduis ta fiche (double-clic sur sa barre de titre) ou ferme-la : elle cache les ennemis.</p>` : "";
     const absent = this._absent
       ? `<p class="te-tp-atoi te-tp-dabord">👀 <b>D'abord :</b> ${iconesEcran(libelles(e.siAbsent ?? (e.prep === "fiche"
@@ -1722,8 +1779,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const dernier = this.index >= this.etapes.length - 1;
     const principal = `<button type="button" data-tp="suivant" class="te-tp-principal" ${this.compris ? "" : "disabled"}><i class="fa-solid fa-forward"></i> ${dernier ? "Terminer" : "Suivant"}</button>`;
     return `<div class="te-tp">
-      <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.index + 1} / ${this.etapes.length}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
-      ${img}<p class="te-tp-texte">${texte}</p>${couvre}${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
+      <div class="te-tp-entete"><span class="te-tp-num">Étape ${this.numero()}</span><b class="te-tp-titre">${echapper(e.titre)}</b></div>
+      ${img}<div class="te-tp-texte">${texte}</div>${bloc}${couvre}${absent}${aToi}${sansEnnemi}${etat}${caseCompris}
       <div class="te-tp-boutons">
         <button type="button" data-tp="precedent" ${this.index === 0 ? "disabled" : ""}><i class="fa-solid fa-backward"></i> Précédent</button>
         ${principal}
@@ -1789,7 +1846,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     document.body.classList.toggle("te-tuto-sans-palette", !ETAPES_AVEC_PALETTE.has(e.id));
     this.marquerCible();
     const d = DECLENCHEURS[e.action];
-    this._recalc = () => { if (this._cible) placerFleche(this._cible); };
+    this._recalc = () => { if (this._cible) placerFleche(this._cible); else if (this._rectJeton) this.marquerCible(); };
     window.addEventListener("resize", this._recalc); window.addEventListener("scroll", this._recalc, true);
     if (!d) { this._poll = setInterval(() => this.marquerCible(), 500); return; }
     const etat = (() => { try { return d.init?.() ?? {}; } catch (er) { return {}; } })();
@@ -1808,11 +1865,22 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     let el = null; try { el = sel ? document.querySelector(sel) : null; } catch (er) {}
     if (this._cible && this._cible !== el) this._cible.classList.remove(CLASSE_PULSE);
     this._cible = el; el?.classList.add(CLASSE_PULSE);
-    if (this.fait) cacherFleche(); else placerFleche(el);
+    // pas d'élément de l'écran mais un jeton de la carte à montrer (le mien, ou un ennemi)
+    const jeton = !el && e?.flecheJeton ? jetonVise(e.flecheJeton) : null;
+    this._rectJeton = jeton ? rectJeton(jeton) : null;
+    if (this.fait) cacherFleche();
+    else {
+      placerFleche(el ?? this._rectJeton);
+      const sel2 = e?.cibles2 ? resoudreCible(e.cibles2, ctxTuto(), aLEcran) : null;
+      let el2 = null; try { el2 = sel2 ? document.querySelector(sel2) : null; } catch (er) {}
+      if (el2) placerFleche(el2, "te-tuto-fleche2"); else document.getElementById("te-tuto-fleche2")?.classList.remove("visible");
+      // un petit cercle local (que moi seul vois) sur le jeton montré, toutes les 3 s
+      if (jeton && (!this._pingA || Date.now() - this._pingA > 3000)) { this._pingA = Date.now(); try { canvas.controls?.drawPing?.(jeton.center, { color: "#ffd36b" }); } catch (er) {} }
+    }
     // élément introuvable alors que l'étape en vise un : le panneau dit d'abord comment le faire apparaître
-    const absent = !el && !this.fait && (e?.cibles?.length ?? 0) > 0;
+    const absent = !el && !this._rectJeton && !this.fait && (e?.cibles?.length ?? 0) > 0;
     // seulement tant que les cibles ne sont pas posées (ensuite on rouvre la fiche pour attaquer)
-    const couvre = ETAPES_CIBLAGE.has(e?.id) && !this.fait && (game.user.targets?.size ?? 0) < (e.id === "cible-multiple" ? 2 : 1) && ficheCouvreEnnemis();
+    const couvre = ETAPES_CIBLAGE.has(e?.id) && !this.fait && nbCibles() < (ENNEMIS_REQUIS[e.id] ?? 1) && ficheCouvreEnnemis();
     if (absent !== !!this._absent || couvre !== !!this._couvre) { this._absent = absent; this._couvre = couvre; this.render(); }
     this.eviterCible(el);
   }
@@ -1821,6 +1889,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
      touche plus jusqu'à l'étape suivante. */
   eviterCible(el) {
     try {
+      if (!el && this._rectJeton) el = { closest: () => null, getBoundingClientRect: () => this._rectJeton };
+      if (!el) el = document.getElementById("te-tuto-boutons");
       if (!el || !this.rendered || this.minimized) return;
       if (this._replieAuto) { this._manuel = true; this._replieAuto = false; return; }
       const pos = this.position ?? {};
@@ -1830,7 +1900,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       const zone = (el.closest(".window-app, .application") ?? el).getBoundingClientRect();
       const p = this.element.getBoundingClientRect();
       const chevauche = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
-      if (!chevauche(p, zone)) { this._posVue = ici; return; }
+      const boutons = document.getElementById("te-tuto-boutons")?.getBoundingClientRect();
+      if (!chevauche(p, zone) && !(boutons?.width && chevauche(p, boutons))) { this._posVue = ici; return; }
       const W = window.innerWidth, H = window.innerHeight, w = p.width, h = p.height, m = 10;
       const side = document.getElementById("sidebar")?.getBoundingClientRect();
       const droite = (side && side.width && side.left > W / 2) ? side.left - m : W - m;
@@ -1840,7 +1911,8 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
       let meilleur = null;
       for (const [l0, t0] of coins) {
         const left = Math.max(0, Math.min(W - w, l0)), top = Math.max(0, Math.min(H - h, t0));
-        const r = { left, top, right: left + w, bottom: top + h }, s2 = surface(r);
+        const r = { left, top, right: left + w, bottom: top + h };
+        const s2 = surface(r) + (boutons?.width && chevauche(r, boutons) ? 1e7 : 0);   // jamais sur 🎓 / 🆘
         if (!meilleur || s2 < meilleur.s) meilleur = { left, top, s: s2 };
         if (s2 === 0) break;
       }
@@ -2008,7 +2080,7 @@ async function montrerOuEst(id) {
 /* --- Fenêtre « 🆘 Où est… ? » --- */
 class FenetreOuEst extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
-    id: "te-ou-est", window: { title: "🆘 Je ne sais pas où c'est", icon: "fa-solid fa-life-ring" },
+    id: "te-ou-est", window: { title: "🆘 Où est… ?", icon: "fa-solid fa-life-ring" },
     position: { width: 300, height: "auto" }
   };
   async _renderHTML() {
@@ -2039,8 +2111,8 @@ function lireReprise() {
 }
 class MenuTuto extends foundry.applications.api.ApplicationV2 {
   static DEFAULT_OPTIONS = {
-    id: "te-menu-tuto", window: { title: "🎓 Tuto de la première heure", icon: "fa-solid fa-graduation-cap" },
-    position: { width: 340, height: "auto" }
+    id: "te-menu-tuto", window: { title: "🎓 Tuto", icon: "fa-solid fa-graduation-cap" },
+    position: { width: 300, height: "auto" }
   };
   async _renderHTML() {
     const reprise = lireReprise();
@@ -2048,12 +2120,11 @@ class MenuTuto extends foundry.applications.api.ApplicationV2 {
     const mj = game.user.isGM ? `<hr><p class="te-note">MJ : le tuto se lance seul à la 1re connexion de chaque joueur.</p>
       <button type="button" data-mj="reproposer"><i class="fa-solid fa-rotate"></i> Le reproposer à tous les joueurs</button>` : "";
     return `<div class="te-menu-tuto">
-      <p class="te-note">Où est chaque chose à l'écran, pas à pas. Rien sur l'histoire.</p>
-      <button type="button" data-tuto="essentiel" class="te-tuto-principal"><i class="fa-solid fa-play"></i> L'essentiel (5 min)</button>
-      <button type="button" data-tuto="tout"><i class="fa-solid fa-list-check"></i> Tout le tuto (15 min)</button>
+      <button type="button" data-tuto="essentiel" class="te-tuto-principal"><i class="fa-solid fa-play"></i> L'essentiel (10 min)</button>
+      <button type="button" data-tuto="tout"><i class="fa-solid fa-list-check"></i> Tout le tuto (30 min)</button>
       ${etRep ? `<button type="button" data-tuto="reprendre"><i class="fa-solid fa-forward"></i> Reprendre : ${etRep.titre}</button>` : ""}
-      <p class="te-note">Ou un seul chapitre :</p>
-      ${CHAPITRES.map(c => `<button type="button" data-chap="${c.id}"><i class="fa-solid ${c.icone}"></i> ${c.titre}</button>`).join("")}
+      <details class="te-menu-chapitres"><summary>Choisir un chapitre ▸</summary>
+      ${CHAPITRES.map(c => `<button type="button" data-chap="${c.id}"><i class="fa-solid ${c.icone}"></i> ${c.titre}</button>`).join("")}</details>
       <label class="te-fct"><input type="checkbox" data-perso ${tutoPourMoi() ? "checked" : ""}> Me montrer les boutons 🎓 et 🆘</label>
       ${mj}</div>`;
   }
@@ -2081,14 +2152,17 @@ class MenuTuto extends foundry.applications.api.ApplicationV2 {
 function ouvrirMenuTuto() {
   if (!tutoActif()) return ui.notifications.info("Le tuto est coupé par le MJ (Fonctions Torg-MJ).");
   try { foundry.applications.instances?.get("te-menu-tuto")?.close(); } catch (e) {}
-  new MenuTuto().render({ force: true });
+  // compact, juste à droite des boutons 🎓 / 🆘 (sans les couvrir), au-dessus de la liste des joueurs
+  const r = document.getElementById("te-tuto-boutons")?.getBoundingClientRect();
+  const position = r?.width ? { left: Math.round(Math.min(window.innerWidth - 310, r.right + 12)), top: Math.round(Math.max(10, r.bottom - 260)) } : {};
+  new MenuTuto({ position }).render({ force: true });
 }
 globalThis.TorgTuto = { ouvrir: ouvrirMenuTuto, lancer: lancerTuto, ouEst: ouvrirOuEst, montrer: montrerOuEst, parlerAuMJ };
 
 /* --- Boutons du joueur, rangés dans la liste des joueurs (en bas à gauche) --- */
 function ouvrirMaFiche() {
   const perso = game.user.character;
-  if (perso) return perso.sheet.render(true);
+  if (perso) { const sh = perso.sheet; if (sh?.rendered && sh.minimized) { try { sh.maximize(); } catch (e) {} } return sh.render(true); }
   ui.notifications.info("Tu n'as pas encore de personnage : le MJ t'en attribue un (clic droit sur ton nom dans la liste des joueurs → Configuration de l'utilisateur).");
 }
 function boutonsTuto(barre) {
