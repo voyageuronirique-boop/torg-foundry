@@ -56,10 +56,16 @@ export const ETAPES_TUTO = [
     texte: "<b>À gauche de ta fiche</b> : Charisme, Agilité, Dextérité, Esprit, Force. Clic sur un attribut = un jet de cet attribut." },
   { id: "competences", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
     cibles: [F(".skills.block"), F(".skill-list")], titre: "Tes compétences",
-    texte: "<b>Au centre de ta fiche</b>. Clic sur le <b>nom</b> d'une compétence = un jet. L'étoile <i class='fa-solid fa-star'></i> la range dans ta barre de raccourcis (en bas de l'écran)." },
-  { id: "jet", action: "jetCompetence", aToi: "Clique le <b>nom</b> d'une compétence, puis <b>⟦roll⟧</b> en bas de la fenêtre.", chap: "fiche", si: (c) => c.aPerso, prep: "fiche", requis: true,
-    cibles: [F(".skills.block .skill-roll"), F(".skill-list .skill-roll"), F(".skill-roll")], titre: "Lancer un jet",
-    texte: "Une fenêtre s'ouvre : <b>ne change rien</b>, clique <b>⟦roll⟧</b> en bas. Le d20 roule et le <b>chat dit si c'est réussi</b>. Un 10 ou un 20 se relance tout seul. Lance quand le MJ te demande un test. Ton tour fini, en combat : <b>⟦done⟧</b>." },
+    texte: "<b>Au centre de ta fiche</b>. Clic sur le <b>nom</b> d'une compétence = un jet : lance quand le MJ te demande un test. L'étoile <i class='fa-solid fa-star'></i> la range dans ta barre de raccourcis (en bas de l'écran)." },
+  { id: "choisir-competence", action: "ouvrirJet", chap: "fiche", si: (c) => c.aPerso, prep: "fiche",
+    cibles: [(c) => c.competence, F(".skills.block .skill-roll"), F(".skill-roll")], titre: "Choisis une compétence",
+    aToi: "Clique sur le <b>nom</b> d'une compétence, par exemple <b>⟪competence⟫</b> (la flèche la montre) : une fenêtre de jet s'ouvre.",
+    texte: "Sur ta fiche, la liste des compétences : chaque <b>nom</b> se clique pour faire un jet." },
+  { id: "jet", action: "jetCompetence", chap: "fiche", si: (c) => c.aPerso,
+    cibles: [".test-dialog button[type=submit]", ".test-dialog footer button"], titre: "Lance le dé",
+    siAbsent: "clique d'abord le <b>nom</b> d'une compétence sur ta fiche : la fenêtre de jet s'ouvre.",
+    aToi: "Ne change rien, clique <b>⟦roll⟧</b> en bas de la fenêtre de jet.",
+    texte: "Le résultat s'affiche dans le chat (onglet ⟪ico:#sidebar-tabs [data-tab=chat]|fa-solid fa-comments⟫ à droite) : réussi ou raté. Un 10 ou un 20 se relance tout seul." },
   /* ---------- Attaquer et mon tour ---------- */
   { id: "cibler", action: "cibler", aToi: "Garde <b>Ctrl</b> enfoncé et clique sur un ennemi : des flèches l'entourent.", chap: "combat", si: (c) => c.aScene, titre: "Cibler un ennemi",
     texte: "Ta fiche cache la carte ? <b>Double-clic sur sa barre de titre</b> pour la réduire (encore un double-clic pour la rouvrir). Avant d'attaquer, choisis ta cible : garde <b>Ctrl</b> enfoncé et clique sur le jeton de l'ennemi ; des <b>petites flèches</b> l'entourent : c'est ta cible. (Ou passe la souris dessus et appuie sur <b>T</b>.) Ctrl + clic à nouveau = l'enlever. La <b>colonne d'icônes à gauche</b> (Déstabilisé, Vulnérable, Au sol…) ne sert <b>pas</b> à cibler ni à attaquer : n'y touche pas." },
@@ -150,7 +156,7 @@ export const ETAPES_TUTO = [
 ];
 
 // « L'essentiel (5 min) » : proposé en premier, et lancé seul à la première connexion
-export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "verif-fiche", "fiche", "jeton", "jet", "cibler", "attaquer", "icones-attaque", "action-multiple", "cible-multiple", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
+export const ESSENTIEL = ["bienvenue", "boutons-tuto", "ma-fiche", "verif-fiche", "fiche", "jeton", "choisir-competence", "jet", "cibler", "attaquer", "icones-attaque", "action-multiple", "cible-multiple", "interactions", "interaction-faire", "possibilites", "main", "combat", "reserve", "blessures", "onglets-droite", "fin"];
 
 // Étapes ajoutées en tête quand le joueur n'a pas encore de personnage
 export const ETAPES_CHOIX_PERSO = [

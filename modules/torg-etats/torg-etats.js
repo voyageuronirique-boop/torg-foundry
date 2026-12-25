@@ -1342,6 +1342,17 @@ function marquerPastille() {
   p.setAttribute("data-te-moi", "1");
   return "#scene-navigation [data-te-moi]";
 }
+// Une compétence de la fiche ouverte : la première avec un rang (> 0), sinon la première ; son nom sert dans le texte
+let _teNomCompetence = "";
+function marquerCompetence(s) {
+  document.querySelectorAll("[data-te-comp]").forEach(e => e.removeAttribute("data-te-comp"));
+  const liens = s?.element ? [...s.element.querySelectorAll(".skills .skill-roll")].filter(x => x.getClientRects().length) : [];
+  const a = liens.find(x => Number(x.dataset.adds) > 0) ?? liens[0];
+  if (!a) return null;
+  _teNomCompetence = a.textContent.replace(/\s+/g, " ").trim();
+  a.setAttribute("data-te-comp", "1");
+  return "[data-te-comp]";
+}
 // Le dernier bouton « Possibility » visible dans le chat (sous mon dernier jet)
 function marquerDernierePoss() {
   document.querySelectorAll("[data-te-poss]").forEach(e => e.removeAttribute("data-te-poss"));
@@ -1369,7 +1380,7 @@ function ctxTuto() {
     aPerso: !!game.user.character, aScene: !!sc, aJeton, modeSimple: modeSimpleActif(),
     aCible: (game.user.targets?.size ?? 0) > 0, herosDispo: (() => { try { return !!herosAffiches()?.size; } catch (e) { return false; } })(),
     fiche: s ? `#${CSS.escape(s.id)}` : null,
-    pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss(), dernierSoak: marquerDernierSoak()
+    competence: marquerCompetence(s), pastille: marquerPastille(), dossierPJ: dossierPersonnages(), dernierePoss: marquerDernierePoss(), dernierSoak: marquerDernierSoak()
   };
 }
 // L'élément est-il vraiment à l'écran ? (présent et affiché)
@@ -1559,6 +1570,7 @@ const DECLENCHEURS = {
     const s = monPerso()?.sheet; if (!s?.rendered) return false;
     if (s.minimized) e.vu = true;
     return e.vu && !s.minimized; } },
+  ouvrirJet: { hooks: { renderTestDialog: () => true } },   // fenêtre de jet du système, ouverte sur ce poste
   jetAttribut: { hooks: { createChatMessage: (m) => messageTest(m, ["attribute"]) } },
   jetCompetence: { hooks: { createChatMessage: (m) => messageTest(m, ["skill", "attribute"]) } },
   attaque: { hooks: { createChatMessage: (m) => messageTest(m, ["attack", "power", "interactionAttack"]) } },
@@ -1676,7 +1688,7 @@ class PanneauTuto extends foundry.applications.api.ApplicationV2 {
     const img = captures[e.id] ? `<img class="te-tp-capture" data-agrandir src="${CAPTURES_DOSSIER}/${encodeURIComponent(captures[e.id])}" alt="" data-tooltip="Clic : agrandir">` : "";
     let texte = iconesEcran(libelles(e.textePanneau ?? e.texte));
     if (e.verif) { const r = rapportFiche(); texte += r.html; if (!this._verifEnvoyee) { this._verifEnvoyee = true; envoyerRapportFiche(r); } }
-    const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi))}</p>` : "";
+    const aToi = e.aToi ? `<p class="te-tp-atoi">👉 <b>À toi :</b> ${iconesEcran(libelles(e.aToi)).replace(/⟪competence⟫/g, echapper(_teNomCompetence || "celle que tu veux"))}</p>` : "";
     const essai = !ETAPES_ENNEMI.has(e.id) ? "" : surSceneEssai()
       ? `<p class="te-tp-note">🎯 Tu es sur la <b>scène d'essai</b> : les ennemis encaissent beaucoup, vas-y, tape !</p>`
       : `<p class="te-tp-note">🎯 Sur la scène d'essai du MJ, les ennemis encaissent beaucoup : vas-y, tape !</p>`;
