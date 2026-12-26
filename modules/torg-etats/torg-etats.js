@@ -11510,8 +11510,12 @@ globalThis.TorgModeSimple = { actif: modeSimpleActif, appliquer: appliquerModeSi
 const AIDE_MULTI_MAX = 4;
 const _teDialoguesVus = new WeakSet();
 Hooks.once("init", () => game.settings.register(MOD, "aideMultiVues", { scope: "client", config: false, type: Number, default: 0 }));
+// Retiré le 26/12 (Jérémy) : l'encadré agrandissait la fenêtre de jet et cachait le bouton « Lancer ».
+// L'explication reste dans le tuto (étapes action-multiple et cible-multiple).
+const AIDE_MULTI_DANS_JET = false;
 Hooks.on("renderTestDialog", (app, element) => {
   try {
+    if (!AIDE_MULTI_DANS_JET) return;
     if (game.user.isGM || !tutoVisible()) return;
     const racine = element instanceof HTMLElement ? element : app.element;
     const champ = racine?.querySelector('input[name="multiModifier"]'); if (!champ) return;
